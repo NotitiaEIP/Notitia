@@ -1,0 +1,54 @@
+# What a crate must be to enter the desktop app, as core/deny.toml says for the core (docs/adr/0009-garde-fous.md).
+# cargo deny check bans licenses sources
+# The advisories change every day and run apart: cargo deny check advisories.
+
+[graph]
+# What ships: reqwest is a dependency of Tauri on Android and iOS only, which this app is not built for.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+
+[licenses]
+# A policy rather than a list of what is used today. MPL-2.0 (the HTML and CSS parsers of Tauri) asks that a file of it
+# we changed be published: we change none.
+allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib", "MPL-2.0", "Apache-2.0 WITH LLVM-exception"]
+unused-allowed-license = "allow"
+# Ours, never published.
+private = { ignore = true }
+
+[bans]
+# Tauri brings several versions of some crates, one per platform layer: a warning, not a wall.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # Nothing leaves the computer (product rule 1): no HTTP client, no TLS, no socket library of our own.
+    "attohttpc",
+    "curl",
+    "hyper",
+    "isahc",
+    "minreq",
+    "native-tls",
+    "openssl",
+    "quinn",
+    "reqwest",
+    "rustls",
+    "surf",
+    "tungstenite",
+    "ureq",
+    # No analytics nor crash report sees a meeting (product rule 1): a dump holds what the memory held.
+    "minidump-writer",
+    "opentelemetry",
+    "sentry",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+yanked = "deny"
+unmaintained = "workspace"
+unsound = "all"
+# An advisory left aside names its id and why.
+ignore = [
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18, the GTK 3 layer of Tauri on Linux: the iterator it names is one the app never calls, and it moves with Tauri" },
+]

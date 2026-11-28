@@ -1,0 +1,17 @@
+[package]
+name = "notitia-desktop-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The core, called directly, without the bridge of the phones (docs/architecture/coeur-rust.md).
+notitia = { path = "../../core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+notitia = { path = "../../core", features = ["testing"] }
+
+[lints]
+workspace = true

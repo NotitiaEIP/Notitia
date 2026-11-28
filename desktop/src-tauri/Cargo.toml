@@ -1,0 +1,20 @@
+[package]
+name = "notitia-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Notitia for Windows and Linux"
+
+[lib]
+name = "notitia_desktop_lib"
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+notitia-desktop-host = { path = "../host" }
+# No plugin: the window reaches the core through the commands of lib.rs, and nothing else (capabilities/default.json).
+tauri = { version = "2.12.7", features = [] }
+
+[lints]
+workspace = true
