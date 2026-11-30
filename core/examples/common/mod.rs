@@ -1,4 +1,8 @@
-// The made-up hour the measures of the core hear, sealed as a recording leaves it on the disk.
+// The made-up hour the measures of the core hear, sealed as a recording leaves it on the disk, and what every measure
+// reads of the process.
+#![allow(dead_code, reason = "each example takes what it needs of it")]
+
+pub mod words;
 
 use std::error::Error;
 use std::f64::consts::TAU;
@@ -75,4 +79,11 @@ pub fn seal_hour(file: File, key: &Key) -> Result<(), Box<dyn Error>> {
     }
     writer.flush()?;
     Ok(())
+}
+
+// The most memory the process held, where the system says it (Linux, Android).
+pub fn peak_memory() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    peak.map_or_else(|| "unknown".into(), |kb| kb.trim().to_owned())
 }

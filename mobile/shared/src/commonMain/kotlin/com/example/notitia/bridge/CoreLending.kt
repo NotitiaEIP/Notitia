@@ -4,15 +4,24 @@ import com.example.notitia.ai.Engine
 import com.example.notitia.ai.EngineReply
 import com.example.notitia.ai.EngineRequest
 import com.example.notitia.ai.OfferedEngine
-import kotlinx.serialization.builtins.ListSerializer
+import com.example.notitia.ai.OfferedModel
+import kotlinx.serialization.json.JsonArray
 
 // The engines of this app as the core takes them: the offer it reads, and the one callback through which it runs any
 // of them, on a thread of its own (core/tests/fixtures/bridge/engines.json). A request this app cannot read, or an
-// engine it does not lend, fails: nothing throws back into the core.
-internal class Lending(engines: List<Engine>, private val unavailable: () -> Unit = {}) : CoreEngines {
+// engine it does not lend, fails: nothing throws back into the core. The models the core runs itself come first, then
+// the engines: among those of the phone, the core takes them in that order (models.json).
+internal class Lending(
+    engines: List<Engine>,
+    models: List<OfferedModel> = emptyList(),
+    private val unavailable: () -> Unit = {},
+) : CoreEngines {
     private val byName = engines.associateBy { it.offered.name }
 
-    val offer: String = CoreJson.encodeToString(ListSerializer(OfferedEngine.serializer()), engines.map { it.offered })
+    val offer: String = JsonArray(
+        models.map { CoreJson.encodeToJsonElement(OfferedModel.serializer(), it) } +
+            engines.map { CoreJson.encodeToJsonElement(OfferedEngine.serializer(), it.offered) },
+    ).toString()
 
     override fun run(engine: String, request: String, sound: ByteArray): String {
         val (lent, asked) = byName[engine] to readRequest(request)

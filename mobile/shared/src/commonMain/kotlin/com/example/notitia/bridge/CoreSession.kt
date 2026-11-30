@@ -1,6 +1,7 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.ai.Engine
+import com.example.notitia.ai.OfferedModel
 import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
@@ -24,7 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -53,8 +54,12 @@ internal class CoreSession(
     // Shown and changed like the others, never written: they are not the user's meetings.
     samples: List<Meeting> = emptyList(),
     // The engines this app can run, offered to the core once it is open, then again at each emission: a model that
-    // has come, say.
-    engines: Flow<List<Engine>> = emptyFlow(),
+    // has come, say. Nothing is offered before its first emission, the models of the core neither.
+    engines: Flow<List<Engine>> = flowOf(emptyList()),
+    // The model files this app was given for the core to run, looked for again at each offer.
+    private val models: () -> List<OfferedModel> = { emptyList() },
+    // How the app's previous process ended, as the system tells it: null where it cannot.
+    private val exited: () -> ExitCause? = { null },
     // One call at a time and in order, off the main thread: the core writes the file before it returns. Not tied to
     // a screen: closing the app must not cancel a write.
     private val calls: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
@@ -135,6 +140,8 @@ internal class CoreSession(
             listed = true
             shown.update { told.value }
             if (opened) {
+                // Before the first offer: the call of a model the app died in is judged by how it died.
+                exited()?.let { apply(Exited(it)) }
                 scope.launch { tidyEveryDay() }
                 engines.collect(::lend)
             }
@@ -213,7 +220,7 @@ internal class CoreSession(
     // In place of those offered before.
     private fun lend(engines: List<Engine>) {
         lent = engines
-        val lending = Lending(engines, ::retryLater)
+        val lending = Lending(engines, models(), ::retryLater)
         core.offer(lending.offer, lending)
     }
 

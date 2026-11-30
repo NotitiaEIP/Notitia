@@ -1,0 +1,15 @@
+{
+  "offer": [
+    {"kind":"speech","name":"whisper-small-q5_1","runtime":"whisper","model":"/data/user/0/com.example.notitia/files/models/ggml-small-q5_1.bin"},
+    {"kind":"text","name":"qwen-1.5b","runtime":"llama","model":"/data/user/0/com.example.notitia/files/models/qwen-1.5b.gguf"},
+    {"kind":"speech","name":"gateway-transcribe","remote":true,"longestMs":30000}
+  ],
+  "requests": [
+    {"type":"exited","cause":"crash"},
+    {"type":"exited","cause":"memory"},
+    {"type":"exited","cause":"other"}
+  ],
+  "events": [
+    {"type":"engines","speech":[{"name":"gateway-transcribe","remote":true}],"text":[],"embedding":[],"refused":[{"name":"whisper-small-q5_1","why":"missing"},{"name":"qwen-1.5b","why":"unsupported"}]}
+  ]
+}

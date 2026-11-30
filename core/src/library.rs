@@ -343,6 +343,20 @@ impl Library {
         lock(&self.settings).settings.keep_audio
     }
 
+    // The file of the guard of the calls of the core (pipeline/guard.rs): it holds no word of a meeting, so it is kept
+    // in clear, without a key too.
+    pub(crate) fn call(&self) -> Option<Vec<u8>> {
+        self.store.call()
+    }
+
+    pub(crate) fn keep_call(&self, bytes: &[u8]) -> io::Result<()> {
+        self.store.keep_call(bytes)
+    }
+
+    pub(crate) fn forget_call(&self) -> io::Result<()> {
+        self.store.forget_call()
+    }
+
     // Without it nothing is recorded: no audio reaches the disk in clear.
     pub(crate) fn has_key(&self) -> bool {
         self.store.key().is_some()

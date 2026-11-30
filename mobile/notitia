@@ -196,20 +196,62 @@ check_core() {
   if [ -n "$SDK" ] && [ ! -d "$SDK/ndk/$ndk" ]; then
     CORE_MISSING+=("NDK $ndk absent : dans Android Studio, Tools > SDK Manager > SDK Tools, coche « Show Package Details », puis NDK (Side by side) $ndk.")
   fi
+  if [ -n "$SDK" ] && [ -z "$(sdk_cmake)" ]; then
+    CORE_MISSING+=("CMake $(catalog_version android-cmake) absent : dans Android Studio, Tools > SDK Manager > SDK Tools, coche « Show Package Details », puis CMake $(catalog_version android-cmake).")
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    CORE_MISSING+=("git absent : il récupère whisper.cpp, que le cœur compile (https://git-scm.com).")
+  fi
 
   [ "${#CORE_MISSING[@]}" -eq 0 ]
 }
 
-need_core() {
-  local line
-  check_core && return 0
-  for line in "${CORE_MISSING[@]}"; do bad "$line"; done
-  die "Le cœur Rust ne peut pas se construire sur cette machine : installe ce qui manque au-dessus, puis relance."
+# The folder of the CMake and the Ninja of the SDK that Gradle builds the C++ of the core with, empty when absent.
+sdk_cmake() {
+  local bin="$SDK/cmake/$(catalog_version android-cmake)/bin"
+  if [ -x "$bin/cmake" ] || [ -x "$bin/cmake.exe" ]; then printf '%s\n' "$bin"; fi
 }
 
+# whisper.cpp, at the commit the repo pins: fetched once, then only when the pin moves.
+fetch_whisper() {
+  bash "$CORE_DIR/ggml/fetch.sh"
+}
+
+need_core() {
+  local line
+  if ! check_core; then
+    for line in "${CORE_MISSING[@]}"; do bad "$line"; done
+    die "Le cœur Rust ne peut pas se construire sur cette machine : installe ce qui manque au-dessus, puis relance."
+  fi
+  fetch_whisper \
+    || die "whisper.cpp n'a pas pu être récupéré (message au-dessus) : vérifie la connexion, puis relance."
+}
+
+# What this machine lacks to build the C++ of the core for itself, as ./notitia check does, and nothing when it has
+# it. Rust on Windows already asks for the C++ of Visual Studio.
+host_cpp_problem() {
+  is_windows && return
+  if ! command -v c++ >/dev/null 2>&1; then
+    if is_mac; then
+      printf 'compilateur C++ absent : lance xcode-select --install\n'
+    else
+      printf 'compilateur C++ absent : installe g++ et make (sudo apt install build-essential)\n'
+    fi
+  elif ! command -v make >/dev/null 2>&1; then
+    printf 'make absent : installe-le (sudo apt install make)\n'
+  fi
+}
+
+# With the SDK's CMake, the one Gradle uses, so no other needs installing.
 cargo_core() {
+  local cmake
+  cmake="$(sdk_cmake)"
   info "${DIM}cargo $*${RESET}"
-  (cd "$CORE_DIR" && cargo "$@")
+  if [ -n "$cmake" ]; then
+    (cd "$CORE_DIR" && CMAKE="$(to_native "$cmake/cmake")" cargo "$@")
+  else
+    (cd "$CORE_DIR" && cargo "$@")
+  fi
 }
 
 # The Play Store refuses an app whose libraries are not aligned on 16 KB pages. Read in the APK rather than in
@@ -415,6 +457,8 @@ cmd_check() {
   need_core
   problem="$(cargo_tool_problem cargo-deny)"
   [ -z "$problem" ] || die "$problem"
+  problem="$(host_cpp_problem)"
+  [ -z "$problem" ] || die "$problem"
   # The quickest to fail first. --locked: a Cargo.lock that no longer matches Cargo.toml fails here, not in the CI.
   cargo_core fmt --check \
     || die "Le cœur Rust n'est pas formaté : lance cargo fmt dans core/, puis relance."
@@ -422,9 +466,11 @@ cmd_check() {
   # every Monday, so that one published overnight holds no pull request that leaves the crates alone.
   cargo_core deny --workspace --locked check bans licenses sources \
     || die "Une crate du cœur n'est pas permise (message au-dessus) : vois core/deny.toml et docs/adr/0009-garde-fous.md."
+  # Without whisper, as the iPhone builds the core, then with it, as Android and the computer do.
   cargo_core clippy --locked --workspace --all-targets -- -D warnings \
+    && cargo_core clippy --locked --workspace --all-targets --all-features -- -D warnings \
     || die "clippy relève un problème dans le cœur Rust : corrige-le (message au-dessus)."
-  cargo_core test --locked --workspace \
+  cargo_core test --locked --workspace --all-features \
     || die "Un test du cœur Rust échoue : corrige avant d'ouvrir la PR."
   gradle build \
     || die "Le build ou un test échoue : corrige avant d'ouvrir la PR."
@@ -480,10 +526,22 @@ EOF
   fi
 
   if check_core; then
-    ok "Cœur Rust : rustup, cargo-ndk $(catalog_version cargo-ndk), NDK $(catalog_version android-ndk)"
+    ok "Cœur Rust : rustup, cargo-ndk $(catalog_version cargo-ndk), NDK $(catalog_version android-ndk), CMake $(catalog_version android-cmake)"
+    if fetch_whisper; then
+      ok "whisper.cpp au commit épinglé $(git -C "$CORE_DIR/ggml/whisper.cpp" rev-parse --short HEAD)"
+    else
+      bad "whisper.cpp n'a pas pu être récupéré (message au-dessus) : vérifie la connexion, puis relance."
+      fail=1
+    fi
   else
     for line in "${CORE_MISSING[@]}"; do bad "$line"; done
     fail=1
+  fi
+  problem="$(host_cpp_problem)"
+  if [ -z "$problem" ]; then
+    ok "Compilateur C++ de cette machine"
+  else
+    warn "$problem (utile seulement pour « Vérifier avant une PR »)"
   fi
   # Not needed to build the app: it checks the crates of the core before a pull request.
   problem="$(cargo_tool_problem cargo-deny)"

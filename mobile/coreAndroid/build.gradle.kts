@@ -46,12 +46,26 @@ abstract class BuildCoreLibraries : CargoTask() {
     @get:OutputDirectory
     abstract val libraries: DirectoryProperty
 
-    // The phone and the emulator. Always optimised: a debug build of the core is too slow to record with.
+    // The oldest Android the app runs on: neither Rust nor the C++ of the models may call what came after it.
+    @get:Input
+    abstract val platform: Property<Int>
+
+    // The CMake and the Ninja of the SDK, at the version libs.versions.toml fixes: the C++ of the models builds the
+    // same on every machine, and on Windows CMake would otherwise pick Visual Studio, which cannot build for Android.
+    @get:Input
+    abstract val cmake: Property<String>
+
+    // The phone and the emulator. Always optimised: a debug build of the core is too slow to record with. Whisper is
+    // heard in the core, its C++ built by core/ggml/build.rs.
     @TaskAction
     fun build() = cargo(
-        mapOf("ANDROID_NDK_HOME" to ndk.get()),
-        "ndk", "-t", "arm64-v8a", "-t", "x86_64", "-o", libraries.get().asFile.path,
-        "build", "--release", "-p", "notitia-ffi",
+        mapOf(
+            "ANDROID_NDK_HOME" to ndk.get(),
+            "CMAKE" to File(cmake.get(), "cmake").path,
+            "PATH" to cmake.get() + File.pathSeparator + System.getenv("PATH").orEmpty(),
+        ),
+        "ndk", "-t", "arm64-v8a", "-t", "x86_64", "-P", platform.get().toString(), "-o", libraries.get().asFile.path,
+        "build", "--release", "-p", "notitia-ffi", "--features", "whisper",
     )
 }
 
@@ -108,9 +122,11 @@ val cargoPath = providers.environmentVariable("CARGO_HOME")
     .orElse(providers.systemProperty("user.home").map { "$it/.cargo" })
     .map { home -> listOf("cargo", "cargo.exe").map { File(home, "bin/$it") }.firstOrNull { it.exists() }?.path ?: "cargo" }
 
-// Every crate of the core, so one added later is never missed: a missed source would ship a stale library.
+// Every crate of the core, so one added later is never missed: a missed source would ship a stale library. With the
+// C and C++ of the models: what the submodule of whisper.cpp checks out, its headers and its CMake.
 val coreSources = core.asFileTree.matching {
     include("**/src/**", "**/build.rs", "**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+    include("ggml/shim/**", "**/include/**", "**/cmake/**", "**/CMakeLists.txt")
     exclude("target/**", "uniffi-bindgen/**")
 }
 
@@ -119,6 +135,8 @@ val buildCoreLibraries = tasks.register<BuildCoreLibraries>("buildCoreLibraries"
     cargo = cargoPath
     sources.from(coreSources)
     ndk = androidComponents.sdkComponents.ndkDirectory.map { it.asFile.path }
+    platform = libs.versions.android.minSdk.get().toInt()
+    cmake = androidComponents.sdkComponents.sdkDirectory.map { File(it.asFile, "cmake/${libs.versions.android.cmake.get()}/bin").path }
 }
 
 // The core for the machine that builds: the host tests of the shared code call it through the bridge of the phone,

@@ -37,6 +37,11 @@ internal fun readEvent(event: String): CoreEvent? = try {
 @Serializable
 internal data class EngineAbout(val name: String, val remote: Boolean)
 
+// An engine offered that the core does not use, and why: a model this phone cannot run (unsupported), a file not
+// delivered (missing), damaged (unreadable), or one that took the app down again and again (crashed).
+@Serializable
+internal data class RefusedEngine(val name: String, val why: String)
+
 // What the app asks of the core: a change of the meetings, a command of the recorder, a choice of the user, or the
 // board of a day.
 @Serializable
@@ -46,6 +51,26 @@ internal sealed interface CoreRequest
 @Serializable
 @SerialName("settings")
 internal data class Choice(val keepAudio: KeepAudio? = null) : CoreRequest
+
+// How the app's previous process ended, as the system tells it, sent once at launch before any offer: the core judges
+// by it whether a model it runs took the app down (docs/adr/0018-modeles-du-coeur.md).
+@Serializable
+@SerialName("exited")
+internal data class Exited(val cause: ExitCause) : CoreRequest
+
+@Serializable
+enum class ExitCause {
+    @SerialName("crash")
+    Crash,
+
+    // Killed for lack of memory.
+    @SerialName("memory")
+    Memory,
+
+    // Swiped away, updated, stopped: nobody's fault.
+    @SerialName("other")
+    Other,
+}
 
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
@@ -188,6 +213,7 @@ internal sealed interface CoreEvent {
         val speech: List<EngineAbout>,
         val text: List<EngineAbout>,
         val embedding: List<EngineAbout>,
+        val refused: List<RefusedEngine> = emptyList(),
     ) : CoreEvent
 
     // The whole state of the recorder, told at each change and every 100 ms of sound. Each state has its own

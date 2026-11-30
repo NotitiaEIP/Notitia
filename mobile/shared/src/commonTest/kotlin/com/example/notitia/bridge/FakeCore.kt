@@ -2,6 +2,7 @@ package com.example.notitia.bridge
 
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.ai.OfferedEngine
+import com.example.notitia.ai.OfferedModel
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesState
@@ -11,6 +12,9 @@ import com.example.notitia.recording.BYTES_PER_MS
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 // When the fake recorder starts, and the meeting it makes at the first sound.
 internal val fakeStart = Instant.fromEpochMilliseconds(1_794_303_000_000)
@@ -27,8 +31,9 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     val applied = mutableListOf<CoreRequest>()
     val tidyUps = mutableListOf<Change.Tidy>()
 
-    // Each offer as it crossed, the callback through which this core would run the engines.
+    // Each offer as it crossed, the callback through which this core would run the engines, and the models of each.
     val offers = mutableListOf<Pair<List<OfferedEngine>, CoreEngines>>()
+    val models = mutableListOf<List<OfferedModel>>()
 
     // As the app gave it, before the app wiped its own copy.
     var key: ByteArray? = null
@@ -87,6 +92,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             }
             is Command -> command(asked)
             is BoardAsk -> tell(board(asked))
+            // What the core makes of it is tested in Rust, where the guard of its models lives.
+            is Exited -> Unit
         }
         return null
     }
@@ -113,13 +120,17 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     // Which engine the core chooses is tested in Rust, where the rule lives: here, the first of each kind.
     override fun offer(offered: String, engines: CoreEngines): CoreFailure? {
         outsideTheListener()
+        // A model names its runtime: the core runs it, the app lends the others.
         val read = try {
-            CoreJson.decodeFromString<List<OfferedEngine>>(offered)
+            val (named, lent) = CoreJson.parseToJsonElement(offered).jsonArray.partition { "runtime" in it.jsonObject }
+            named.map { CoreJson.decodeFromJsonElement<OfferedModel>(it) } to
+                lent.map { CoreJson.decodeFromJsonElement<OfferedEngine>(it) }
         } catch (_: IllegalArgumentException) {
             return CoreFailure.Invalid
         }
-        offers += read to engines
-        tellEngines(read)
+        models += read.first
+        offers += read.second to engines
+        tellEngines(read.second)
         return null
     }
 

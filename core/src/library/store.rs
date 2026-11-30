@@ -20,6 +20,8 @@ const AUDIO: &str = ".audio";
 const DEVICE: &str = "device";
 const INDEX: &str = "index";
 const SETTINGS: &str = "settings";
+// The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
+const CALL: &str = "call";
 
 // The one place that touches the disk, one file per meeting: a damaged file loses one meeting and not all of them.
 // A meeting and the index are sealed here (src/library/sealed.rs), its audio by src/audio, which is handed the file.
@@ -81,6 +83,35 @@ impl Store {
     pub fn keep_settings(&self, settings: &Settings) -> io::Result<()> {
         let bytes = settings::encode(settings).ok_or(io::ErrorKind::InvalidData)?;
         self.write_file(SETTINGS, &bytes)
+    }
+
+    // None when there is no file, or it cannot be read: the guard then starts afresh.
+    pub fn call(&self) -> Option<Vec<u8>> {
+        self.read_file(CALL).ok()
+    }
+
+    // Written aside then moved over, never flushed: it has to outlive an app that dies, whose writes the system keeps,
+    // not a power cut, after which a call is only tried again. Twice a window, a flush would cost 40 ms on a phone.
+    pub fn keep_call(&self, bytes: &[u8]) -> io::Result<()> {
+        let draft = self.directory.join(draft_of(CALL));
+        let written = owned()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&draft)
+            .and_then(|mut file| file.write_all(bytes))
+            .and_then(|()| fs::rename(&draft, self.directory.join(CALL)));
+        if written.is_err() {
+            let _ = fs::remove_file(&draft);
+        }
+        written
+    }
+
+    pub fn forget_call(&self) -> io::Result<()> {
+        match fs::remove_file(self.directory.join(CALL)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     // Every meeting without its lines, so the transcripts are never all in memory at once. A file this app cannot read

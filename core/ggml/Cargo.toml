@@ -1,0 +1,20 @@
+[package]
+name = "notitia-ggml"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# One crate in a build may link ggml: a second copy, as whisper-rs and llama-cpp-2 would bring, is refused by cargo
+# itself rather than by the linker, or by a crash at run time. llama.cpp (T-105) joins this crate, on the same ggml.
+links = "ggml"
+
+# The models the core runs, in C and C++, behind safe functions: the one crate of the core that holds unsafe code.
+# whisper.cpp is the submodule whisper.cpp/, at the commit of its version (docs/adr/0019-whisper.md).
+
+[build-dependencies]
+cmake = "0.1.58"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

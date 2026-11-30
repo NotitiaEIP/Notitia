@@ -1,10 +1,12 @@
 package com.example.notitia
 
 import com.example.notitia.ai.Engine
+import com.example.notitia.ai.OfferedModel
 import com.example.notitia.bridge.CoreAudioKeeping
 import com.example.notitia.bridge.CoreMeetings
 import com.example.notitia.bridge.CoreRecording
 import com.example.notitia.bridge.CoreSession
+import com.example.notitia.bridge.ExitCause
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.AudioKeeping
 import com.example.notitia.meeting.Meetings
@@ -27,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -46,8 +48,12 @@ class Notitia(
     // Kept by the platform, which alone can (Keystore, Keychain): null records nothing.
     meetingsKey: () -> ByteArray? = { null },
     microphone: Microphone? = null,
-    // What this build can run for the core, which hears and sums up the meetings: none, and they wait for a model.
-    engines: Flow<List<Engine>> = emptyFlow(),
+    // What this build can run for the core, which hears and sums up the meetings. Its first emission is the first offer,
+    // with the models below: a build that lends nothing emits an empty list.
+    engines: Flow<List<Engine>> = flowOf(emptyList()),
+    // The model files the core runs itself, as this phone was given them, and how its last process ended.
+    models: () -> List<OfferedModel> = { emptyList() },
+    exited: () -> ExitCause? = { null },
     val answerEngine: AnswerEngine = SampleAnswerEngine,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
     val clock: Clock = Clock.System,
@@ -57,7 +63,9 @@ class Notitia(
 
     // Made-up meetings beside the user's, so the app has something to show before a first recording.
     private val samples = sampleMeetings(clock.now())
-    private val session = core?.let { CoreSession(it, meetingsDirectory, meetingsKey, samples, engines) }
+    private val session = core?.let {
+        CoreSession(it, meetingsDirectory, meetingsKey, samples, engines, models = models, exited = exited)
+    }
 
     // All the screens know of the meetings and of a recording: what holds them can change without touching a screen.
     val meetings: Meetings =

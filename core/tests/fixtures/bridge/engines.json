@@ -18,7 +18,7 @@
     {"type":"failed"}
   ],
   "events": [
-    {"type":"engines","speech":[],"text":[],"embedding":[]},
-    {"type":"engines","speech":[{"name":"speech-analyzer","remote":false},{"name":"gateway-transcribe","remote":true}],"text":[{"name":"gemini-nano","remote":false}],"embedding":[{"name":"gateway-embed","remote":true}]}
+    {"type":"engines","speech":[],"text":[],"embedding":[],"refused":[]},
+    {"type":"engines","speech":[{"name":"speech-analyzer","remote":false},{"name":"gateway-transcribe","remote":true}],"text":[{"name":"gemini-nano","remote":false}],"embedding":[{"name":"gateway-embed","remote":true}],"refused":[]}
   ]
 }

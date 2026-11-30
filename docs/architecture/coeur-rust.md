@@ -63,7 +63,7 @@ Trois règles pour que ce pont ne devienne pas le maillon faible :
 
 Le cœur ne choisit pas le moteur : il définit une interface, et un moteur s'y branche.
 
-- Un moteur ouvert peut tourner dans le cœur lui-même, sur tous les systèmes.
+- Un moteur ouvert peut tourner dans le cœur lui-même, sur tous les systèmes. C'est le cas de whisper.cpp depuis T-83 : le cœur charge le modèle que l'app lui nomme, n'en garde qu'un en mémoire, et une garde empêche qu'un modèle qui fait tomber l'app la fasse tomber à chaque lancement ([ADR 0018](../adr/0018-modeles-du-coeur.md), [ADR 0019](../adr/0019-whisper.md)).
 - L'IA du système (Apple Intelligence sur iPhone et Mac, Gemini Nano sur Android) ne s'appelle que depuis Swift ou Kotlin. La façade la fournit alors au cœur par le pont.
 - Nos modèles maison prendront la même place au jalon M5.
 

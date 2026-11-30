@@ -41,15 +41,17 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0006](adr/0006-enregistreur.md) | L'enregistrement tenu par le cœur, sur un fil à lui : une file bornée, la réunion au premier son | Proposée le 18 novembre 2026, modifiée le 20 novembre |
 | [0007](adr/0007-cle-de-l-app.md) | La clé de l'app, gardée par le Keystore, jamais écrasée, durable avant d'être utilisée | Proposée le 19 novembre 2026, son point 6 remplacé en partie par 0014 le 26 novembre |
 | [0008](adr/0008-identifiants.md) | Un identifiant désigne le même fichier sur tous les systèmes : des minuscules, jamais un nom de périphérique de Windows | Proposée le 20 novembre 2026 |
-| [0009](adr/0009-garde-fous.md) | Les règles du cœur tenues par des outils : crates permises, aucun réseau, formats figés, fichiers abîmés lus sans panique | Proposée le 20 novembre 2026 |
-| [0010](adr/0010-moteurs.md) | Les moteurs du cœur : trois interfaces, ceux de l'appareil avant les distants, ceux de l'app prêtés par une seule fonction du pont | Proposée le 21 novembre 2026, modifiée le 24 et le 25 novembre |
+| [0009](adr/0009-garde-fous.md) | Les règles du cœur tenues par des outils : crates permises, aucun réseau, formats figés, fichiers abîmés lus sans panique | Proposée le 20 novembre 2026, modifiée le 28 novembre |
+| [0010](adr/0010-moteurs.md) | Les moteurs du cœur : trois interfaces, ceux de l'appareil avant les distants, ceux de l'app prêtés par une seule fonction du pont | Proposée le 21 novembre 2026, modifiée le 24, le 25 et le 28 novembre |
 | [0011](adr/0011-fenetres.md) | Les fenêtres d'audio : la parole tirée du bruit de la salle, 30 s au plus, un bord qui suffit à reprendre | Proposée le 23 novembre 2026, modifiée le 24 novembre |
-| [0012](adr/0012-traitement.md) | Le traitement d'une réunion : un fil du cœur qui reprend où la réunion en est, sans file sur le disque | Proposée le 24 novembre 2026, modifiée le 25 et le 27 novembre |
+| [0012](adr/0012-traitement.md) | Le traitement d'une réunion : un fil du cœur qui reprend où la réunion en est, sans file sur le disque | Proposée le 24 novembre 2026, modifiée le 25, le 27 et le 28 novembre |
 | [0013](adr/0013-compte-rendu.md) | Le compte rendu écrit par le cœur : dû tant qu'il n'est pas écrit, par tranches pour une heure, chaque décision citée | Proposée le 25 novembre 2026 |
 | [0014](adr/0014-reunions-scellees.md) | Les réunions et l'index scellés sur le disque : une clé par fichier, les fichiers d'avant scellés au lancement, rien d'écrit sans clé | Proposée le 26 novembre 2026, modifiée le 27 novembre |
 | [0015](adr/0015-audio-30-jours.md) | L'audio effacé après 30 jours, son texte gardé : demandé par l'app chaque jour, marqué puis effacé, jamais la réunion qu'on enregistre | Proposée le 27 novembre 2026, ses points 1 à 3 remplacés en partie par 0016 le 27 novembre |
 | [0016](adr/0016-reglages-du-coeur.md) | Les réglages tenus par le cœur : la durée de l'audio choisie par l'utilisateur, 30 jours au plus, appliquée dès la fin d'une transcription | Proposée le 27 novembre 2026 |
 | [0017](adr/0017-tableau-des-actions.md) | Le cœur calcule le tableau des actions, par échéance et par personne, à partir du jour que l'app lui donne : des références, un ordre total, le retard de chaque réunion | Proposée le 27 novembre 2026, modifiée le 28 novembre |
+| [0018](adr/0018-modeles-du-coeur.md) | Les modèles que le cœur fait tourner : nommés dans l'offre, un seul en mémoire, une garde contre la boucle de plantages, les refus dits à l'app | Proposée le 28 novembre 2026 |
+| [0019](adr/0019-whisper.md) | whisper.cpp, le moteur de voix ouvert du cœur : Whisper small, compilé pour les processeurs de l'app, livré hors du dépôt | Proposée le 28 novembre 2026 |
 
 ## Ailleurs dans le repo
 

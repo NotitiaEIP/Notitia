@@ -5,6 +5,7 @@
 | Statut | Proposée le 20 novembre 2026, acceptée à la fusion de sa PR |
 | Proposée par | Clément |
 | Relue par | Alexandre |
+| Modifiée | Le 28 novembre 2026 par T-83 (#248) : le C++ de whisper.cpp entre dans le cœur par une crate à part, seule à tenir du code `unsafe` ([ADR 0018](0018-modeles-du-coeur.md), [ADR 0019](0019-whisper.md)) |
 | Tâche d'origine | T-88 (#254) |
 
 ## Contexte
@@ -26,7 +27,8 @@ Ce qu'un outil peut vérifier, un outil le vérifie, à chaque PR.
 | Un secret ne s'affiche jamais | `Key` n'a pas `Debug`, comme `Meeting` : un doctest le prouve | `cargo test` |
 | Un format est pour toujours | `audio-v1.audio` rejoint les témoins, et l'empreinte SHA-256 de chaque témoin est épinglée. Une réunion lue se réécrit à l'identique | `cargo test` |
 | L'heure est donnée au cœur, jamais lue | `Instant::now`, `SystemTime::now`, `UtcDateTime::now` et `OffsetDateTime::now_utc` refusés, sauf l'horloge de `Library::open`. La feature `local-offset` de `time` refusée | clippy, `./notitia check` |
-| Une mémoire sûre | `#![forbid(unsafe_code)]` dans le cœur. Le pont, que UniFFI écrit, est une crate à part | Compilateur |
+| Une mémoire sûre | `#![forbid(unsafe_code)]` dans le cœur. Le pont, que UniFFI écrit, est une crate à part. Le C++ des modèles aussi (`notitia-ggml`), où chaque bloc `unsafe` dit pourquoi il tient (`clippy::undocumented_unsafe_blocks`), et que seul `notitia` peut prendre (`wrappers` dans `deny.toml`) | Compilateur, clippy, `./notitia check` |
+| Une source hors de crates.io, épinglée | whisper.cpp est un sous-module épinglé sur le commit de sa version (`core/ggml/whisper.cpp`), récupéré en partie par `core/ggml/fetch.sh` : cargo-deny ne le voit pas, la relecture de la PR qui déplace l'épingle le voit, et un test refuse une version autre que celle écrite dans `notitia-ggml` | `cargo test` |
 
 1. **Les avis de sécurité n'arrêtent pas toutes les PR.** Leur base change chaque jour : un avis publié dans la nuit bloquerait la PR d'interface d'un coéquipier qui ne touche aucune crate. La PR qui change les crates est arrêtée, et le lundi signale le reste. Un avis écarté porte son identifiant et sa raison dans `deny.toml`.
 2. **Les fichiers abîmés se rejouent.** `core/src/testing.rs` les abîme toujours de la même façon, à partir d'une graine fixe : un échec donne son numéro de cas, et le cas revient à l'identique sur les trois systèmes. Un dommage sur deux tombe dans l'en-tête. Quatre sur dix remplacent une valeur par une valeur limite : un nombre au-delà de `u64`, un instant qui sort des années 0 à 9999 une fois en UTC, un nom que Windows réserve. Le fichier reste lisible, et c'est le code qui lit le sens d'un champ qui est mis à l'épreuve. `NOTITIA_CASES` en fait passer autant que voulu.

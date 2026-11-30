@@ -181,15 +181,15 @@ mod tests {
         }
     }
 
-    fn both(ear: Option<&Arc<Ear>>, scribe: Option<&Arc<Scribe>>, log: &Log) -> Arc<Catalogue> {
+    fn both(ear: Option<&Arc<Ear>>, scribe: Option<&Arc<Scribe>>, log: &Log) -> Catalogue {
         let ear: Vec<Arc<dyn crate::engine::SpeechEngine>> =
             ear.map(|ear| Arc::new(Logged { ear: ear.clone(), log: log.clone() }) as _).into_iter().collect();
         let scribe: Vec<Arc<dyn TextEngine>> = scribe.map(|scribe| scribe.clone() as _).into_iter().collect();
-        Arc::new(Catalogue::new(ear, scribe, vec![]))
+        Catalogue::new(ear, scribe, vec![])
     }
 
-    fn engines(ear: &Arc<Ear>, scribe: &Arc<Scribe>, log: &Log) -> Engines {
-        Arc::new(Mutex::new(both(Some(ear), Some(scribe), log)))
+    fn engines(ear: &Arc<Ear>, scribe: &Arc<Scribe>, log: &Log) -> Arc<Engines> {
+        Engines::quiet(both(Some(ear), Some(scribe), log))
     }
 
     fn summary(library: &Library, meeting: &MeetingId) -> Option<String> {
@@ -264,13 +264,13 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
         let log = Log::default();
         let ear = Ear::new(30_000, vec![]);
-        let engines: Engines = Arc::new(Mutex::new(both(Some(&ear), None, &log)));
+        let engines = Engines::quiet(both(Some(&ear), None, &log));
         let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone()).unwrap());
         settles(&pipeline);
         let heard = library.meeting(&meeting).unwrap();
         assert_eq!((heard.transcribed_ms, heard.minutes), (None, MinutesState::Writing));
         let scribe = Scribe::new(vec![], &log);
-        *lock(&engines) = both(Some(&ear), Some(&scribe), &log);
+        engines.set(both(Some(&ear), Some(&scribe), &log));
         pipeline.offered();
         settles(&pipeline);
         assert!(summary(&library, &meeting).is_some());

@@ -113,13 +113,6 @@ fn millis(time: Duration) -> f64 {
     time.as_secs_f64() * 1_000.0
 }
 
-// The most memory the process held, where the system says it (Linux, Android).
-fn peak_memory() -> String {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
-    peak.map_or_else(|| "unknown".into(), |kb| kb.trim().to_owned())
-}
-
 fn lines(session: &Session, meeting: &MeetingId) -> Result<Vec<TranscriptLine>, Box<dyn Error>> {
     Ok(session.meeting(meeting)?.transcript)
 }
@@ -178,6 +171,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         windows / 2,
         first.first().map_or(f64::NAN, |taken| millis(*taken))
     );
-    println!("the text taken up is the text heard without a stop: {resumed}; peak memory {}", peak_memory());
+    println!("the text taken up is the text heard without a stop: {resumed}; peak memory {}", common::peak_memory());
     Ok(())
 }

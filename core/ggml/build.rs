@@ -1,0 +1,164 @@
+// CMakeLists.txt builds whisper.cpp, its ggml and the shim the Rust side calls: the only C and C++ of the core.
+// docs/adr/0019-whisper.md.
+#![expect(clippy::expect_used, clippy::panic, reason = "a build that cannot go on stops with its message")]
+
+use std::env;
+use std::path::Path;
+
+// Compiled C++ takes hundreds of megabytes a file: more at once fills the memory of a 14 GB laptop, and cargo would
+// hand CMake one job per core.
+const JOBS: usize = 4;
+
+fn main() {
+    let arch = target("ARCH");
+    let os = target("OS");
+    let whisper = Path::new("whisper.cpp");
+    if !whisper.join("CMakeLists.txt").exists() {
+        panic!("core/ggml/whisper.cpp is empty: run ./notitia doctor, which fetches it");
+    }
+    for watched in [
+        "build.rs",
+        "CMakeLists.txt",
+        "shim",
+        "whisper.cpp/CMakeLists.txt",
+        "whisper.cpp/cmake",
+        "whisper.cpp/src",
+        "whisper.cpp/include",
+        "whisper.cpp/ggml",
+    ] {
+        println!("cargo:rerun-if-changed={watched}");
+    }
+
+    // The instructions ggml is compiled with, which the processor must have: src/lib.rs checks the same names before
+    // anything is opened, so a phone without them never meets an unknown instruction.
+    let features: &[&str] = match arch.as_str() {
+        "aarch64" => &["dotprod", "fp16"],
+        "x86_64" => &["sse4.2", "avx", "avx2", "fma", "f16c", "bmi1", "bmi2", "lzcnt"],
+        _ => &[],
+    };
+    println!("cargo:rustc-env=NOTITIA_GGML_FEATURES={}", features.join(","));
+
+    let mut cmake = cmake::Config::new(".");
+    // Release whatever the profile of the core: ggml compiled in debug is tens of times slower.
+    cmake.profile("Release");
+    for (option, value) in [
+        ("BUILD_SHARED_LIBS", "OFF"),
+        ("CMAKE_INSTALL_LIBDIR", "lib"),
+        // Built from the commit of a release: its version is the release's, without -dev.
+        ("WHISPER_BUILD_IS_DEV", "OFF"),
+        ("WHISPER_BUILD_TESTS", "OFF"),
+        ("WHISPER_BUILD_EXAMPLES", "OFF"),
+        ("WHISPER_BUILD_SERVER", "OFF"),
+        ("WHISPER_ALL_WARNINGS", "OFF"),
+        ("GGML_ALL_WARNINGS", "OFF"),
+        ("GGML_CCACHE", "OFF"),
+        // Built for the processors the app runs on, never for the machine that builds it.
+        ("GGML_NATIVE", "OFF"),
+        // ggml's own threads: OpenMP would bring a library more, and spin cores between two windows.
+        ("GGML_OPENMP", "OFF"),
+        // One path of computation on every system for now: the processor alone.
+        ("GGML_METAL", "OFF"),
+        ("GGML_BLAS", "OFF"),
+        ("GGML_ACCELERATE", "OFF"),
+        ("GGML_CPU_KLEIDIAI", "OFF"),
+    ] {
+        cmake.define(option, value);
+    }
+    match arch.as_str() {
+        "aarch64" => {
+            cmake.define("GGML_CPU_ARM_ARCH", format!("armv8.2-a+{}", features.join("+")));
+        }
+        "x86_64" => {
+            // On, those the processor must have; off, every other one ggml knows, whatever its default.
+            for feature in features {
+                if let Some(option) = x86_option(feature) {
+                    cmake.define(option, "ON");
+                }
+            }
+            for option in [
+                "GGML_AVX_VNNI",
+                "GGML_AVX512",
+                "GGML_AVX512_VBMI",
+                "GGML_AVX512_VNNI",
+                "GGML_AVX512_BF16",
+                "GGML_AMX_TILE",
+                "GGML_AMX_INT8",
+                "GGML_AMX_BF16",
+            ] {
+                cmake.define(option, "OFF");
+            }
+        }
+        _ => {}
+    }
+    if os == "android" {
+        let ndk = env::var("ANDROID_NDK_HOME")
+            .or_else(|_| env::var("ANDROID_NDK_ROOT"))
+            .expect("ANDROID_NDK_HOME names the NDK: cargo ndk and Gradle set it");
+        let abi = match arch.as_str() {
+            "aarch64" => "arm64-v8a",
+            "x86_64" => "x86_64",
+            other => panic!("no Android ABI for {other}"),
+        };
+        // The one generator the NDK supports on every machine: Gradle puts the SDK's Ninja on the PATH.
+        cmake
+            .generator("Ninja")
+            .define("CMAKE_TOOLCHAIN_FILE", Path::new(&ndk).join("build/cmake/android.toolchain.cmake"))
+            .define("ANDROID_ABI", abi)
+            .define("ANDROID_PLATFORM", format!("android-{}", android_api()))
+            .define("ANDROID_STL", "c++_static");
+    }
+    if target("ENV") == "msvc" {
+        // The C runtime of Rust: two in one program would each keep their own heap.
+        cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+    }
+    let jobs = env::var("NUM_JOBS").ok().and_then(|jobs| jobs.parse::<usize>().ok()).unwrap_or(JOBS).min(JOBS);
+    // SAFETY: a build script runs on one thread, and nothing reads the environment while it changes. The cmake crate
+    // reads NUM_JOBS to pass --parallel, and would hand make cargo's jobserver instead while CARGO_MAKEFLAGS is set.
+    #[expect(unsafe_code, reason = "the cmake crate takes its parallelism from the environment alone")]
+    unsafe {
+        env::set_var("NUM_JOBS", jobs.to_string());
+        env::remove_var("CARGO_MAKEFLAGS");
+    }
+    let built = cmake.build();
+
+    println!("cargo:rustc-link-search=native={}", built.join("lib").display());
+    // In the order the linker resolves them: each after what uses it.
+    for library in ["notitia_shim", "whisper", "ggml", "ggml-cpu", "ggml-base"] {
+        println!("cargo:rustc-link-lib=static={library}");
+    }
+    let stdlib: &[&str] = match (os.as_str(), target("ENV").as_str()) {
+        (_, "msvc") => &[],
+        ("android", _) => &["c++_static", "c++abi"],
+        ("macos" | "ios", _) => &["c++"],
+        _ => &["stdc++"],
+    };
+    for library in stdlib {
+        println!("cargo:rustc-link-lib={library}");
+    }
+}
+
+// The option of ggml for an instruction. BMI1 and LZCNT have none: MSVC may emit them with AVX2, so they are asked of the
+// processor all the same.
+fn x86_option(feature: &str) -> Option<&'static str> {
+    match feature {
+        "sse4.2" => Some("GGML_SSE42"),
+        "avx" => Some("GGML_AVX"),
+        "avx2" => Some("GGML_AVX2"),
+        "fma" => Some("GGML_FMA"),
+        "f16c" => Some("GGML_F16C"),
+        "bmi2" => Some("GGML_BMI2"),
+        _ => None,
+    }
+}
+
+// The oldest Android the app runs on, as cargo ndk builds for it (-P, from minSdk in mobile/gradle/libs.versions.toml):
+// ggml must not call what came after it, and the level is written in one place.
+fn android_api() -> String {
+    println!("cargo:rerun-if-env-changed=ANDROID_PLATFORM");
+    let level = env::var("ANDROID_PLATFORM").ok().filter(|level| level.parse::<u32>().is_ok());
+    level.expect("cargo ndk -P names the API level the app runs on, in ANDROID_PLATFORM")
+}
+
+fn target(what: &str) -> String {
+    env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default()
+}

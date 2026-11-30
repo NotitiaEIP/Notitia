@@ -1,8 +1,11 @@
 package com.example.notitia.bridge
 
+import com.example.notitia.ai.Engine
 import com.example.notitia.ai.EngineReply
 import com.example.notitia.ai.EngineRequest
+import com.example.notitia.ai.ModelKind
 import com.example.notitia.ai.OfferedEngine
+import com.example.notitia.ai.OfferedModel
 import com.example.notitia.ai.Said
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.ActionId
@@ -140,6 +143,32 @@ class BridgeContractTest {
         )
         val none = CoreEvent.Engines(emptyList(), emptyList(), emptyList())
         assertEquals(listOf(none, engines), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
+    }
+
+    // The models the core runs itself are offered beside the engines, the core says which it refuses and why, and the
+    // app says how its last process ended, in the text the core reads and writes.
+    @Test
+    fun theModelsOfTheCoreAndHowTheAppLastEndedCrossAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("models.json").readText()).jsonObject
+        val folder = "/data/user/0/com.example.notitia/files/models"
+        val models = listOf(
+            OfferedModel(ModelKind.Speech, "whisper-small-q5_1", "whisper", "$folder/ggml-small-q5_1.bin"),
+            OfferedModel(ModelKind.Text, "qwen-1.5b", "llama", "$folder/qwen-1.5b.gguf"),
+        )
+        val gateway = object : Engine {
+            override val offered = OfferedEngine.Speech("gateway-transcribe", remote = true, longest = 30.seconds)
+            override fun run(request: EngineRequest, sound: ByteArray) = EngineReply.Failed
+        }
+        assertEquals(fixture.getValue("offer"), CoreJson.parseToJsonElement(Lending(listOf(gateway), models).offer))
+        val exits = listOf(ExitCause.Crash, ExitCause.Memory, ExitCause.Other).map(::Exited)
+        assertEquals(fixture.getValue("requests"), CoreJson.encodeToJsonElement(ListSerializer(CoreRequest.serializer()), exits))
+        val refused = CoreEvent.Engines(
+            speech = listOf(EngineAbout("gateway-transcribe", remote = true)),
+            text = emptyList(),
+            embedding = emptyList(),
+            refused = listOf(RefusedEngine("whisper-small-q5_1", "missing"), RefusedEngine("qwen-1.5b", "unsupported")),
+        )
+        assertEquals(listOf(refused), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
     }
 
     @Test

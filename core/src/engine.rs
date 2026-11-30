@@ -3,10 +3,18 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Serialize, Serializer};
 
-pub mod lent;
+use crate::library::lock;
 
-// What the core asks of a model, and nothing of how or where it runs: compiled into the core, lent by the app (the
-// gateway, Gemini Nano, Apple's), or trained by the team. The core picks one per kind of work. docs/adr/0010-moteurs.md.
+pub mod compiled;
+pub mod lent;
+#[cfg(feature = "whisper")]
+pub mod whisper;
+
+use compiled::{Compiled, Model, Refusal, Runtimes};
+
+// What the core asks of a model, and nothing of how or where it runs: compiled into the core (engine/compiled.rs), lent
+// by the app (the gateway, Gemini Nano, Apple's), or trained by the team. The core picks one per kind of work.
+// docs/adr/0010-moteurs.md.
 
 #[derive(Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -20,6 +28,11 @@ pub struct About {
 
 pub trait Engine: Send + Sync {
     fn about(&self) -> &About;
+
+    // The model of an engine the core runs itself: None for one the app runs.
+    fn model(&self) -> Option<&Model> {
+        None
+    }
 }
 
 // What `longest_ms` may say. Shorter than a second holds no sentence. Longer than ten minutes, 19 MB of sound, would be
@@ -48,6 +61,21 @@ pub struct Segment {
     pub from_ms: u32,
     pub to_ms: u32,
     pub text: String,
+}
+
+// What an engine heard, brought into its window of `end_ms` (at most LONGEST_MS) and put in order: a model that dates
+// a few milliseconds past the sound it heard loses no text. Stable: two lines said at the same time keep their order.
+pub(crate) fn bounded(said: impl IntoIterator<Item = (u64, u64, String)>, end_ms: u64) -> Vec<Segment> {
+    let end_ms = end_ms.min(u64::from(LONGEST_MS));
+    let mut segments: Vec<Segment> = said
+        .into_iter()
+        .map(|(from_ms, to_ms, text)| {
+            let from = from_ms.min(end_ms);
+            Segment { from_ms: from as u32, to_ms: to_ms.clamp(from, end_ms) as u32, text }
+        })
+        .collect();
+    segments.sort_by_key(|segment| segment.from_ms);
+    segments
 }
 
 // What a text engine leaves a prompt once its reply is set aside, at least: below that, the instructions of the minutes
@@ -101,19 +129,89 @@ impl Stop {
     pub fn stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
+
+    // For a library that reads the flag from its own threads.
+    #[cfg(feature = "whisper")]
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
 }
 
-// The catalogue in force, replaced whole by each offer and read from any thread: by the session, and by the pipeline
-// at each step, which keeps the engines it started with.
-pub type Engines = Arc<Mutex<Arc<Catalogue>>>;
+// The engines in force, and all the core keeps of them: one owner, read from any thread, by the session and by the
+// pipeline at each step, which keeps the catalogue it started with.
+pub struct Engines {
+    current: Mutex<Arc<Catalogue>>,
+    // Held from a catalogue taking effect to the app being told, and while a refusal is told: whatever the threads, the
+    // last engines told are those in force. Never held with the lock of `current`, so a listener may read them back.
+    telling: Mutex<()>,
+    compiled: Arc<Compiled>,
+    tell: Box<dyn Fn(&Catalogue) + Send + Sync>,
+}
 
-// The engines the core knows, by kind, the preferred first: the one a work takes. Never changed once made: a new
-// offer makes another, and a call already under way keeps the engine it started with.
+impl Engines {
+    pub fn new(runtimes: Runtimes, tell: impl Fn(&Catalogue) + Send + Sync + 'static) -> Self {
+        Self {
+            current: Mutex::default(),
+            telling: Mutex::default(),
+            compiled: Arc::new(Compiled::new(runtimes)),
+            tell: Box::new(tell),
+        }
+    }
+
+    pub fn current(&self) -> Arc<Catalogue> {
+        lock(&self.current).clone()
+    }
+
+    pub fn compiled(&self) -> &Compiled {
+        &self.compiled
+    }
+
+    // In place of those offered before. A glance at the file of each model of the core, on the caller's thread: a few
+    // microseconds. `before_telling` once they are in force and before the app is told, so a listener that panics does
+    // not keep them from the pipeline.
+    pub fn offer(&self, offer: lent::Offer, lender: &Arc<dyn lent::Lender>, before_telling: impl FnOnce()) {
+        let catalogue = Arc::new(offer.lend(lender, &self.compiled));
+        let _told = lock(&self.telling);
+        *lock(&self.current) = catalogue.clone();
+        before_telling();
+        (self.tell)(&catalogue);
+    }
+
+    // Once the session opens, and once a model in force is refused: the app reads which engine works now.
+    pub fn retell(&self) {
+        let _told = lock(&self.telling);
+        let catalogue = self.current();
+        (self.tell)(&catalogue);
+    }
+
+    // What the tests offer, past the bridge.
+    #[cfg(test)]
+    pub fn set(&self, catalogue: Catalogue) {
+        *lock(&self.current) = Arc::new(catalogue);
+    }
+
+    #[cfg(test)]
+    pub fn quiet(catalogue: Catalogue) -> Arc<Self> {
+        let engines = Arc::new(Self::new(Runtimes::default(), |_| {}));
+        engines.set(catalogue);
+        engines
+    }
+}
+
+// The engines the core knows, by kind, the preferred first: the first one not refused is the one a work takes. Never
+// changed once made but for a refusal of a model of the core: a new offer makes another, and a call already under way
+// keeps the engine it started with.
 #[derive(Default)]
 pub struct Catalogue {
     speech: Vec<Arc<dyn SpeechEngine>>,
     text: Vec<Arc<dyn TextEngine>>,
     embedding: Vec<Arc<dyn EmbeddingEngine>>,
+    // Offered, and that this core does not run: told, in the order offered.
+    unsupported: Vec<String>,
+}
+
+fn usable<E: Engine + ?Sized>(engine: &&Arc<E>) -> bool {
+    engine.model().is_none_or(|model| model.refused().is_none())
 }
 
 impl Catalogue {
@@ -127,35 +225,68 @@ impl Catalogue {
         speech.sort_by_key(|engine| engine.about().remote);
         text.sort_by_key(|engine| engine.about().remote);
         embedding.sort_by_key(|engine| engine.about().remote);
-        Self { speech, text, embedding }
+        Self { speech, text, embedding, unsupported: Vec::new() }
+    }
+
+    pub(crate) fn unsupported(mut self, names: Vec<String>) -> Self {
+        self.unsupported = names;
+        self
     }
 
     pub fn speech(&self) -> Option<&dyn SpeechEngine> {
-        self.speech.first().map(|engine| &**engine)
+        self.speech.iter().find(usable).map(|engine| &**engine)
     }
 
     pub fn text(&self) -> Option<&dyn TextEngine> {
-        self.text.first().map(|engine| &**engine)
+        self.text.iter().find(usable).map(|engine| &**engine)
     }
 
     pub fn embedding(&self) -> Option<&dyn EmbeddingEngine> {
-        self.embedding.first().map(|engine| &**engine)
+        self.embedding.iter().find(usable).map(|engine| &**engine)
+    }
+
+    // Every model of the core it holds, of every kind.
+    pub(crate) fn models(&self) -> impl Iterator<Item = &Model> {
+        let speech = self.speech.iter().filter_map(|engine| engine.model());
+        let text = self.text.iter().filter_map(|engine| engine.model());
+        speech.chain(text).chain(self.embedding.iter().filter_map(|engine| engine.model()))
     }
 }
 
-// As an app reads it: each kind, the chosen engine first.
+// As an app reads it: each kind, the chosen engine first, then the engines not used and why.
 impl Serialize for Catalogue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Refused<'a> {
+            name: &'a str,
+            why: Refusal,
+        }
         #[derive(Serialize)]
         struct Told<'a> {
             speech: Vec<&'a About>,
             text: Vec<&'a About>,
             embedding: Vec<&'a About>,
+            refused: Vec<Refused<'a>>,
         }
+        fn kept<E: Engine + ?Sized>(engines: &[Arc<E>]) -> Vec<&About> {
+            engines.iter().filter(usable).map(|engine| engine.about()).collect()
+        }
+        fn refused<'a, E: Engine + ?Sized>(engines: &'a [Arc<E>]) -> impl Iterator<Item = Refused<'a>> {
+            engines.iter().filter_map(|engine| {
+                let why = engine.model()?.refused()?;
+                Some(Refused { name: &engine.about().name, why })
+            })
+        }
+        let unsupported = self.unsupported.iter().map(|name| Refused { name, why: Refusal::Unsupported });
         Told {
-            speech: self.speech.iter().map(|engine| engine.about()).collect(),
-            text: self.text.iter().map(|engine| engine.about()).collect(),
-            embedding: self.embedding.iter().map(|engine| engine.about()).collect(),
+            speech: kept(&self.speech),
+            text: kept(&self.text),
+            embedding: kept(&self.embedding),
+            refused: refused(&self.speech)
+                .chain(refused(&self.text))
+                .chain(refused(&self.embedding))
+                .chain(unsupported)
+                .collect(),
         }
         .serialize(serializer)
     }
@@ -268,6 +399,7 @@ mod tests {
             "speech": [{"name": "gateway", "remote": true}],
             "text": [{"name": "nano", "remote": false}],
             "embedding": [],
+            "refused": [],
         });
         assert_eq!(told, expected);
     }
