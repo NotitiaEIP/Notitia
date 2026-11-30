@@ -468,6 +468,7 @@ mod tests {
 
         let fake = Fake::new();
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        drop(library);
         let (_, pipeline, library) = launch(&folder, &fake, &model_file(folder.path(), "model.bin"));
         pipeline.settled();
         assert_eq!((fake.loads.load(Ordering::SeqCst), fake.calls.load(Ordering::SeqCst)), (0, 0));
@@ -659,10 +660,11 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
         let path = model_file(folder.path(), "model.bin");
         let model = key_of(&Session::new(&Fake::new()), &path);
+        drop(library);
         for _ in 0..3 {
+            let (_, library) = open(&folder);
             died_during(&library, &hear_call(&model, "recorded-1", 0));
             let fake = Fake::new();
-            let (_, library) = open(&folder);
             let session = Session::new(&fake);
             let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
             pipeline.exited(Cause::Other);

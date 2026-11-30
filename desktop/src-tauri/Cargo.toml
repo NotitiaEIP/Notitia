@@ -13,8 +13,12 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 notitia-desktop-host = { path = "../host" }
-# No plugin: the window reaches the core through the commands of lib.rs, and nothing else (capabilities/default.json).
+# The window reaches the core through the commands of lib.rs, and nothing else (capabilities/default.json): no plugin
+# opens a command of its own to it.
 tauri = { version = "2.12.7", features = [] }
+# A Notitia launched again brings the window already open to the front, rather than a second core on the same folder.
+# Rust only: it gives the window nothing to call.
+tauri-plugin-single-instance = "2.5.5"
 
 [lints]
 workspace = true

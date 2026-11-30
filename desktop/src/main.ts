@@ -65,8 +65,10 @@ function shell(): HTMLElement {
   return h("div", { class: "window" }, banners(), columns);
 }
 
-function failure(): HTMLElement {
-  return h("div", { class: "empty" }, h("h2", {}, t.open.failedTitle), h("p", {}, t.open.failedBody));
+// `busy`: another Notitia keeps the meetings, and could not be brought to the front.
+function failure(code: string): HTMLElement {
+  const busy = code === "busy";
+  return h("div", { class: "empty" }, h("h2", {}, busy ? t.open.busyTitle : t.open.failedTitle), h("p", {}, busy ? t.open.busyBody : t.open.failedBody));
 }
 
 const root = document.getElementById("app");
@@ -84,7 +86,7 @@ if (root) {
     (state) => {
       if (state.openError && !built) {
         built = true;
-        replace(root, failure());
+        replace(root, failure(state.openError));
       } else if (state.ready && !state.openError && !built) {
         built = true;
         replace(root, shell());

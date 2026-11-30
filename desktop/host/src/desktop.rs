@@ -1,7 +1,9 @@
 use std::fmt;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
 
 use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Session};
 use serde_json::{Value, json};
@@ -47,6 +49,8 @@ pub enum Refusal {
     Locked,
     // The meeting has no audio: never recorded, or deleted since.
     Absent,
+    // Another Notitia keeps the folder of the app.
+    Busy,
     Failed,
 }
 
@@ -58,6 +62,7 @@ impl Refusal {
             Refusal::Unreadable => "unreadable",
             Refusal::Locked => "locked",
             Refusal::Absent => "absent",
+            Refusal::Busy => "busy",
             Refusal::Failed => "failed",
         }
     }
@@ -84,6 +89,7 @@ impl From<LibraryError> for Refusal {
         match error {
             LibraryError::NotFound => Refusal::NotFound,
             LibraryError::Unreadable => Refusal::Unreadable,
+            LibraryError::Busy => Refusal::Busy,
         }
     }
 }
@@ -200,6 +206,31 @@ pub struct Desktop {
     session: Arc<Session>,
     directory: PathBuf,
     key: Result<(), NoKey>,
+    // Last, so let go once everything above is closed.
+    _held: Option<File>,
+}
+
+// How long a reopening waits for the calls under way to let go of the app before: a call holds it for milliseconds,
+// a recording being written or a model being stopped for a few seconds.
+const LETTING_GO: Duration = Duration::from_secs(10);
+
+// Taken before anything is read or written, the vault included: a second Notitia on the same folder would draw a key
+// of its own at a first launch, and write over the organisation of the first. The system lets it go when the process
+// ends, crashed or not. A system that keeps no lock opens as before, unguarded. Tried for half a second, as the core
+// tries its own (core/src/library/store.rs): a program started meanwhile, a process of WebKit say, holds a copy of the
+// lock from its fork to its exec.
+fn hold(root: &Path) -> Result<Option<File>, Refusal> {
+    let Ok(file) = File::options().read(true).write(true).create(true).truncate(false).open(root.join("lock")) else {
+        return Ok(None);
+    };
+    for _ in 0..50 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(10)),
+            Err(TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+    Err(Refusal::Busy)
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -216,6 +247,7 @@ impl Desktop {
     pub fn open_with(root: &Path, vault: &dyn Vault, source: Box<dyn Source>, emit: Emit) -> Result<Self, Refusal> {
         let directory = root.join("meetings");
         fs::create_dir_all(&directory).map_err(|_| Refusal::Unreadable)?;
+        let lock = hold(root)?;
         let material = keystore::load_or_create(vault, now_ms());
         let key = material.as_ref().ok().and_then(|material| material.key());
         let status = if key.is_some() { Ok(()) } else { Err(NoKey::Vault) };
@@ -245,7 +277,20 @@ impl Desktop {
             session: Arc::new(session),
             directory: root.to_path_buf(),
             key: status,
+            _held: lock,
         })
+    }
+
+    // Once the calls under way have let go of it, so that the app opened next finds its folder free. Past LETTING_GO,
+    // the last of them closes it, and the next opening is told `busy` meanwhile.
+    pub fn close(mut desktop: Arc<Self>) {
+        for _ in 0..LETTING_GO.as_millis() / 10 {
+            match Arc::try_unwrap(desktop) {
+                Ok(_closed) => return,
+                Err(shared) => desktop = shared,
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub fn info(&self) -> Info {
@@ -486,6 +531,42 @@ mod tests {
     // A meeting written by the phone, as the core keeps it: the same file the core's own tests read.
     const WRITTEN: &str = include_str!("../../../core/tests/fixtures/meeting-v2.notitia");
     const ID: &str = "recorded-1";
+
+    fn open_on(folder: &Path) -> Result<Desktop, Refusal> {
+        open_with_vault(folder, &Memory::default())
+    }
+
+    fn open_with_vault(folder: &Path, vault: &dyn Vault) -> Result<Desktop, Refusal> {
+        Desktop::open_with(folder, vault, Box::new(Fake(Arc::default())), Arc::new(|_| {}))
+    }
+
+    #[test]
+    fn a_second_notitia_on_the_same_folder_is_refused_until_the_first_closes() {
+        let app = opened();
+        let folder = app._folder.path().to_path_buf();
+        // A vault where no key is kept yet, as at a first launch: the second must not draw one over the first's.
+        let vault = Memory::default();
+        assert_eq!(open_with_vault(&folder, &vault).err(), Some(Refusal::Busy));
+        assert!(vault.0.borrow().is_empty(), "the second Notitia wrote in the vault");
+        let Opened { _folder, desktop, .. } = app;
+        drop(desktop);
+        assert!(open_on(&folder).is_ok());
+    }
+
+    #[test]
+    fn closing_waits_for_a_call_under_way_then_frees_the_folder() {
+        let app = opened();
+        let Opened { _folder: folder, desktop, .. } = app;
+        let desktop = Arc::new(desktop);
+        let call = desktop.clone();
+        let calling = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            call.microphones()
+        });
+        Desktop::close(desktop);
+        assert!(open_on(folder.path()).is_ok(), "opened while the call held the first one");
+        calling.join().unwrap();
+    }
 
     fn opened_in(vault: &dyn Vault, mic: Arc<Pushed>, meetings: &[(&str, &str)]) -> Opened {
         let folder = TempDir::new().unwrap();
