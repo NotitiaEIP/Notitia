@@ -1,0 +1,13 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+# Product rule 1: nothing a meeting holds leaves the computer. The app opens no socket of its own.
+disallowed-types = [
+    { path = "std::net::TcpListener", reason = "the app never talks to the network (product rule 1)" },
+    { path = "std::net::TcpStream", reason = "the app never talks to the network (product rule 1)" },
+    { path = "std::net::UdpSocket", reason = "the app never talks to the network (product rule 1)" },
+]
+disallowed-methods = [
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "a name looked up leaves the computer" },
+]
