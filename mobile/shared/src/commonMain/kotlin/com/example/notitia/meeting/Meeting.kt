@@ -21,6 +21,8 @@ data class Meeting(
     @SerialName("durationMs") @Serializable(Milliseconds::class) val duration: Duration,
     // How far the core has heard it, while it does: null once the transcript is whole.
     @SerialName("transcribedMs") @Serializable(Milliseconds::class) val transcribed: Duration? = null,
+    // When its audio was erased, past the days it is kept: its lines and minutes stay. null while it is kept.
+    val audioErasedAt: Instant? = null,
     // When and where it last changed, so two devices can be reconciled later (E10).
     val modifiedAt: Instant,
     val device: String,
@@ -42,8 +44,9 @@ object Milliseconds : KSerializer<Duration> {
     override fun deserialize(decoder: Decoder): Duration = decoder.decodeLong().milliseconds
 }
 
-// An action is known by its identifier in the minutes of its meeting.
-data class ActionId(val meetingId: String, val actionId: String) {
+// An action is known by its identifier in the minutes of its meeting, and crosses to the core under those names.
+@Serializable
+data class ActionId(@SerialName("meeting") val meetingId: String, @SerialName("action") val actionId: String) {
     // Lazy lists keep their keys in an Android Bundle, which takes a string but not this class. A reminder already
     // scheduled on a phone opens its action by this key: its shape cannot change.
     val key: String get() = "$meetingId/$actionId"

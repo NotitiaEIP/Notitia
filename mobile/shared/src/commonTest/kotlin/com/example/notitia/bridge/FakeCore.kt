@@ -2,8 +2,10 @@ package com.example.notitia.bridge
 
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.ai.OfferedEngine
+import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.recording.BYTES_PER_MS
 import kotlin.time.Duration
@@ -21,7 +23,9 @@ private val active = setOf(Phase.Recording, Phase.Paused, Phase.Interrupted)
 // in Rust, where they live. Like the core, it must never be called by its own listener, where the real one would
 // wait for itself: here the test fails.
 internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean = true) : NotitiaCore {
+    // What the screens asked. The session's own tidy-ups are counted apart.
     val applied = mutableListOf<CoreRequest>()
+    val tidyUps = mutableListOf<Change.Tidy>()
 
     // Each offer as it crossed, the callback through which this core would run the engines.
     val offers = mutableListOf<Pair<List<OfferedEngine>, CoreEngines>>()
@@ -34,12 +38,14 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     private var listener: CoreListener? = null
     private var telling = false
     private var recorder = CoreEvent.Recorder(Phase.Idle)
+    private var keepAudio = KeepAudio.Month
 
     override fun open(directory: String, key: ByteArray?, listener: CoreListener): CoreFailure? {
         if (!opens) return CoreFailure.Unreadable
         this.key = key?.copyOf()
         this.listener = listener
         tell(CoreEvent.Listed(listed()))
+        tell(CoreEvent.Settings(keepAudio))
         tellEngines(emptyList())
         return null
     }
@@ -56,7 +62,7 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
         } catch (_: IllegalArgumentException) {
             return CoreFailure.Invalid
         }
-        applied += asked
+        if (asked is Change.Tidy) tidyUps += asked else applied += asked
         when (asked) {
             is Change.Edit -> kept[asked.meeting]?.let { keep(it.edited(asked.edit)) }
             is Change.Delete -> {
@@ -73,7 +79,14 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
                 asked.meetings.forEach { kept.getOrPut(it.id) { it } }
                 tell(CoreEvent.Listed(listed()))
             }
+            // Erasing audio is the core's rule, tested in Rust.
+            is Change.Tidy -> Unit
+            is Choice -> asked.keepAudio?.takeIf { it != keepAudio }?.let {
+                keepAudio = it
+                tell(CoreEvent.Settings(it))
+            }
             is Command -> command(asked)
+            is BoardAsk -> tell(board(asked))
         }
         return null
     }
@@ -169,6 +182,14 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     }
 
     private fun outsideTheListener() = check(!telling) { "the core was called by its own listener: the real one would wait for itself" }
+
+    // Where each action goes is the core's rule, tested in Rust: here, every one is to complete.
+    private fun board(asked: BoardAsk): CoreEvent.Board {
+        val placed = kept.values.flatMap { meeting ->
+            (meeting.minutes as? MinutesState.Written)?.minutes?.actions.orEmpty().map { Placed(meeting.id, it.id) }
+        }
+        return CoreEvent.Board(asked.today, placed, emptyList(), emptyList(), placed.size, 0, emptyList(), emptyMap())
+    }
 
     private fun listed() = kept.values.sortedByDescending { it.startedAt }.map { it.copy(transcript = emptyList()) }
 

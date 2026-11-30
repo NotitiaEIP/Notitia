@@ -1,12 +1,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::actions::{Ask, Board};
 use crate::audio::{self, AudioError};
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
-use crate::library::{self, Library, LibraryError, lock};
+use crate::library::{self, Choice, Library, LibraryError, lock};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::pipeline::Pipeline;
 use crate::recorder::{Command, Recorder, State};
@@ -17,30 +18,51 @@ use crate::secret::Key;
 // A player asks for passages: a minute at most per call, so no call holds an hour of sound in memory.
 pub const SOUND_MS: u64 = 60_000;
 
-// What an app asks, of the recorder or of the meetings.
+// What an app asks, of the recorder, of the meetings, or of the choices of the user.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Request {
     Recorder(Command),
     Meetings(Change),
+    Settings(Choice),
+    // The actions as a day makes them: answered by an event, and nothing else changes.
+    Board(Ask),
+}
+
+// The settings and the board, read apart from the commands and the changes: {"type":"settings"} and the choices beside
+// it, {"type":"board"} and the day.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Asked {
+    Settings(Choice),
+    Board(Ask),
 }
 
 impl Request {
-    // A command, then a change: no kind of one has the name of a kind of the other. None for a text that is
-    // neither, a fault of the app and never of its user.
+    // A command, a change, then the settings and the board: no kind of one has the name of a kind of another. None
+    // for a text that is none of them, a fault of the app and never of its user.
     pub fn read(text: &str) -> Option<Self> {
         let command = serde_json::from_str(text).map(Request::Recorder);
-        command.or_else(|_| serde_json::from_str(text).map(Request::Meetings)).ok()
+        let change = || serde_json::from_str(text).map(Request::Meetings);
+        let asked = || {
+            serde_json::from_str(text).map(|asked| match asked {
+                Asked::Settings(choice) => Request::Settings(choice),
+                Asked::Board(ask) => Request::Board(ask),
+            })
+        };
+        command.or_else(|_| change()).or_else(|_| asked()).ok()
     }
 }
 
-// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json and recorder.json hold
-// one of each kind, which every app reads in its own tests.
+// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json, recorder.json and
+// board.json hold one of each kind, which every app reads in its own tests.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event<'a> {
     Recorder(&'a State),
     // Each kind, the chosen engine first: once the meetings are listed, and again at each offer.
     Engines(&'a Catalogue),
+    // The board of the day an app asked for, told to the one who asked.
+    Board(&'a Board),
     // Already tagged with its own kind.
     #[serde(untagged)]
     Library(&'a library::Event),
@@ -88,7 +110,24 @@ impl Session {
         key: Option<Key>,
         listener: Arc<dyn Listener>,
     ) -> Result<Self, LibraryError> {
-        let library = Arc::new(Library::open(directory, key, Arc::new(Relay(listener.clone())))?);
+        let library = Library::open(directory, key, Arc::new(Relay(listener.clone())))?;
+        Self::around(library, listener)
+    }
+
+    // The days a test lives through, in a few lines.
+    #[cfg(test)]
+    fn open_at(
+        directory: &std::path::Path,
+        key: Key,
+        listener: Arc<dyn Listener>,
+        clock: library::Clock,
+    ) -> Result<Self, LibraryError> {
+        let library = Library::open_at(directory.into(), Some(key), Arc::new(Relay(listener.clone())), clock)?;
+        Self::around(library, listener)
+    }
+
+    fn around(library: Library, listener: Arc<dyn Listener>) -> Result<Self, LibraryError> {
+        let library = Arc::new(library);
         let engines = Engines::default();
         // A system that cannot give a thread cannot keep a meeting either.
         let pipeline = Pipeline::spawn(library.clone(), engines.clone()).map_err(|_| LibraryError::Unreadable)?;
@@ -129,12 +168,37 @@ impl Session {
                 self.pipeline.forget(&meetings);
                 self.library.apply(Change::Delete { meetings });
             }
+            Request::Meetings(Change::Tidy) => {
+                self.library.keep_settings();
+                self.tidy();
+            }
             Request::Meetings(change) => {
                 // Minutes asked again, say: the pipeline looks at once, not at the next offer.
                 if self.library.change(change) {
                     self.pipeline.changed();
                 }
             }
+            // Kept less long: what passes the new choice goes at once. Kept longer: nothing goes.
+            Request::Settings(choice) => {
+                if self.library.choose(choice) {
+                    self.tidy();
+                }
+            }
+            // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
+            Request::Board(ask) => {
+                let board = self.library.view(|meetings| Board::of(meetings, &ask));
+                self.listener.on_event(&Event::Board(&board));
+            }
+        }
+    }
+
+    // The audio past what the user keeps, never that of the meeting being recorded. An audio the pipeline reads is
+    // closed before its file goes.
+    fn tidy(&self) {
+        let spared = self.recorder.holding();
+        if self.library.erase_audio(spared.as_ref(), || self.pipeline.let_go()) {
+            // A transcript closed short may owe its minutes now.
+            self.pipeline.changed();
         }
     }
 
@@ -169,14 +233,15 @@ mod tests {
 
     use serde_json::Value;
     use tempfile::TempDir;
-    use time::macros::utc_datetime;
+    use time::macros::{date, utc_datetime};
 
     use super::*;
+    use crate::actions::ActionKey;
     use crate::audio::{FRAME_SAMPLES, FRAMES_PER_SECOND};
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
-    use crate::meeting::MinutesState;
     use crate::meeting::testing::id;
+    use crate::meeting::{ActionId, KeepAudio, MinutesState};
     use crate::recorder::testing::sound;
     use crate::recorder::{Problem, Progress};
     use crate::secret::testing::key;
@@ -187,6 +252,8 @@ mod tests {
     const RECORDER: &str = include_str!("../tests/fixtures/bridge/recorder.json");
     const CHANGES: &str = include_str!("../tests/fixtures/bridge/changes.json");
     const ENGINES: &str = include_str!("../tests/fixtures/bridge/engines.json");
+    const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
+    const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
 
     // The side of an app: each event as it crossed.
     #[derive(Default)]
@@ -261,8 +328,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["listed", "engines"]);
-        assert_eq!(app.told()[1], fixture["events"][0]);
+        assert_eq!(kinds, ["listed", "settings", "engines"]);
+        assert_eq!(app.told()[2], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();
@@ -516,6 +583,149 @@ mod tests {
         assert_eq!(session.sound(&id("recorded-1"), 0, 1_000), Err(AudioError::Absent));
     }
 
+    // A session whose days the test turns.
+    fn dated(folder: &TempDir) -> (Arc<App>, Session, Arc<Mutex<time::UtcDateTime>>) {
+        let today = Arc::new(Mutex::new(utc_datetime!(2026-11-27 8:00)));
+        let clock = today.clone();
+        let app = Arc::new(App::default());
+        let session = Session::open_at(folder.path(), key(1), app.clone(), Box::new(move || *clock.lock().unwrap()));
+        (app, session.unwrap(), today)
+    }
+
+    fn days_later(today: &Mutex<time::UtcDateTime>, days: i64) {
+        *today.lock().unwrap() += time::Duration::days(days);
+    }
+
+    #[test]
+    fn the_audio_is_erased_once_kept_30_days_and_the_text_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, today) = dated(&folder);
+        ask(&session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        session.hear(0, sound(1_200, 5_000.0, 440.0));
+        ask(&session, "{\"type\":\"stop\"}");
+        session.settled();
+        let meeting = app.recorded();
+        days_later(&today, 29);
+        ask(&session, "{\"type\":\"tidy\"}");
+        assert_eq!(files(&folder).len(), 2);
+        days_later(&today, 2);
+        ask(&session, "{\"type\":\"tidy\"}");
+        session.settled();
+        assert_eq!(files(&folder), [format!("{}.notitia", meeting.as_str())]);
+        assert_eq!(session.sound(&meeting, 0, 1_000), Err(AudioError::Absent));
+        let kept = session.meeting(&meeting).unwrap();
+        assert_eq!((kept.duration_ms, kept.transcribed_ms), (1_200, None));
+        let erased = app.told().into_iter().rev().find(|event| event["type"] == "changed").unwrap();
+        assert_eq!(erased["meeting"]["audioErasedAt"], "2026-12-28T08:00:00Z");
+    }
+
+    #[test]
+    fn the_meeting_being_recorded_keeps_its_audio_whatever_the_days() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, today) = dated(&folder);
+        ask(&session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        session.hear(0, sound(1_000, 5_000.0, 440.0));
+        session.settled();
+        let meeting = app.recorded();
+        days_later(&today, 40);
+        ask(&session, "{\"type\":\"pause\"}");
+        ask(&session, "{\"type\":\"tidy\"}");
+        ask(&session, "{\"type\":\"resume\"}");
+        session.hear(0, sound(1_000, 5_000.0, 440.0));
+        ask(&session, "{\"type\":\"stop\"}");
+        session.settled();
+        assert_eq!(files(&folder).len(), 2);
+        assert_eq!(session.meeting(&meeting).unwrap().audio_erased_at, None);
+        assert_eq!(session.sound(&meeting, 0, 2_000).unwrap().len(), 32_000, "recorded on after the tidy-up");
+        ask(&session, "{\"type\":\"tidy\"}");
+        assert_eq!(files(&folder).len(), 1);
+    }
+
+    fn keep(session: &Session, keep_audio: &str) {
+        ask(session, &format!("{{\"type\":\"settings\",\"keepAudio\":\"{keep_audio}\"}}"));
+    }
+
+    fn record(session: &Session, app: &App, talks_ms: &[u64]) -> MeetingId {
+        ask(session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        said(talks_ms).chunks(32_000).for_each(|second| session.hear(0, second.to_vec()));
+        session.settled();
+        app.recorded()
+    }
+
+    fn stop(session: &Session) {
+        ask(session, "{\"type\":\"stop\"}");
+        session.settled();
+    }
+
+    fn audios(folder: &TempDir) -> usize {
+        files(folder).iter().filter(|name| name.ends_with(".audio")).count()
+    }
+
+    #[test]
+    fn until_heard_the_audio_goes_once_the_meeting_is_heard_whole_and_its_minutes_come_from_its_lines() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&folder);
+        keep(&session, "untilHeard");
+        let heard = "{\"type\":\"heard\",\"segments\":[{\"fromMs\":0,\"toMs\":900,\"text\":\"Bonjour à tous.\"}]}";
+        let lender = Lending::answering(&[heard, r#"{"type":"written","text":"SUMMARY: Un point rapide."}"#]);
+        let ear_and_pen = r#"[{"kind":"speech","name":"ear","remote":false,"longestMs":30000},
+            {"kind":"text","name":"pen","remote":false,"contextTokens":4096,"replyTokens":1024}]"#;
+        session.offer(Offer::read(ear_and_pen).unwrap(), lender.clone());
+        let meeting = record(&session, &app, &[3_000]);
+        // Heard as it is said, and kept while it is recorded.
+        assert_eq!((session.meeting(&meeting).unwrap().transcript.len(), audios(&folder)), (1, 1));
+        stop(&session);
+        assert_eq!(files(&folder), [format!("{}.notitia", meeting.as_str())]);
+        let whole = session.meeting(&meeting).unwrap();
+        assert!(whole.audio_erased_at.is_some() && whole.transcribed_ms.is_none());
+        let MinutesState::Written { minutes } = whole.minutes else { panic!("not written") };
+        assert_eq!(minutes.summary, "Un point rapide.");
+        // Heard once, then written: nothing asked to hear it again.
+        let asked: Vec<String> = lender.asked().into_iter().map(|(engine, _, _)| engine).collect();
+        assert_eq!(asked, ["ear", "pen"]);
+    }
+
+    #[test]
+    fn a_shorter_choice_erases_at_once_what_passes_it_but_the_meeting_being_recorded() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, today) = dated(&folder);
+        // Fails every window: each meeting is heard whole all the same.
+        session.offer(offered(&["ear"]), Lending::answering(&[]));
+        let first = record(&session, &app, &[3_000]);
+        stop(&session);
+        assert_eq!(session.meeting(&first).unwrap().transcribed_ms, None);
+        days_later(&today, 2);
+        let second = record(&session, &app, &[3_000]);
+        keep(&session, "week");
+        assert_eq!(audios(&folder), 2, "begun two days ago");
+        keep(&session, "day");
+        assert_eq!(audios(&folder), 1);
+        assert!(session.meeting(&first).unwrap().audio_erased_at.is_some());
+        days_later(&today, 31);
+        keep(&session, "untilHeard");
+        assert_eq!(session.meeting(&second).unwrap().audio_erased_at, None, "being recorded, past a month even");
+        stop(&session);
+        assert_eq!(audios(&folder), 0, "heard whole once stopped");
+    }
+
+    #[test]
+    fn a_meeting_never_heard_keeps_its_audio_30_days_and_a_longer_choice_erases_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, today) = dated(&folder);
+        keep(&session, "day");
+        let meeting = record(&session, &app, &[3_000]);
+        stop(&session);
+        days_later(&today, 29);
+        ask(&session, "{\"type\":\"tidy\"}");
+        assert_eq!(audios(&folder), 1, "no engine to hear it yet");
+        days_later(&today, 1);
+        keep(&session, "week");
+        assert_eq!(audios(&folder), 1);
+        ask(&session, "{\"type\":\"tidy\"}");
+        assert_eq!(audios(&folder), 0);
+        assert!(session.meeting(&meeting).unwrap().audio_erased_at.is_some());
+    }
+
     #[test]
     fn the_meeting_being_recorded_is_told_before_the_meetings_list_it() {
         let folder = tempfile::tempdir().unwrap();
@@ -595,6 +805,136 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_cross_as_the_apps_write_and_read_them() {
+        let fixture: Value = serde_json::from_str(SETTINGS).unwrap();
+        let requests: Vec<Request> = fixture["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|text| Request::read(&text.to_string()).unwrap())
+            .collect();
+        let choices =
+            [Some(KeepAudio::UntilHeard), Some(KeepAudio::Day), Some(KeepAudio::Week), Some(KeepAudio::Month), None];
+        let expected: Vec<Request> = choices.map(|keep_audio| Request::Settings(Choice { keep_audio })).into();
+        assert_eq!(requests, expected);
+        let events: Vec<Value> = choices
+            .into_iter()
+            .flatten()
+            .map(|keep_audio| as_text(&Event::Library(&library::Event::Settings { keep_audio })))
+            .collect();
+        assert_eq!(Value::Array(events), fixture["events"]);
+    }
+
+    // The meetings of the example, lent to a session: each action in them is the one the events of the example tell.
+    fn lend_the_board_meetings(session: &Session, fixture: &Value) {
+        ask(session, &serde_json::json!({"type": "lend", "meetings": fixture["meetings"]}).to_string());
+    }
+
+    #[test]
+    fn the_board_crosses_as_the_apps_write_and_read_it() {
+        let fixture: Value = serde_json::from_str(BOARD).unwrap();
+        let requests: Vec<Request> = fixture["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|text| Request::read(&text.to_string()).unwrap())
+            .collect();
+        let (today, next) = (date!(2026 - 10 - 26), date!(2026 - 10 - 27));
+        let ticked = ActionKey { meeting: id("recorded-1"), action: ActionId::new("3").unwrap() };
+        let expected = vec![
+            Request::Board(Ask { today, lingering: Vec::new() }),
+            Request::Board(Ask { today, lingering: vec![ticked] }),
+            Request::Board(Ask { today: next, lingering: Vec::new() }),
+        ];
+        assert_eq!(requests, expected);
+
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&folder);
+        lend_the_board_meetings(&session, &fixture);
+        for (request, event) in
+            fixture["requests"].as_array().unwrap().iter().zip(fixture["events"].as_array().unwrap())
+        {
+            ask(&session, &request.to_string());
+            assert_eq!(app.told().last(), Some(event), "{request}");
+        }
+    }
+
+    // What the Kotlin of the phones still writes beside the core, until the core gives a key with each name.
+    #[test]
+    fn the_keys_of_the_example_are_the_keys_the_core_makes() {
+        let fixture: Value = serde_json::from_str(BOARD).unwrap();
+        for pair in fixture["keys"].as_array().unwrap() {
+            assert_eq!(
+                crate::actions::person_key(pair["name"].as_str().unwrap()),
+                pair["key"].as_str().unwrap(),
+                "{pair}"
+            );
+        }
+    }
+
+    // Asked for in the middle of a recording, it answers and leaves the recording, the meetings and the other events
+    // as they were.
+    #[test]
+    fn a_board_asked_tells_only_the_board_and_changes_nothing_while_a_meeting_is_recorded() {
+        let fixture: Value = serde_json::from_str(BOARD).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&folder);
+        lend_the_board_meetings(&session, &fixture);
+        ask(&session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        session.hear(0, sound(1_200, 5_000.0, 440.0));
+        session.settled();
+        let (told, state) = (app.told().len(), app.last_state());
+        let before = session.meeting(&id("recorded-1")).unwrap();
+
+        ask(&session, &fixture["requests"][0].to_string());
+        let after = app.told();
+        assert_eq!(after.len(), told + 1);
+        assert_eq!(after.last(), Some(&fixture["events"][0]));
+        assert_eq!(app.last_state(), state);
+        assert!(session.meeting(&id("recorded-1")).unwrap() == before);
+        assert_eq!(state["state"], "recording");
+        ask(&session, "{\"type\":\"stop\"}");
+        session.settled();
+        assert_eq!(app.last_state()["state"], "idle");
+    }
+
+    // Four threads tick and untick the actions of the meetings while another asks: each answer is the meetings as they
+    // were at one instant, so every action is told once and the counts agree.
+    #[test]
+    fn a_board_is_one_instant_whatever_the_threads_change() {
+        let fixture: Value = serde_json::from_str(BOARD).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&folder);
+        lend_the_board_meetings(&session, &fixture);
+        let (meetings, actions) = (["recorded-1", "recorded-1", "recorded-2", "recorded-2"], ["0", "2", "0", "1"]);
+        std::thread::scope(|scope| {
+            for (meeting, action) in meetings.into_iter().zip(actions) {
+                let session = &session;
+                scope.spawn(move || {
+                    for turn in 0..300 {
+                        let edit = serde_json::json!({"type": "edit", "meeting": meeting,
+                            "edit": {"type": "setDone", "action": action, "done": turn % 2 == 0}});
+                        ask(session, &edit.to_string());
+                    }
+                });
+            }
+            for _ in 0..300 {
+                ask(&session, &fixture["requests"][1].to_string());
+            }
+        });
+        let boards: Vec<Value> = app.told().into_iter().filter(|event| event["type"] == "board").collect();
+        assert_eq!(boards.len(), 300);
+        for board in boards {
+            let told = |list: &Value| list.as_array().unwrap().len();
+            let in_groups: usize =
+                board["groups"].as_array().unwrap().iter().map(|group| told(&group["actions"])).sum();
+            // Seven actions in the meetings: each is in one list, and `open` is what the lists of the open ones hold.
+            assert_eq!(told(&board["toComplete"]) + in_groups + told(&board["done"]), 7, "{board}");
+            assert_eq!(board["open"].as_u64().unwrap() as usize, told(&board["toComplete"]) + in_groups, "{board}");
+        }
+    }
+
+    #[test]
     fn every_change_the_apps_write_is_still_a_request() {
         let changes: Vec<Value> = serde_json::from_str(CHANGES).unwrap();
         for change in changes {
@@ -607,7 +947,11 @@ mod tests {
     fn a_damaged_request_is_refused_or_read() {
         let recorder: Value = serde_json::from_str(RECORDER).unwrap();
         let changes: Vec<Value> = serde_json::from_str(CHANGES).unwrap();
+        let settings: Value = serde_json::from_str(SETTINGS).unwrap();
+        let board: Value = serde_json::from_str(BOARD).unwrap();
         let requests = recorder["requests"].as_array().unwrap().iter().chain(&changes);
+        let requests = requests.chain(settings["requests"].as_array().unwrap());
+        let requests = requests.chain(board["requests"].as_array().unwrap());
         let texts: Vec<String> = requests.map(Value::to_string).collect();
         let good: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
         each_damaged(&good, 2_000, |text| {
@@ -626,6 +970,15 @@ mod tests {
             "{\"type\":\"begin\",\"id\":\"recorded-1\",\"startedAt\":\"2026-11-11T07:00:00Z\",\"offsetMinutes\":60}",
             "{\"type\":\"forget\",\"meetings\":[]}",
             "{\"type\":\"heard\",\"meeting\":\"recorded-1\",\"lines\":[],\"fromMs\":0,\"untilMs\":null}",
+            "{\"type\":\"settings\",\"keepAudio\":\"fortnight\"}",
+            "{\"type\":\"settings\",\"keepAudio\":30}",
+            "{\"type\":\"setting\",\"keepAudio\":\"day\"}",
+            "{\"type\":\"board\"}",
+            "{\"type\":\"board\",\"today\":null}",
+            "{\"type\":\"board\",\"today\":\"2026-02-30\"}",
+            "{\"type\":\"board\",\"today\":\"26/10/2026\"}",
+            "{\"type\":\"board\",\"today\":\"2026-10-26\",\"lingering\":[{\"meeting\":\"../x\",\"action\":\"1\"}]}",
+            "{\"type\":\"boards\",\"today\":\"2026-10-26\"}",
         ] {
             assert_eq!(Request::read(text), None, "{text}");
         }

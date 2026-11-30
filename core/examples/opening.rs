@@ -1,5 +1,8 @@
-// How long the meetings of a folder take to open, without and with their index (T-75), then with their audio and their
-// minutes owed, as on a phone with no model yet (T-95). Through the same calls as an app, and optimised as an app is:
+// How long the meetings of a folder take to open, without and with their index (T-75), sealed (T-96), then with their
+// audio and their minutes owed, as on a phone with no model yet (T-95), how long the files written in clear before the
+// seal take to be sealed at the first launch, how long their audio takes to be erased once kept 30 days (T-97), and
+// what a tidy-up costs once nothing is left to erase, as every hour finds it (T-103).
+// Through the same calls as an app, and optimised as an app is:
 // cargo run --release --example opening
 // A folder given after `--` keeps the meetings, to push them to a phone and time its launch there.
 #![expect(clippy::print_stdout, clippy::disallowed_methods, reason = "a measure reads the clock and prints")]
@@ -11,11 +14,13 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use notitia::audio::{FRAME_MS, FRAME_SAMPLES};
+use notitia::format;
 use notitia::library::{Event, Library, Listener};
 use notitia::meeting::{
     ActionDraft, ActionSource, Change, Edit, Extra, InvalidId, MeetingId, MinutesDraft, TranscriptLine,
 };
 use notitia::secret::Key;
+use notitia::{Request, Session};
 use time::macros::utc_datetime;
 
 const MEETINGS: u32 = 300;
@@ -47,6 +52,13 @@ impl Listener for Screen {
             let _ = self.listed.set(Instant::now());
         }
     }
+}
+
+// The app of a tidy-up, which is told nothing it waits for.
+struct Away;
+
+impl notitia::Listener for Away {
+    fn on_event(&self, _: &notitia::Event) {}
 }
 
 fn id(meeting: u32) -> Result<MeetingId, InvalidId> {
@@ -125,9 +137,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let temporary = tempfile::tempdir()?;
     let kept = std::env::args_os().nth(1).map(PathBuf::from);
     let folder = kept.as_deref().unwrap_or(temporary.path());
-    let library = Library::open(folder, None, Arc::new(Screen::default()))?;
+    let library = Library::open(folder, Some(key()?), Arc::new(Screen::default()))?;
     for meeting in 0..MEETINGS {
         hour(meeting)?.into_iter().for_each(|change| library.apply(change));
+    }
+    // The same meetings as the app wrote them before the seal, in clear.
+    let clear = tempfile::tempdir()?;
+    for meeting in 0..MEETINGS {
+        let whole = library.meeting(&id(meeting)?)?;
+        fs::write(clear.path().join(format!("{}.notitia", whole.id.as_str())), format::encode(&whole)?)?;
     }
     drop(library);
     let mut size = 0;
@@ -137,13 +155,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("{MEETINGS} meetings of one hour, {} MB, their files still in the memory of the system", size / 1_000_000);
     // A file as recent as the index is read again: the meetings are left to age past that.
     thread::sleep(Duration::from_secs(3));
-    drop(open("without the index", folder, None)?);
-    let library = open("with the index", folder, None)?;
+    drop(open("without the index", folder, Some(key()?))?);
+    let library = open("with the index", folder, Some(key()?))?;
     for meeting in 0..CHANGED {
         library.apply(Change::Edit { meeting: id(meeting)?, edit: Edit::Rename { title: "Point produit".into() } });
     }
     drop(library);
-    drop(open(&format!("with the index, {CHANGED} meetings changed since"), folder, None)?);
+    drop(open(&format!("with the index, {CHANGED} meetings changed since"), folder, Some(key()?))?);
+    drop(open("written in clear, sealed at this launch", clear.path(), Some(key()?))?);
+    thread::sleep(Duration::from_secs(3));
+    drop(open("sealed at the launch before, without the index", clear.path(), Some(key()?))?);
 
     let owed = tempfile::tempdir()?;
     let library = Library::open(owed.path(), Some(key()?), Arc::new(Screen::default()))?;
@@ -162,5 +183,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         best = best.min(asked.elapsed());
     }
     println!("{:<42} opened after {:>7.1} ms", "with their audio, the best of five", millis(best));
+    // Begun in January: past their 30 days, as the first tidy-up of a phone of the team finds them. Each audio goes, and
+    // each meeting, its transcript closed, is written again.
+    let session = Session::open(owed.path(), Some(key()?), Arc::new(Away))?;
+    let asked = Instant::now();
+    session.apply(Request::read("{\"type\":\"tidy\"}").ok_or("not a request")?);
+    let tidied = asked.elapsed();
+    let mut left = 0;
+    for file in fs::read_dir(owed.path())? {
+        left += usize::from(file?.file_name().to_string_lossy().ends_with(".audio"));
+    }
+    println!("{:<42} erased after {:>7.1} ms, {left} left", format!("{MEETINGS} audios kept 30 days"), millis(tidied));
+    // Nothing left to erase: a pass over the meetings in memory, and a look for the file of each one past its days.
+    // Nothing is read, written or told.
+    let (mut best, mut worst) = (Duration::MAX, Duration::ZERO);
+    for _ in 0..20 {
+        let asked = Instant::now();
+        session.apply(Request::read("{\"type\":\"tidy\"}").ok_or("not a request")?);
+        let took = asked.elapsed();
+        (best, worst) = (best.min(took), worst.max(took));
+    }
+    let empty = format!("{MEETINGS} meetings, nothing left to erase");
+    println!("{empty:<42} tidied after {:>7.2} ms at best, {:.2} ms at worst of 20", millis(best), millis(worst));
     Ok(())
 }

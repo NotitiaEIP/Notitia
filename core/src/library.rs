@@ -1,4 +1,6 @@
 mod index;
+mod sealed;
+mod settings;
 mod store;
 
 use std::cmp::Ordering;
@@ -11,9 +13,13 @@ use serde::Serialize;
 use time::UtcDateTime;
 
 use crate::audio::{self, AudioError};
-use crate::meeting::{Change, Meeting, MeetingId, MinutesDraft, MinutesState, Stamp, TranscriptLine};
+use crate::meeting::{
+    self, Change, Due, KeepAudio, Meeting, MeetingId, MinutesDraft, MinutesState, Stamp, TranscriptLine,
+};
 use crate::secret::Key;
-use store::Store;
+pub use settings::Choice;
+use settings::Settings;
+use store::{Loaded, Store};
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -27,7 +33,7 @@ pub trait Listener: Send + Sync {
 #[derive(Serialize)]
 #[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 #[expect(clippy::large_enum_variant, reason = "an event lives for one call: a box would only add an allocation")]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
     // Every meeting, the latest first: once the folder is read, and again when samples are lent.
     Listed { meetings: Vec<Meeting> },
@@ -36,6 +42,8 @@ pub enum Event {
     Removed { meetings: Vec<MeetingId> },
     // The meetings whose file is behind what the app shows. Empty once every one is written.
     Unsaved { meetings: Vec<MeetingId> },
+    // Every choice of the user, as the core applies it: once the meetings are listed, and again at each change.
+    Settings { keep_audio: KeepAudio },
 }
 
 #[derive(Debug, PartialEq)]
@@ -80,13 +88,18 @@ struct Meetings {
     deleted: HashSet<MeetingId>,
 }
 
-type Clock = Box<dyn Fn() -> UtcDateTime + Send + Sync>;
+pub(crate) type Clock = Box<dyn Fn() -> UtcDateTime + Send + Sync>;
+
+// The choices of the user, and whether their file is behind them: a full disk, say.
+struct Chosen {
+    settings: Settings,
+    unwritten: bool,
+}
 
 // The meetings of a folder: the one place that holds them, changes them and writes them.
 pub struct Library {
+    // With the key of the app: without one, no meeting nor audio is written, and no audio is read.
     store: Store,
-    // The key of the app. Without one no audio is written nor read: none ever reaches the disk in clear.
-    key: Option<Key>,
     device: String,
     listener: Arc<dyn Listener>,
     clock: Clock,
@@ -96,6 +109,9 @@ pub struct Library {
     // Held only to read or to change a meeting, never across the disk or the listener: opening a meeting does not
     // wait for a write.
     meetings: Mutex<Meetings>,
+    // Held from a choice to its file and its event, so two choices are written and told in the order they are made.
+    // Never with another lock.
+    settings: Mutex<Chosen>,
 }
 
 impl Library {
@@ -115,9 +131,9 @@ impl Library {
         clock: Clock,
     ) -> Result<Self, LibraryError> {
         let read = |_: io::Error| LibraryError::Unreadable;
-        let store = Store::open(directory).map_err(read)?;
+        let store = Store::open(directory, key).map_err(read)?;
         let device = store.device().map_err(read)?;
-        let (stored, index) = store.load(clock()).map_err(read)?;
+        let Loaded { meetings: stored, index, clear } = store.load(clock()).map_err(read)?;
         // A recording the app did not live to stop lasts as long as its audio. Only an audio whose size tells
         // another length than its meeting's is opened: a launch deciphers none of three hundred meetings whose
         // minutes wait for a model.
@@ -127,10 +143,10 @@ impl Library {
         };
         let lasted: Vec<Change> = stored
             .iter()
-            .filter(|meeting| meeting.minutes == MinutesState::Writing)
+            .filter(|meeting| meeting.minutes == MinutesState::Writing && meeting.audio_erased_at.is_none())
             .filter(cut)
             .filter_map(|meeting| {
-                let duration_ms = open_audio(&store, key.as_ref(), &meeting.id).ok()?.duration_ms();
+                let duration_ms = open_audio(&store, &meeting.id).ok()?.duration_ms();
                 Some(Change::Lasted { meeting: meeting.id.clone(), duration_ms })
             })
             .collect();
@@ -138,19 +154,34 @@ impl Library {
         let mut meetings = Meetings { entries: entries.collect(), deleted: HashSet::new() };
         meetings.sort();
         let stamp = Stamp { at: clock(), device: &device };
-        let behind: BTreeSet<MeetingId> = lasted
+        let mut behind: BTreeSet<MeetingId> = lasted
             .into_iter()
             .filter_map(|change| meetings.apply(change, stamp))
             .flat_map(|(_, files)| files)
             .collect();
+        // Written in clear before the files were sealed: sealed now, by the same path as any file behind. Without a key
+        // they stay as they are, read and never written.
+        if store.key().is_some() {
+            behind.extend(clear);
+        }
         listener.on_event(&Event::Listed { meetings: meetings.list() });
+        // A file this app cannot read is not rewritten until the user chooses: a newer app may have written it.
+        let settings = store.settings().unwrap_or_default();
+        listener.on_event(&Event::Settings { keep_audio: settings.keep_audio });
         // After the list: the first screen does not wait for a cache, nor for the meetings that lasted, to reach the
         // disk.
         if let Some(index) = index {
             store.keep(index);
         }
-        let library =
-            Self { store, key, device, listener, clock, behind: Mutex::new(behind), meetings: Mutex::new(meetings) };
+        let library = Self {
+            store,
+            device,
+            listener,
+            clock,
+            behind: Mutex::new(behind),
+            meetings: Mutex::new(meetings),
+            settings: Mutex::new(Chosen { settings, unwritten: false }),
+        };
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
     }
@@ -170,8 +201,9 @@ impl Library {
     pub(crate) fn change(&self, change: Change) -> bool {
         let mut behind = lock(&self.behind);
         let were_behind = behind.clone();
-        if let Change::Heard { meeting, from_ms, .. } = &change {
-            self.hold_lines(meeting, *from_ms);
+        let reads = lock(&self.meetings).reads_lines(&change).cloned();
+        if let Some(meeting) = reads {
+            self.hold_lines(&meeting);
         }
         let stamp = Stamp { at: (self.clock)(), device: &self.device };
         let changed = lock(&self.meetings).apply(change, stamp);
@@ -188,10 +220,7 @@ impl Library {
     // Heard lines are added to those of the file, never to a copy the pipeline read before: a line corrected meanwhile
     // stays corrected. They are brought into memory under `behind`, so no change comes between the read and the
     // adding, and only for a change that will take them. A file that cannot be read keeps them: nothing is added.
-    fn hold_lines(&self, id: &MeetingId, from_ms: u64) {
-        if !lock(&self.meetings).hears_from_file(id, from_ms) {
-            return;
-        }
+    fn hold_lines(&self, id: &MeetingId) {
         if let Ok(file) = self.store.read(id) {
             lock(&self.meetings).hold(id, file.transcript);
         }
@@ -209,13 +238,21 @@ impl Library {
     // The audio of a meeting, to add sound to: made the first time, taken up where it stopped after that. A sample
     // has none, nor a meeting the library does not keep.
     pub fn record(&self, id: &MeetingId, tracks: usize) -> Result<audio::Writer, AudioError> {
-        let key = self.key.as_ref().ok_or(AudioError::Locked)?;
-        // Held as a change holds it: a meeting deleted meanwhile does not get an audio back.
+        let key = self.store.key().ok_or(AudioError::Locked)?;
+        // Held as a change holds it: a meeting deleted or erased meanwhile does not get an audio back.
         let _changes = lock(&self.behind);
-        if !lock(&self.meetings).has_file(id) {
+        if !lock(&self.meetings).records(id) {
             return Err(AudioError::Absent);
         }
         audio::Writer::open(self.store.audio(id, true)?, key, tracks)
+    }
+
+    // What `read` makes of every meeting, samples included, in the order of the list. The meetings are held for the
+    // length of the call alone: what is made of them is told after.
+    pub(crate) fn view<T>(&self, read: impl FnOnce(&[&Meeting]) -> T) -> T {
+        let meetings = lock(&self.meetings);
+        let all: Vec<&Meeting> = meetings.entries.iter().map(|entry| &entry.meeting).collect();
+        read(&all)
     }
 
     // What `which` makes of the meetings kept in a file, in the order of the list: the latest first.
@@ -225,13 +262,90 @@ impl Library {
         kept.filter_map(|entry| which(&entry.meeting)).collect()
     }
 
+    // Gone once marked erased, though its file may wait to be deleted: nothing reads it again.
     pub fn audio(&self, id: &MeetingId) -> Result<audio::Reader, AudioError> {
-        open_audio(&self.store, self.key.as_ref(), id)
+        if lock(&self.meetings).erased(id) {
+            return Err(AudioError::Absent);
+        }
+        open_audio(&self.store, id)
+    }
+
+    // The audio of the meetings kept as long as the user chose but that of `spared`, the one being recorded. Whether a
+    // meeting changed.
+    pub(crate) fn erase_audio(&self, spared: Option<&MeetingId>, let_go: impl FnOnce()) -> bool {
+        self.erase_where(|kept| Some(&kept.id) != spared, let_go)
+    }
+
+    // Once the pipeline has heard a meeting whole, on its own thread: it holds no audio open by then, and the recorder
+    // never holds a meeting heard whole. Until heard, its audio goes now, its minutes written from its lines.
+    pub(crate) fn erase_heard(&self, id: &MeetingId) -> bool {
+        self.erase_where(|kept| &kept.id == id, || {})
+    }
+
+    // Each meeting `among` those whose audio is due is marked first, then its file deleted once `let_go` returns, when
+    // nothing reads it any more. Killed in between, the next call finds it marked, its audio still there, and deletes
+    // it. A file that cannot be deleted stays marked, and the next call tries again. Without the key, nothing: the mark
+    // could not be written, and the next launch would find a meeting without its audio nor the day it went.
+    fn erase_where(&self, among: impl Fn(&Meeting) -> bool, let_go: impl FnOnce()) -> bool {
+        if !self.has_key() {
+            return false;
+        }
+        let (now, keep) = (self.now(), self.keep_audio());
+        let due = self.kept(|kept| {
+            let due = among(kept).then(|| meeting::due(kept, now, keep))??;
+            // Listed without its lines: one that may never have been heard is read whole, which tells.
+            Some((kept.id.clone(), due == Due::Heard && kept.never_heard()))
+        });
+        let heard = |id: &MeetingId| self.whole(id).is_some_and(|whole| whole.is_ok_and(|whole| !whole.never_heard()));
+        // Never marked without an audio to erase: the meetings of the Kotlin app never had one.
+        let erasing: Vec<MeetingId> = due
+            .into_iter()
+            .filter(|(id, unsure)| self.store.has_audio(id) && (!unsure || heard(id)))
+            .map(|(id, _)| id)
+            .collect();
+        if erasing.is_empty() {
+            return false;
+        }
+        // Each one marked, none skipped once one has changed.
+        let mut changed = false;
+        for id in &erasing {
+            changed |= self.change(Change::Erased { meeting: id.clone() });
+        }
+        let_go();
+        // Held as a change holds it: no audio is made again in between.
+        let _changes = lock(&self.behind);
+        self.store.erase_audio(&erasing);
+        changed
+    }
+
+    // A choice the same as before changes nothing and tells nothing. Whether the audio is now kept less long: what
+    // passes the new choice is then due at once.
+    pub(crate) fn choose(&self, choice: Choice) -> bool {
+        let mut chosen = lock(&self.settings);
+        let before = chosen.settings.keep_audio;
+        let Some(keep_audio) = choice.keep_audio.filter(|keep_audio| *keep_audio != before) else { return false };
+        chosen.settings.keep_audio = keep_audio;
+        // Held for the session all the same, and written again at the next tidy-up.
+        chosen.unwritten = self.store.keep_settings(&chosen.settings).is_err();
+        self.listener.on_event(&Event::Settings { keep_audio });
+        keep_audio < before
+    }
+
+    // The file of the choices, if it could not be written when they were made.
+    pub(crate) fn keep_settings(&self) {
+        let mut chosen = lock(&self.settings);
+        if chosen.unwritten {
+            chosen.unwritten = self.store.keep_settings(&chosen.settings).is_err();
+        }
+    }
+
+    fn keep_audio(&self) -> KeepAudio {
+        lock(&self.settings).settings.keep_audio
     }
 
     // Without it nothing is recorded: no audio reaches the disk in clear.
     pub(crate) fn has_key(&self) -> bool {
-        self.key.is_some()
+        self.store.key().is_some()
     }
 
     // A recording is dated by the clock its changes are.
@@ -264,8 +378,8 @@ impl Library {
     }
 }
 
-fn open_audio(store: &Store, key: Option<&Key>, id: &MeetingId) -> Result<audio::Reader, AudioError> {
-    let key = key.ok_or(AudioError::Locked)?;
+fn open_audio(store: &Store, id: &MeetingId) -> Result<audio::Reader, AudioError> {
+    let key = store.key().ok_or(AudioError::Locked)?;
     let file = store.audio(id, false).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => AudioError::Absent,
         _ => AudioError::Unreadable,
@@ -346,7 +460,7 @@ impl Meetings {
             }
             Change::Rehear { meeting } => {
                 let (at, entry) = self.find(&meeting)?;
-                if !entry.owes_minutes() {
+                if !entry.owes_minutes() || entry.meeting.audio_erased_at.is_some() {
                     return None;
                 }
                 entry.meeting.transcribed_ms = Some(0);
@@ -365,6 +479,26 @@ impl Meetings {
                 stamp.mark(&mut entry.meeting);
                 Some(entry.told(at))
             }
+            Change::Erased { meeting } => {
+                let (at, entry) = self.find(&meeting)?;
+                if entry.meeting.audio_erased_at.is_some() || entry.file().is_none() {
+                    return None;
+                }
+                entry.meeting.audio_erased_at = Some(stamp.at);
+                if entry.meeting.transcribed_ms.take().is_some() {
+                    // Closed on what was heard, as the end of its audio would close it. Lines that could not be read
+                    // leave its minutes owed, settled by the writer once they can.
+                    let owed = match &entry.transcript {
+                        Transcript::Unwritten(lines) => MinutesDraft::owed(lines),
+                        Transcript::Written | Transcript::Lent(_) => MinutesDraft::Writing,
+                    };
+                    owed.settle(&mut entry.meeting);
+                }
+                stamp.mark(&mut entry.meeting);
+                Some(entry.told(at))
+            }
+            // The session's: it reaches the meetings as one Erased each, the meeting being recorded spared.
+            Change::Tidy => None,
             Change::Lend { meetings } => {
                 let known = self.entries.len();
                 for mut meeting in meetings {
@@ -412,13 +546,18 @@ impl Meetings {
         Some((entry.meeting.clone(), lines))
     }
 
-    // Heard lines from `from_ms` would be added to lines that are only in the file.
-    fn hears_from_file(&self, id: &MeetingId, from_ms: u64) -> bool {
-        self.entries.iter().any(|entry| {
-            &entry.meeting.id == id
-                && entry.meeting.transcribed_ms == Some(from_ms)
-                && matches!(entry.transcript, Transcript::Written)
-        })
+    // The meeting whose lines, only in its file, the change would add to or settle its minutes from: heard lines
+    // at the edge it reached, or an erased audio that closes a transcript still heard.
+    fn reads_lines<'a>(&self, change: &'a Change) -> Option<&'a MeetingId> {
+        let (id, edge) = match change {
+            Change::Heard { meeting, from_ms, .. } => (meeting, Some(*from_ms)),
+            Change::Erased { meeting } => (meeting, None),
+            _ => return None,
+        };
+        let entry = self.entries.iter().find(|entry| &entry.meeting.id == id)?;
+        let heard = entry.meeting.transcribed_ms?;
+        let takes = edge.is_none_or(|edge| edge == heard) && entry.meeting.audio_erased_at.is_none();
+        (takes && matches!(entry.transcript, Transcript::Written)).then_some(id)
     }
 
     // The lines of its file, held until they are written again with those added.
@@ -429,8 +568,14 @@ impl Meetings {
         }
     }
 
-    fn has_file(&self, id: &MeetingId) -> bool {
-        self.entries.iter().any(|entry| &entry.meeting.id == id && entry.file().is_some())
+    // Kept in a file, its audio not erased.
+    fn records(&self, id: &MeetingId) -> bool {
+        let entry = self.entries.iter().find(|entry| &entry.meeting.id == id);
+        entry.is_some_and(|entry| entry.file().is_some() && entry.meeting.audio_erased_at.is_none())
+    }
+
+    fn erased(&self, id: &MeetingId) -> bool {
+        self.entries.iter().any(|entry| &entry.meeting.id == id && entry.meeting.audio_erased_at.is_some())
     }
 
     // Its lines are in the file now: they leave the memory.
@@ -482,8 +627,11 @@ mod tests {
     const NOW: UtcDateTime = utc_datetime!(2026-11-11 8:00);
     const LONG_BEFORE: UtcDateTime = utc_datetime!(2026-11-10 8:00);
     const V1_BY_KOTLIN: &str = include_str!("../tests/fixtures/meeting-v1.notitia");
+    const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
+    // What a launch tells: the list, then the choices of the user.
+    const AT_LAUNCH: usize = 2;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -496,6 +644,8 @@ mod tests {
         files_when_told: Mutex<Vec<Option<Meeting>>>,
         // Whether the folder had its index each time the list was told.
         index_when_listed: Mutex<Vec<bool>>,
+        // Each choice as it was told.
+        kept_audio: Mutex<Vec<KeepAudio>>,
     }
 
     impl Listener for App {
@@ -514,12 +664,13 @@ mod tests {
                 }
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
+                Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
             }
         }
     }
 
     fn on_disk(folder: &std::path::Path, id: &MeetingId) -> Option<Meeting> {
-        Store::open(folder.into()).unwrap().read(id).ok()
+        Store::open(folder.into(), Some(key(1))).unwrap().read(id).ok()
     }
 
     struct Phone {
@@ -530,7 +681,7 @@ mod tests {
 
     fn phone(stored: &[Meeting]) -> Phone {
         let folder = tempfile::tempdir().unwrap();
-        let store = Store::open(folder.path().into()).unwrap();
+        let store = Store::open(folder.path().into(), Some(key(1))).unwrap();
         stored.iter().for_each(|meeting| store.write(meeting).unwrap());
         launch(folder)
     }
@@ -538,7 +689,7 @@ mod tests {
     // Its meetings written long before the launch: the next launch trusts what the index kept of them.
     fn settled(stored: &[Meeting]) -> (Phone, Store) {
         let folder = tempfile::tempdir().unwrap();
-        let store = Store::open(folder.path().into()).unwrap();
+        let store = Store::open(folder.path().into(), Some(key(1))).unwrap();
         for meeting in stored {
             store.write(meeting).unwrap();
             store.date(&meeting.id, LONG_BEFORE);
@@ -579,6 +730,19 @@ mod tests {
 
         fn device(&self) -> String {
             fs::read_to_string(self.path("device")).unwrap()
+        }
+
+        fn kept_audio(&self) -> Vec<KeepAudio> {
+            self.app.kept_audio.lock().unwrap().clone()
+        }
+
+        // Whether the audio is now kept less long.
+        fn choose(&self, keep_audio: KeepAudio) -> bool {
+            self.library.choose(Choice { keep_audio: Some(keep_audio) })
+        }
+
+        fn settings_file(&self) -> Option<Vec<u8>> {
+            fs::read(self.path("settings")).ok()
         }
 
         fn edit(&self, meeting: &str, edit: Edit) {
@@ -703,7 +867,7 @@ mod tests {
         assert_eq!(phone.list(), std::slice::from_ref(&renamed));
         assert_eq!(*phone.app.files_when_told.lock().unwrap(), [Some(heard("recorded-1"))]);
         assert_eq!(phone.file("recorded-1"), Some(Meeting { transcript: heard("recorded-1").transcript, ..renamed }));
-        assert_eq!(phone.told(), 2);
+        assert_eq!(phone.told(), AT_LAUNCH + 1);
     }
 
     #[test]
@@ -715,7 +879,7 @@ mod tests {
         phone.edit("recorded-1", Edit::SetDone { action: first(), done: false });
         phone.delete(&["recorded-7"]);
         phone.library.apply(Change::Lend { meetings: vec![heard("recorded-1")] });
-        assert_eq!(phone.told(), 1);
+        assert_eq!(phone.told(), AT_LAUNCH);
         assert_eq!(fs::metadata(phone.path("recorded-1.notitia")).unwrap().modified().unwrap(), written);
     }
 
@@ -1006,7 +1170,7 @@ mod tests {
     fn the_seconds_of_an_audio_are_told_by_its_size_alone() {
         let phone = phone(&[]);
         let seconds = |meeting: &str| {
-            audio::seconds(Store::open(phone.folder.path().into()).unwrap().audio(&id(meeting), false).unwrap())
+            audio::seconds(Store::open(phone.folder.path().into(), None).unwrap().audio(&id(meeting), false).unwrap())
         };
         for (meeting, frames, held) in
             [("recorded-1", 0, 0), ("recorded-2", 50, 1), ("recorded-3", 51, 2), ("recorded-4", 130, 3)]
@@ -1127,6 +1291,303 @@ mod tests {
         assert_eq!(phone.file("recorded-9").unwrap().transcript.len(), 1);
     }
 
+    // Begun 30 days before the launch to the minute: the audio of `aged` has been kept as long as the rule says.
+    const AGED: UtcDateTime = utc_datetime!(2026-10-12 8:00);
+
+    fn aged(name: &str) -> Meeting {
+        Meeting { started_at: AGED, ..heard(name) }
+    }
+
+    fn with_audio(phone: &Phone, meeting: &str) {
+        let mut writer = phone.library.record(&id(meeting), 1).unwrap();
+        chord(70).iter().for_each(|frame| writer.write(&[*frame]).unwrap());
+        writer.finish().unwrap();
+    }
+
+    fn has_audio(phone: &Phone, meeting: &str) -> bool {
+        phone.path(&format!("{meeting}.audio")).exists()
+    }
+
+    fn tidy(phone: &Phone, spared: Option<&str>) -> bool {
+        phone.library.erase_audio(spared.map(id).as_ref(), || {})
+    }
+
+    #[test]
+    fn the_audio_kept_30_days_is_erased_and_the_rest_of_the_meeting_stays() {
+        let titled = Meeting { title: Some("Point produit".into()), ..aged("recorded-1") };
+        let younger = Meeting { started_at: AGED + time::Duration::minutes(1), ..heard("recorded-2") };
+        let phone = phone(&[titled.clone(), younger, aged("recorded-3")]);
+        ["recorded-1", "recorded-2"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        let told = phone.told();
+        assert!(tidy(&phone, None));
+        assert!(!has_audio(&phone, "recorded-1") && has_audio(&phone, "recorded-2"));
+        let erased = Meeting { audio_erased_at: Some(NOW), modified_at: NOW, device: phone.device(), ..titled };
+        assert_eq!(phone.file("recorded-1"), Some(erased.clone()));
+        let shown = phone.list().into_iter().find(|meeting| meeting.id == erased.id);
+        assert_eq!(shown, Some(Meeting { transcript: Vec::new(), ..erased }));
+        // The meeting begun a minute later keeps its audio; one that never had any is not said to have lost it.
+        assert_eq!(phone.file("recorded-2").unwrap().audio_erased_at, None);
+        assert_eq!(phone.file("recorded-3"), Some(aged("recorded-3")));
+        assert_eq!(phone.told(), told + 1);
+        // Done once: the next tidy-up has nothing left to erase.
+        assert!(!tidy(&phone, None));
+        assert_eq!(phone.told(), told + 1);
+        assert_eq!(phone.relaunched().file("recorded-1").unwrap().audio_erased_at, Some(NOW));
+    }
+
+    #[test]
+    fn neither_the_meeting_being_recorded_nor_a_sample_loses_its_audio() {
+        let phone = phone(&[aged("recorded-1")]);
+        with_audio(&phone, "recorded-1");
+        phone.library.apply(Change::Lend { meetings: vec![aged("sample-1")] });
+        assert!(!tidy(&phone, Some("recorded-1")));
+        assert!(has_audio(&phone, "recorded-1"));
+        assert_eq!(phone.library.meeting(&id("sample-1")).unwrap().audio_erased_at, None);
+    }
+
+    #[test]
+    fn a_meeting_still_heard_closes_its_transcript_on_what_was_heard() {
+        let heard_on = |name: &str, lines: Vec<TranscriptLine>| Meeting {
+            transcribed_ms: Some(30_000),
+            minutes: MinutesState::Writing,
+            transcript: lines,
+            ..aged(name)
+        };
+        let silent = TranscriptLine { at_ms: 0, text: None, speaker: None, extra: Extra::new() };
+        // Its lines only in its file, as a launch finds them.
+        let phone = phone(&[
+            heard_on("recorded-1", vec![line(0, "Bonjour à tous.")]),
+            heard_on("recorded-2", vec![silent]),
+            Meeting { minutes: aged("recorded-3").minutes, ..heard_on("recorded-3", vec![]) },
+        ]);
+        ["recorded-1", "recorded-2", "recorded-3"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        assert!(tidy(&phone, None));
+        let closed = |meeting: &str| {
+            let file = phone.file(meeting).unwrap();
+            (file.transcribed_ms, file.minutes, file.transcript.len())
+        };
+        assert_eq!(closed("recorded-1"), (None, MinutesState::Writing, 1));
+        let nothing_said = Minutes { summary: String::new(), decisions: vec![], actions: vec![], extra: Extra::new() };
+        assert_eq!(closed("recorded-2"), (None, MinutesState::Written { minutes: nothing_said }, 1));
+        // Minutes already written stay as they were.
+        assert_eq!(closed("recorded-3"), (None, aged("recorded-3").minutes, 0));
+        // Nothing is left to hear, so nothing to hear again either.
+        assert!(!phone.library.change(Change::Rehear { meeting: id("recorded-1") }));
+        assert!(!phone.heard("recorded-1", &["Plus tard."], 30_000, None));
+    }
+
+    #[test]
+    fn an_audio_marked_erased_is_neither_read_nor_made_again() {
+        let phone = phone(&[Meeting { minutes: MinutesState::Writing, ..aged("recorded-1") }]);
+        with_audio(&phone, "recorded-1");
+        let sealed = fs::read(phone.path("recorded-1.audio")).unwrap();
+        // Killed between the mark and the deletion.
+        assert!(phone.library.change(Change::Erased { meeting: id("recorded-1") }));
+        assert_eq!(phone.library.audio(&id("recorded-1")).err(), Some(AudioError::Absent));
+        assert_eq!(phone.library.record(&id("recorded-1"), 1).err(), Some(AudioError::Absent));
+        assert_eq!(fs::read(phone.path("recorded-1.audio")).unwrap(), sealed);
+        // The launch does not open it to tell its length.
+        phone.lasted("recorded-1", 9_000);
+        let phone = phone.relaunched();
+        assert_eq!(phone.file("recorded-1").unwrap().duration_ms, 9_000);
+        let told = phone.told();
+        assert!(!tidy(&phone, None), "marked already");
+        assert!(!has_audio(&phone, "recorded-1"));
+        assert_eq!(phone.told(), told);
+    }
+
+    #[test]
+    fn an_audio_is_let_go_after_its_meeting_is_marked_and_before_it_is_deleted() {
+        let phone = phone(&[aged("recorded-1")]);
+        with_audio(&phone, "recorded-1");
+        let mut let_go = Vec::new();
+        phone.library.erase_audio(None, || {
+            let marked = phone.library.audio(&id("recorded-1")).err() == Some(AudioError::Absent);
+            let_go.push((marked, has_audio(&phone, "recorded-1")));
+        });
+        assert_eq!(let_go, [(true, true)]);
+        assert!(!has_audio(&phone, "recorded-1"));
+    }
+
+    #[test]
+    fn an_audio_that_cannot_be_deleted_is_tried_again_at_the_next_tidy_up() {
+        let phone = phone(&[aged("recorded-1")]);
+        // In its place, what no system deletes as a file, whoever runs the tests.
+        fs::create_dir(phone.path("recorded-1.audio")).unwrap();
+        assert!(tidy(&phone, None));
+        assert!(phone.path("recorded-1.audio").is_dir());
+        fs::remove_dir(phone.path("recorded-1.audio")).unwrap();
+        fs::write(phone.path("recorded-1.audio"), b"sealed").unwrap();
+        assert!(!tidy(&phone, None));
+        assert!(!has_audio(&phone, "recorded-1"));
+    }
+
+    // The mark could not be written: the next launch would find a meeting without its audio nor the day it went.
+    #[test]
+    fn without_the_key_no_audio_is_erased() {
+        // Written in clear before the seal, so listed without the key, its audio beside it.
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("recorded-1.notitia"), crate::format::encode(&aged("recorded-1")).unwrap())
+            .unwrap();
+        fs::write(folder.path().join("recorded-1.audio"), b"sealed").unwrap();
+        let app = Arc::new(App::default());
+        let keyless = Library::open_at(folder.path().into(), None, app.clone(), Box::new(|| NOW)).unwrap();
+        assert_eq!(app.list.lock().unwrap().len(), 1);
+        // A choice holds no word of a meeting: kept without the key.
+        assert!(keyless.choose(Choice { keep_audio: Some(KeepAudio::UntilHeard) }));
+        assert_eq!(fs::read(folder.path().join("settings")).unwrap(), br#"{"version":1,"keepAudio":"untilHeard"}"#);
+        assert!(!keyless.erase_audio(None, || {}));
+        assert!(!keyless.erase_heard(&id("recorded-1")));
+        assert!(folder.path().join("recorded-1.audio").exists());
+        assert!(app.unsaved.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_first_and_the_last_years_are_tidied_up_without_a_panic() {
+        let first = Meeting { started_at: utc_datetime!(0000-01-01 0:00), ..heard("recorded-1") };
+        let last = Meeting { started_at: utc_datetime!(9999-12-31 23:59), ..heard("recorded-2") };
+        let phone = phone(&[first, last]);
+        ["recorded-1", "recorded-2"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        assert!(tidy(&phone, None));
+        assert!(!has_audio(&phone, "recorded-1") && has_audio(&phone, "recorded-2"));
+    }
+
+    #[test]
+    fn the_choice_of_the_user_is_told_once_the_meetings_are_listed_and_kept_from_one_launch_to_the_next() {
+        let phone = phone(&[]);
+        let kinds = |phone: &Phone| {
+            let events = phone.app.events.lock().unwrap();
+            events.iter().take(2).map(|event| matches!(event, Event::Settings { .. })).collect::<Vec<_>>()
+        };
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Month]));
+        assert!(phone.choose(KeepAudio::Day));
+        assert_eq!(phone.kept_audio(), [KeepAudio::Month, KeepAudio::Day]);
+        let phone = phone.relaunched();
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Day]));
+    }
+
+    #[test]
+    fn a_choice_says_whether_the_audio_is_now_kept_less_long() {
+        let phone = phone(&[]);
+        assert!(phone.choose(KeepAudio::Week));
+        assert!(!phone.choose(KeepAudio::Month));
+        assert!(phone.choose(KeepAudio::UntilHeard));
+        assert!(!phone.choose(KeepAudio::Day));
+    }
+
+    #[test]
+    fn the_same_choice_again_or_none_writes_and_tells_nothing() {
+        let phone = phone(&[]);
+        assert!(phone.choose(KeepAudio::Week));
+        let told = phone.told();
+        fs::remove_file(phone.path("settings")).unwrap();
+        assert!(!phone.choose(KeepAudio::Week));
+        assert!(!phone.library.choose(Choice { keep_audio: None }));
+        assert_eq!((phone.told(), phone.settings_file()), (told, None));
+    }
+
+    #[test]
+    fn settings_this_app_cannot_read_keep_the_audio_a_month_and_stay_as_they_are_until_the_user_chooses() {
+        for unread in [&br#"{"version":2,"keepAudio":"day"}"#[..], br#"{"version":1,"keepAudio":"#, b""] {
+            let folder = tempfile::tempdir().unwrap();
+            fs::write(folder.path().join("settings"), unread).unwrap();
+            let phone = launch(folder);
+            assert_eq!(phone.kept_audio(), [KeepAudio::Month]);
+            assert!(!tidy(&phone, None));
+            phone.library.keep_settings();
+            let phone = phone.relaunched();
+            assert_eq!(phone.settings_file().as_deref(), Some(unread));
+            assert!(!phone.choose(KeepAudio::Month), "the same as before");
+            assert_eq!(phone.settings_file().as_deref(), Some(unread));
+            assert!(phone.choose(KeepAudio::Day));
+            assert_eq!(phone.settings_file().unwrap(), br#"{"version":1,"keepAudio":"day"}"#);
+        }
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_written_holds_for_the_session_and_is_written_at_the_next_tidy_up() {
+        let phone = phone(&[]);
+        // A folder where the draft goes: the disk refuses the write, whoever runs the tests.
+        fs::create_dir(phone.path("settings.tmp")).unwrap();
+        assert!(phone.choose(KeepAudio::Day));
+        assert_eq!((phone.kept_audio().last(), phone.settings_file()), (Some(&KeepAudio::Day), None));
+        assert_eq!(phone.library.keep_audio(), KeepAudio::Day);
+        phone.library.keep_settings();
+        assert_eq!(phone.settings_file(), None);
+        fs::remove_dir(phone.path("settings.tmp")).unwrap();
+        phone.library.keep_settings();
+        assert_eq!(phone.settings_file().unwrap(), br#"{"version":1,"keepAudio":"day"}"#);
+        assert_eq!(phone.relaunched().kept_audio(), [KeepAudio::Day]);
+    }
+
+    #[test]
+    fn the_audio_of_a_meeting_heard_whole_goes_once_kept_as_long_as_the_user_chose() {
+        let two_days = |meeting: Meeting| Meeting { started_at: NOW - time::Duration::days(2), ..meeting };
+        let phone = phone(&[
+            two_days(heard("recorded-1")),
+            two_days(Meeting { transcribed_ms: Some(30_000), minutes: MinutesState::Writing, ..heard("recorded-2") }),
+            heard("recorded-3"),
+        ]);
+        ["recorded-1", "recorded-2", "recorded-3"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        assert!(!tidy(&phone, None), "a month by default");
+        assert!(phone.choose(KeepAudio::Day));
+        assert!(tidy(&phone, None));
+        // Begun less than a day ago, and still to be heard: both keep their audio.
+        let kept: Vec<bool> =
+            ["recorded-1", "recorded-2", "recorded-3"].iter().map(|meeting| has_audio(&phone, meeting)).collect();
+        assert_eq!(kept, [false, true, true]);
+        assert_eq!(phone.file("recorded-1").unwrap().audio_erased_at, Some(NOW));
+        assert!(phone.choose(KeepAudio::UntilHeard));
+        assert!(tidy(&phone, None));
+        assert!(has_audio(&phone, "recorded-2") && !has_audio(&phone, "recorded-3"));
+    }
+
+    // Listed without their lines, the three look alike: only the first was never heard, which its file tells.
+    #[test]
+    fn a_meeting_never_heard_keeps_its_audio_30_days_whatever_the_choice() {
+        let owed = |name: &str| Meeting { minutes: MinutesState::Writing, ..meeting(name) };
+        let nothing_said = MinutesState::Written {
+            minutes: Minutes { summary: String::new(), decisions: vec![], actions: vec![], extra: Extra::new() },
+        };
+        let phone = phone(&[
+            owed("recorded-1"),
+            Meeting { transcript: vec![line(0, "Bonjour à tous.")], ..owed("recorded-2") },
+            Meeting { minutes: nothing_said, ..meeting("recorded-3") },
+            Meeting { started_at: AGED, ..owed("recorded-4") },
+        ]);
+        ["recorded-1", "recorded-2", "recorded-3", "recorded-4"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        assert!(phone.choose(KeepAudio::UntilHeard));
+        assert!(tidy(&phone, None));
+        let kept: Vec<bool> = ["recorded-1", "recorded-2", "recorded-3", "recorded-4"]
+            .iter()
+            .map(|name| has_audio(&phone, name))
+            .collect();
+        assert_eq!(kept, [true, false, false, false], "never heard, but begun 30 days ago");
+        assert!(!phone.library.erase_heard(&id("recorded-1")));
+        assert!(!tidy(&phone, None), "still kept at the next tidy-up");
+        assert!(
+            phone.library.change(Change::Rehear { meeting: id("recorded-1") }),
+            "heard from its start, its audio there"
+        );
+    }
+
+    #[test]
+    fn the_audio_of_the_meeting_just_heard_whole_goes_alone() {
+        let phone = phone(&[heard("recorded-1"), heard("recorded-2"), aged("recorded-3")]);
+        phone.begin("recorded-9");
+        ["recorded-1", "recorded-2", "recorded-3", "recorded-9"].iter().for_each(|meeting| with_audio(&phone, meeting));
+        assert!(!phone.library.erase_heard(&id("recorded-1")), "a month by default");
+        assert!(phone.choose(KeepAudio::UntilHeard));
+        // Still heard: kept until it is whole.
+        assert!(!phone.library.erase_heard(&id("recorded-9")));
+        assert!(phone.heard("recorded-9", &["Bonjour à tous."], 0, None));
+        assert!(phone.library.erase_heard(&id("recorded-9")));
+        assert!(!has_audio(&phone, "recorded-9"));
+        // Due as well, they wait for the next tidy-up.
+        assert!(["recorded-1", "recorded-2", "recorded-3"].iter().all(|meeting| has_audio(&phone, meeting)));
+        assert_eq!(phone.library.meeting(&id("recorded-9")).unwrap().minutes, MinutesState::Writing);
+    }
+
     #[test]
     fn a_delete_that_fails_is_done_again_with_the_next_change() {
         let phone = phone(&[meeting("recorded-1"), meeting("recorded-2")]);
@@ -1139,16 +1600,66 @@ mod tests {
         assert_eq!(phone.unsaved(), []);
     }
 
+    // Kotlin's version 1 and the core's version 2, both in clear: every file a phone held before the seal.
     #[test]
-    fn a_version_1_meeting_moves_to_version_2_with_its_first_change() {
+    fn a_meeting_written_in_clear_is_sealed_at_launch_as_version_2_and_loses_nothing() {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join("recorded-1.notitia"), V1_BY_KOTLIN).unwrap();
+        let v2 = V2_BY_THE_CORE.replace("recorded-1", "recorded-2");
+        fs::write(folder.path().join("recorded-2.notitia"), &v2).unwrap();
+        let read = |text: &str| crate::format::decode(text.as_bytes()).unwrap();
+        let (first, second) = (read(V1_BY_KOTLIN), read(&v2));
         let phone = launch(folder);
-        assert_eq!(fs::read_to_string(phone.path("recorded-1.notitia")).unwrap(), V1_BY_KOTLIN);
+        assert_eq!(phone.unsaved(), []);
+        for (name, before) in [("recorded-1", &first), ("recorded-2", &second)] {
+            let file = fs::read(phone.path(&format!("{name}.notitia"))).unwrap();
+            assert!(file.starts_with(b"NTTMEET1") && !file.windows(15).any(|window| window == b"Revue de sprint"));
+            assert_eq!(phone.file(name).as_ref(), Some(before));
+        }
+        let phone = phone.relaunched();
+        assert_eq!(phone.library.meeting(&id("recorded-1")), Ok(first));
         phone.edit("recorded-1", Edit::SetDone { action: ActionId::new("1").unwrap(), done: true });
-        assert!(fs::read_to_string(phone.path("recorded-1.notitia")).unwrap().starts_with("{\"version\":2,"));
         let written = phone.file("recorded-1").unwrap();
         assert_eq!((done(&written), written.transcript.len()), (vec![true, true], 2));
+    }
+
+    #[test]
+    fn with_the_key_no_word_of_a_meeting_reaches_the_disk_in_clear() {
+        let phone = phone(&[heard("recorded-1")]);
+        phone.rename("recorded-1", "Revue confidentielle");
+        phone.begin("recorded-9");
+        assert!(phone.heard("recorded-9", &["Le budget secret est validé."], 0, None));
+        let phone = phone.relaunched();
+        assert_eq!(phone.list().len(), 2);
+        for entry in fs::read_dir(phone.folder.path()).unwrap() {
+            let file = fs::read(entry.unwrap().path()).unwrap();
+            for words in ["confidentielle", "Bonjour", "budget secret"] {
+                assert!(!file.windows(words.len()).any(|window| window == words.as_bytes()), "{words}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_key_meetings_in_clear_are_shown_and_nothing_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("recorded-1.notitia"), V1_BY_KOTLIN).unwrap();
+        let sealed = Store::open(folder.path().into(), Some(key(1))).unwrap();
+        sealed.write(&meeting("recorded-2")).unwrap();
+        let app = Arc::new(App { folder: folder.path().into(), ..App::default() });
+        let keyless = Library::open_at(folder.path().into(), None, app.clone(), Box::new(|| NOW)).unwrap();
+        let listed: Vec<MeetingId> = app.list.lock().unwrap().iter().map(|meeting| meeting.id.clone()).collect();
+        assert_eq!(listed, [id("recorded-1")]);
+        let renamed = Change::Edit { meeting: id("recorded-1"), edit: Edit::Rename { title: "Point produit".into() } };
+        keyless.apply(renamed);
+        assert_eq!(*app.unsaved.lock().unwrap(), [id("recorded-1")]);
+        assert_eq!(keyless.meeting(&id("recorded-1")).unwrap().title.as_deref(), Some("Point produit"));
+        assert_eq!(fs::read_to_string(folder.path().join("recorded-1.notitia")).unwrap(), V1_BY_KOTLIN);
+        assert!(!folder.path().join("index").exists());
+        // Deleting writes no word: done without the key.
+        keyless.apply(Change::Delete { meetings: vec![id("recorded-1")] });
+        assert!(!folder.path().join("recorded-1.notitia").exists());
+        assert_eq!(*app.unsaved.lock().unwrap(), []);
+        assert!(folder.path().join("recorded-2.notitia").exists());
     }
 
     #[test]
@@ -1184,9 +1695,10 @@ mod tests {
     #[test]
     fn a_change_whose_listener_panics_is_written_with_the_next_one() {
         let folder = tempfile::tempdir().unwrap();
-        let store = Store::open(folder.path().into()).unwrap();
+        let store = Store::open(folder.path().into(), Some(key(1))).unwrap();
         [meeting("recorded-1"), meeting("recorded-2")].iter().for_each(|meeting| store.write(meeting).unwrap());
-        let library = Library::open_at(folder.path().into(), None, Arc::new(Failing), Box::new(|| NOW)).unwrap();
+        let library =
+            Library::open_at(folder.path().into(), Some(key(1)), Arc::new(Failing), Box::new(|| NOW)).unwrap();
         let rename = Change::Edit { meeting: id("recorded-1"), edit: Edit::Rename { title: "Point produit".into() } };
         assert!(panic::catch_unwind(AssertUnwindSafe(|| library.apply(rename))).is_err());
         assert_eq!(on_disk(folder.path(), &id("recorded-1")), Some(meeting("recorded-1")));
@@ -1243,7 +1755,11 @@ mod tests {
                 meetings: vec![
                     // Heard ten minutes in.
                     Meeting { transcribed_ms: Some(600_000), ..with("recorded-2", MinutesState::Writing) },
-                    with("recorded-3", MinutesState::Failed),
+                    // Its audio erased past the days it was kept.
+                    Meeting {
+                        audio_erased_at: Some(utc_datetime!(2026-12-10 8:00)),
+                        ..with("recorded-3", MinutesState::Failed)
+                    },
                     with("recorded-4", MinutesState::Unavailable),
                 ],
             },
