@@ -85,7 +85,9 @@ Par le cœur entier (l'adaptateur, une session, le traitement de l'ADR 0012), sm
 | q5_1, `dotprod` | 12,9 % | 1,04 | 426 Mo (100 phrases) |
 | q5_1, `i8mm` | 12,9 % | 0,97 | — |
 
-Sur les 100 phrases, small q8_0 se trompe de 14,7 % à 0,67 s par seconde de parole, 497 Mo au plus, chargé en 0,72 s ; small q5_1 de 14,8 % à 1,07 s. Le téléphone tient donc le temps réel avec de la marge. i8mm ne fait gagner que 15 % : pas assez pour un binaire par famille de processeurs (voir « Options écartées »).
+Sur les 100 phrases, small q8_0 se trompe de 14,7 % à 0,67 s par seconde de parole, 497 Mo au plus, chargé en 0,72 s ; small q5_1 de 14,8 % à 1,07 s. Le téléphone tient donc le temps réel avec de la marge.
+
+Une heure de ces phrases, par la vraie `Session`, s'entend en 34,2 min sur le Pixel 10 : 292 fenêtres, 7,0 s chacune en moyenne et 22,4 s pour la plus lente, 15,2 % d'erreur sur 7 991 mots, 502 Mo au plus. La peau du téléphone passe de 31 à 39 °C. Fermée à la 146ᵉ fenêtre, la session rend la main en 0,24 s ; relancée, elle relit le modèle et entend la fenêtre suivante 5,8 s après. i8mm ne fait gagner que 15 % : pas assez pour un binaire par famille de processeurs (voir « Options écartées »).
 
 **La bibliothèque Android** (arm64, sans ses symboles) passe de 2,36 Mo à 4,18 Mo. Elle ne demande rien au-delà de l'API 24 (seul `getrandom`, déjà là, est lié faiblement) et reste alignée sur 16 Ko.
 
@@ -105,7 +107,7 @@ Sur les 100 phrases, small q8_0 se trompe de 14,7 % à 0,67 s par seconde de par
 
 **Ce qui reste ouvert.**
 - **Le seuil de parole de l'ADR 0011** (RMS 300) écarte des voix basses : 32 des 100 phrases de FLEURS, telles qu'enregistrées, n'atteignent pas le modèle. À corriger dans une issue à part.
-- **Une heure sur le Pixel 10** : le temps par fenêtre, la chaleur et la batterie d'une vraie réunion.
+- **La batterie sur une heure**, téléphone débranché : la mesure doit le garder éveillé sans le brancher.
 - **small ou turbo sur le téléphone**, et le choix selon la mémoire de l'appareil : T-06.
 - **L'iPhone et le Mac** n'ont pas whisper dans leur build (`unsupported`) : Metal, et un Mac pour le tester.
 - **Le GPU** (Vulkan, Metal), et i8mm (15 % de plus sur le Pixel 10) ou AVX-512 choisis à l'exécution.
