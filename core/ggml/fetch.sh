@@ -3,6 +3,9 @@
 # what core/ggml/CMakeLists.txt builds: its AGENTS.md, its test models and its other backends never enter the tree
 # (docs/adr/0019-whisper.md). Run by ./notitia and by the CI; does nothing once the right commit is there.
 set -euo pipefail
+# The bash of Git for Windows rewrites an argument that starts with / into a Windows path before git.exe reads it: the
+# patterns below would match nothing, and the folder would stay empty.
+export MSYS_NO_PATHCONV=1
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 path=core/ggml/whisper.cpp
