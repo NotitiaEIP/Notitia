@@ -42,8 +42,8 @@ jobs:
             echo "desktop=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The same checks on both systems the app ships on. Skipped when desktop/ and core/ are untouched: a skipped
-  # job counts as passed for a required check. If the changes job fails, its output is empty and the checks run anyway.
+  # The same checks on both systems the app ships on. Skipped when desktop/ and core/ are untouched, and required
+  # through desktop-ok below. If the changes job fails, its output is empty and the checks run anyway.
   desktop:
     name: desktop (${{ matrix.os }})
     needs: changes
@@ -112,6 +112,21 @@ jobs:
       # Proves the window builds with the interface in it, without the installers.
       - name: Build the app
         run: npm run tauri -- build --no-bundle
+
+  # What main requires in place of the desktop jobs. Skipped, a matrix job reports `desktop (${{ matrix.os }})`: a
+  # name no rule can require, since it would hold every pull request that leaves desktop/ and core/ untouched.
+  # Passes when each system passed, or when none had to run.
+  desktop-ok:
+    name: desktop-ok
+    needs: desktop
+    if: ${{ always() && github.repository_owner == 'NotitiaEIP' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every system of the matrix passed, or none had to run
+        env:
+          RESULT: ${{ needs.desktop.result }}
+        run: '[ "$RESULT" = success ] || [ "$RESULT" = skipped ]'
 
   # The installers, kept for a week as files of the run, for the developer to try and to publish by hand: a tag
   # `desktop-v0.1.0` or a manual run. Nothing is published from here.

@@ -142,6 +142,21 @@ jobs:
       - name: Test the core
         run: cargo test --locked -p notitia -p notitia-ggml --features notitia/whisper
 
+  # What main requires in place of the core jobs. Skipped, a matrix job reports `core (${{ matrix.os }})`: a
+  # name no rule can require, since it would hold every pull request that leaves mobile/ and core/ untouched.
+  # Passes when each system passed, or when none had to run.
+  core-ok:
+    name: core-ok
+    needs: core
+    if: ${{ always() && github.repository_owner == 'NotitiaEIP' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every system of the matrix passed, or none had to run
+        env:
+          RESULT: ${{ needs.core.result }}
+        run: '[ "$RESULT" = success ] || [ "$RESULT" = skipped ]'
+
   # Skipped when mobile/ and core/ are untouched: a skipped job counts as passed for a required check.
   ios:
     name: ios
