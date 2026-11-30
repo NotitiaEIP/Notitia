@@ -132,6 +132,9 @@ jobs:
       - uses: actions/checkout@v5
 
       # Only what core/ggml/CMakeLists.txt builds, at the pinned commit: checkout's own submodules would bring it all.
+      - name: Fail on Windows, on purpose
+        run: test "$RUNNER_OS" != Windows
+
       - name: Fetch whisper.cpp
         run: ggml/fetch.sh
 
