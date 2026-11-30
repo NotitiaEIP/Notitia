@@ -5,6 +5,7 @@
 | Statut | Proposée le 18 novembre 2026, acceptée à la fusion de sa PR |
 | Modifiée | Le 20 novembre 2026 par T-58 (#189) : les apps passent par l'enregistreur, mesuré sur un téléphone |
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : le cœur entend lui-même chaque réunion, `transcribed` part |
+| Modifiée | Le 30 novembre 2026 par T-85 (#250) : le cœur comble de silence une piste en retard sur le micro (point 11) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-81 (#241), troisième étape de T-58 (#189) |
@@ -19,7 +20,7 @@ Le micro ne doit jamais attendre : un téléphone qui rate des lectures perd du 
 
 1. **Un acteur.** `Recorder` (`core/src/recorder.rs`) possède un fil. Les commandes et le son passent par une seule file, dans l'ordre où ils ont été donnés. L'état ne change que sur ce fil : une lecture partie avant une pause compte, une lecture arrivée après est jetée.
 2. **Le micro ne fait que déposer.** `hear(piste, octets)` copie le son dans la file et rend la main, sans prendre de verrou. Le son arrive en 16 bits petit-boutiste, 16 kHz. Un octet impair attend la lecture suivante.
-3. **La mémoire est bornée.** La file garde au plus 10 secondes de son par piste, mesurées par un compteur sans verrou. Au-delà, le son est jeté et l'enregistrement passe en `interrupted`, une fois écrit ce qui précède. Une piste qui prend 10 secondes d'avance sur une autre l'interrompt aussi. Une réunion n'a donc jamais de trou que personne n'a vu, et l'app ne grossit jamais avec la durée d'une réunion.
+3. **La mémoire est bornée.** La file garde au plus 10 secondes de son par piste, mesurées par un compteur sans verrou. Au-delà, le son est jeté et l'enregistrement passe en `interrupted`, une fois écrit ce qui précède. Une piste qui prend 10 secondes d'avance sur le micro l'interrompt aussi : un micro qui ne donne plus rien ne passe jamais inaperçu. Une réunion n'a donc jamais de trou que personne n'a vu, et l'app ne grossit jamais avec la durée d'une réunion.
 4. **La réunion naît au premier son**, avec un UUID tiré par le cœur. Un micro refusé avant tout son ne laisse ni réunion ni fichier.
 5. **La durée d'une réunion est celle de son audio**, jamais un compteur à côté. Le minuteur suit les trames que tient l'écrivain de l'audio. La durée de la réunion est écrite toutes les 10 secondes, puis relue dans l'audio à l'arrêt, où la dernière trame est complétée de silence : une seconde refusée par le disque n'est ni dans l'un ni dans l'autre. Après un arrêt brutal, le lancement suivant relit la durée de l'audio, seulement pour les réunions encore « en cours d'écriture ».
 6. **Sans clé, rien n'est enregistré** : `start` rend `failed(storage)`.
@@ -27,6 +28,13 @@ Le micro ne doit jamais attendre : un téléphone qui rate des lectures perd du 
 8. **`Session`** (`core/src/session.rs`) compose le cœur : la bibliothèque et l'enregistreur. Le pont des téléphones et l'app de l'ordinateur appellent les mêmes fonctions : `open`, `apply`, `hear`, `meeting` et `sound`, qui rend le son prêt à jouer, les pistes additionnées, une minute au plus par appel.
 9. **Supprimer une réunion qui s'enregistre** : l'enregistreur la lâche d'abord, puis le fichier part. Windows refuse de supprimer un fichier ouvert.
 10. **Une panne du cœur ne tue pas l'enregistreur.** Chaque message est traité sous `catch_unwind`. Une panique donne `failed(unavailable)`, l'audio reste tel qu'un plantage le laisse, et la commande suivante est prise.
+11. **Le micro donne la mesure** (T-85, #250). Sur l'ordinateur, le son de l'ordinateur ne donne rien quand rien ne joue. Le micro, la piste 0, sert donc d'horloge : une autre piste qui a plus de 60 ms de retard sur lui est comblée de silence jusqu'à lui, au fil du son qu'il donne (`FALLEN_BEHIND`, `Take::keep_up`). C'est le cœur qui comble, pour que le Mac, Windows et Linux n'aient rien à écrire de leur côté.
+    - La réunion dure ce que le micro a entendu, même si l'ordinateur reste muet du début à la fin.
+    - Le son de l'ordinateur qui revient après un silence se pose là où en est le micro : à 100 ms près, tant que chaque lecture fait 40 ms au plus. Mesuré avec des lectures de 20 ms : 20 ms d'écart.
+    - Le silence s'écrit à mesure, il ne s'accumule pas : quelle que soit la durée du silence, au plus 60 ms et une lecture attendent.
+    - À l'arrêt, chaque piste finit avec le micro : comblée si elle est en retard, coupée si elle est en avance. Rien de ce que le micro a entendu ne se perd.
+    - Le micro, lui, n'est jamais comblé. Un son perdu dans une file pleine non plus : la réunion aurait un trou que personne n'a vu.
+    - Une app donne donc le son de chaque piste au fil de ses lectures, jamais une seconde d'une piste avant l'autre. C'est l'ordre d'arrivée qui accorde les pistes, pas le compte des octets.
 
 | Commande (`type`) | Depuis | Vers |
 | --- | --- | --- |
@@ -73,14 +81,16 @@ Puis dans l'app, en build de debug, trente minutes enregistrées écran allumé 
 | Combler de silence le son perdu | Une réunion aurait un trou que personne n'a vu, et sa durée mentirait |
 | Créer la réunion à `start` | Un micro refusé laisserait des réunions vides dans la liste |
 | Lire le fuseau du système dans le cœur | Le même instant tomberait un autre jour selon l'appareil qui relit la réunion |
+| Laisser chaque app combler le son de l'ordinateur | La même règle écrite dans l'app Mac et dans celle de Windows et Linux, chacune devinant quand ce son manque |
+| Dater chaque lecture | Un argument de plus à `hear` sur chaque système, et une horloge par app à accorder. Le micro mesure déjà le temps qui passe |
+| Combler dès qu'une piste a une trame de retard | Une lecture à peine en retard deviendrait du silence en trop, et le son de l'ordinateur glisserait d'autant |
 
 ## Conséquences
 
-**Ce qu'on gagne.** Un seul enregistreur pour toutes les apps, testé en Rust : pause, reprise, micro coupé ou refusé, disque qui refuse l'audio, arrêt brutal, file pleine, piste en avance, quatre fils à la fois. La durée affichée est toujours celle que l'audio peut rejouer.
+**Ce qu'on gagne.** Un seul enregistreur pour toutes les apps, testé en Rust : pause, reprise, micro coupé ou refusé, disque qui refuse l'audio, arrêt brutal, file pleine, piste en avance, piste muette, quatre fils à la fois. La durée affichée est toujours celle que l'audio peut rejouer.
 
 **Ce qu'on paie.** Chaque lecture du micro est copiée une fois dans la file. Une app tuée perd au plus la seconde en cours, une coupure de courant les 10 dernières secondes (ADR 0005). La durée d'une réunion ainsi coupée est corrigée au lancement suivant, au prix d'un audio ouvert par réunion concernée.
 
 **Ce qui reste ouvert.**
 
-- **Une piste en retard.** Une trame part quand chaque piste en a une. Sur l'ordinateur, le son de l'ordinateur ne donne rien quand rien ne joue : l'enregistrement n'avance plus, puis s'interrompt au bout de 10 secondes. US-72 dira qui comble ce silence, l'app ou le cœur.
 - **Un fil temps réel.** Chaque lecture traverse le pont dans un tampon neuf, que `hear` garde. Sur l'ordinateur, si le son arrive sur le fil temps réel du système (CoreAudio, WASAPI), un anneau réservé d'avance remplacera cette copie, si une mesure le demande.

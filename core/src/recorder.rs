@@ -19,6 +19,10 @@ const QUEUE_SECONDS: usize = 10;
 // How far a track may run ahead of another, for the same reason: past it the recording is cut, rather than hold
 // the sound of a whole meeting in memory.
 const AHEAD_SAMPLES: usize = QUEUE_SECONDS * SAMPLE_RATE;
+// The microphone, track 0, is the clock of a recording: another track it runs ahead of by more than this is given
+// silence up to it, since the computer's sound gives nothing while nothing plays. 60 ms, so a sound that comes back
+// after a silence lands within 100 ms of where it was heard, for reads of 40 ms at most.
+const FALLEN_BEHIND: usize = 3 * FRAME_SAMPLES;
 // In frames: the timer and the level move every 100 ms, the meeting every 10 s.
 const TOLD_EVERY: u64 = 5;
 const LASTED_EVERY: u64 = 10 * FRAMES_PER_SECOND as u64;
@@ -331,6 +335,7 @@ impl Actor {
             return;
         }
         take.add(track, pcm);
+        take.keep_up(FALLEN_BEHIND);
         if progress.meeting.is_none() {
             let id = MeetingId::random();
             progress.meeting = Some(id.clone());
@@ -346,7 +351,8 @@ impl Actor {
             }
             self.tell_progress();
         }
-        // The computer's sound gives nothing while nothing plays (US-72): the microphone's runs ahead alone.
+        // Only a microphone that gives nothing lets another track run this far ahead: the recording stops there rather
+        // than go on with a meeting nobody hears.
         if let Some(take) = self.take.as_mut().filter(|take| take.out_of_step()) {
             take.forget_heard();
             self.interrupt();
@@ -388,9 +394,18 @@ impl Actor {
         }
     }
 
-    // The frame begun is completed with silence, so the audio keeps every sound heard. The meeting then lasts as
-    // long as its audio, read back rather than counted: a second the disk refused is in neither.
+    // Every track ends with the microphone, and the frame begun is completed with silence, so the audio keeps every
+    // sound the microphone heard. The meeting then lasts as long as its audio, read back rather than counted: a second
+    // the disk refused is in neither.
     fn stop(&mut self, progress: Progress) {
+        if let Some(take) = &mut self.take {
+            take.end_with_microphone();
+        }
+        while let Some(moment) = self.take.as_mut().and_then(Take::moment) {
+            if self.write(&moment).is_err() {
+                break;
+            }
+        }
         if let Some(moment) = self.take.as_mut().and_then(Take::rest) {
             let _ = self.write(&moment);
         }
@@ -439,6 +454,22 @@ impl Take {
         if let Some(last) = rest.first() {
             *odd = Some(*last);
         }
+    }
+
+    // The silence is added as the microphone's sound comes, never ahead of it: what waits stays a few frames long
+    // however long the computer plays nothing. A byte short of a sample still waits for its pair, since the read
+    // that brings it follows the one before.
+    fn keep_up(&mut self, slack: usize) {
+        let Some((microphone, others)) = self.heard.split_first_mut() else { return };
+        for heard in others.iter_mut().filter(|heard| microphone.len() > heard.len() + slack) {
+            heard.resize(microphone.len(), 0);
+        }
+    }
+
+    // At the stop, every track ends where the microphone does: none is cut short of it, none lasts past it.
+    fn end_with_microphone(&mut self) {
+        let Some((microphone, others)) = self.heard.split_first_mut() else { return };
+        others.iter_mut().for_each(|heard| heard.resize(microphone.len(), 0));
     }
 
     // A frame of each track, once every track has one.
@@ -528,6 +559,8 @@ mod tests {
 
     const NOW: UtcDateTime = utc_datetime!(2026-11-18 9:00);
     const SPOKEN: f64 = 5_000.0;
+    // 20 ms, a read as a computer's sound system gives it.
+    const READ: usize = BYTES_PER_SECOND / 50;
 
     struct Unheard;
 
@@ -588,6 +621,17 @@ mod tests {
             for (read, pcm) in heard.chunks(BYTES_PER_SECOND / 10).enumerate() {
                 self.recorder.hear(0, pcm.to_vec());
                 if read % 10 == 9 {
+                    self.settled();
+                }
+            }
+        }
+
+        // Both tracks read after read, as two streams give them side by side, each second waited for.
+        fn hear_both(&self, microphone: &[u8], computer: &[u8]) {
+            for (read, (spoken, played)) in microphone.chunks(READ).zip(computer.chunks(READ)).enumerate() {
+                self.recorder.hear(0, spoken.to_vec());
+                self.recorder.hear(1, played.to_vec());
+                if read % 50 == 49 {
                     self.settled();
                 }
             }
@@ -825,23 +869,96 @@ mod tests {
     }
 
     #[test]
-    fn a_track_far_ahead_of_the_other_interrupts_the_recording_and_is_not_kept() {
+    fn a_computer_that_plays_nothing_leaves_the_meeting_as_long_as_the_microphone() {
         let desk = desk();
         desk.order(Command::Start { tracks: 2, offset_minutes: 60 });
-        // The microphone alone, as when the computer plays nothing.
+        // The microphone alone, as when the computer plays nothing and gives nothing.
+        desk.hear(30_000);
+        let meeting = desk.meeting();
+        let State::Recording { progress: heard, .. } = desk.settled() else { panic!("the recording stopped") };
+        assert_eq!(heard.recorded_ms, 30_000);
+        desk.order(Command::Stop);
+        desk.settled();
+        assert_eq!(desk.lasted(&meeting), (30_000, 30_000));
+        let read = desk.library.audio(&meeting).unwrap().read(29_000, 1_000).unwrap();
+        assert!(read[0].iter().any(|sample| sample.unsigned_abs() > 1_000), "the microphone is not heard");
+        assert!(read[1].iter().all(|sample| sample.unsigned_abs() < 10), "the computer is not silent");
+    }
+
+    #[test]
+    fn after_a_silence_the_computer_sound_lands_where_it_was_heard() {
+        let desk = desk();
+        desk.order(Command::Start { tracks: 2, offset_minutes: 60 });
+        // A quiet room for two seconds and a knock at 1.5 s, heard by both tracks. The computer gave nothing before.
+        let quiet = |ms: usize| vec![0_u8; ms * BYTES_PER_SECOND / 1_000];
+        let knock = sound(100, 20_000.0, 1_000.0);
+        let spoken = [quiet(1_500), knock.clone(), quiet(400)].concat();
+        let played = [knock, quiet(400)].concat();
+        let silent_reads = 1_500 / 20;
+        for (read, pcm) in spoken.chunks(READ).enumerate() {
+            desk.recorder.hear(0, pcm.to_vec());
+            if let Some(computer) = read.checked_sub(silent_reads).and_then(|at| played.chunks(READ).nth(at)) {
+                desk.recorder.hear(1, computer.to_vec());
+            }
+            if read % 50 == 49 {
+                desk.settled();
+            }
+        }
+        let meeting = desk.meeting();
+        desk.order(Command::Stop);
+        desk.settled();
+        assert_eq!(desk.lasted(&meeting), (2_000, 2_000));
+        let read = desk.library.audio(&meeting).unwrap().read(0, 2_000).unwrap();
+        let onset = |track: &[i16]| track.iter().position(|sample| sample.unsigned_abs() > 2_000).unwrap();
+        let (microphone, computer) = (onset(&read[0]), onset(&read[1]));
+        assert!(microphone.abs_diff(24_000) < 400, "the microphone's knock at sample {microphone}");
+        assert!(microphone.abs_diff(computer) <= SAMPLE_RATE / 10, "{microphone} and {computer}");
+    }
+
+    #[test]
+    fn a_microphone_that_gives_nothing_still_interrupts_the_recording() {
+        let desk = desk();
+        desk.order(Command::Start { tracks: 2, offset_minutes: 60 });
+        // The computer alone, as when the microphone is gone: nothing makes up for the microphone.
         for _ in 0..11 {
-            desk.recorder.hear(0, sound(1_000, SPOKEN, 440.0));
+            desk.recorder.hear(1, sound(1_000, SPOKEN, 880.0));
             desk.settled();
         }
         let meeting = desk.meeting();
         assert_eq!(desk.settled(), State::Interrupted(progress(Some(&meeting), 0)));
         // In step again once resumed: nothing of the ten seconds before is paired with the new sound.
         desk.order(Command::Resume);
-        desk.recorder.hear(0, sound(1_000, SPOKEN, 440.0));
-        desk.recorder.hear(1, sound(1_000, SPOKEN, 880.0));
+        desk.hear_both(&sound(1_000, SPOKEN, 440.0), &sound(1_000, SPOKEN, 880.0));
         desk.order(Command::Stop);
         desk.settled();
         assert_eq!(desk.lasted(&meeting), (1_000, 1_000));
+    }
+
+    #[test]
+    fn a_stop_while_the_computer_plays_nothing_keeps_every_sound_of_the_microphone() {
+        let desk = desk();
+        desk.order(Command::Start { tracks: 2, offset_minutes: 60 });
+        desk.hear(1_050);
+        let meeting = desk.meeting();
+        desk.order(Command::Stop);
+        desk.settled();
+        // The frame begun is completed with silence, as with one track.
+        assert_eq!(desk.lasted(&meeting), (1_060, 1_060));
+    }
+
+    #[test]
+    fn however_long_the_computer_plays_nothing_a_few_frames_wait_at_most() {
+        let mut take = Take::new(2, 0);
+        let read = vec![0_u8; READ];
+        let mut waited = 0;
+        // An hour of a microphone alone.
+        for _ in 0..3_600 * 50 {
+            take.add(0, &read);
+            take.keep_up(FALLEN_BEHIND);
+            while take.moment().is_some() {}
+            waited = waited.max(take.heard.iter().map(VecDeque::len).max().unwrap_or(0));
+        }
+        assert!(waited <= FALLEN_BEHIND + FRAME_SAMPLES, "{waited} samples waited");
     }
 
     #[test]
@@ -877,11 +994,10 @@ mod tests {
     fn two_tracks_are_kept_together() {
         let desk = desk();
         desk.order(Command::Start { tracks: 2, offset_minutes: 60 });
-        desk.recorder.hear(0, sound(1_000, SPOKEN, 440.0));
-        // A track the recording does not have.
+        // A track the recording does not have: it makes no meeting.
         desk.recorder.hear(2, sound(1_000, SPOKEN, 440.0));
-        assert_eq!(desk.progress().recorded_ms, 0);
-        desk.recorder.hear(1, sound(1_000, SPOKEN, 880.0));
+        assert_eq!(desk.progress(), progress(None, 0));
+        desk.hear_both(&sound(1_000, SPOKEN, 440.0), &sound(1_000, SPOKEN, 880.0));
         let meeting = desk.meeting();
         desk.order(Command::Stop);
         desk.settled();
