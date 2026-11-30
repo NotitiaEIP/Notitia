@@ -11,19 +11,24 @@ const fixture = <T>(name: string): T =>
   JSON.parse(readFileSync(new URL(`../../core/tests/fixtures/bridge/${name}.json`, import.meta.url), "utf8")) as T;
 
 describe("the examples of the core", () => {
+  // Every example that holds events, the board's included: a kind the window forgets must not cost it its state.
   it("are events the window understands and applies", () => {
     const events = [
       ...fixture<CoreEvent[]>("events"),
       ...fixture<{ events: CoreEvent[] }>("recorder").events,
       ...fixture<{ events: CoreEvent[] }>("engines").events,
+      ...fixture<{ events: CoreEvent[] }>("settings").events,
+      ...fixture<{ events: CoreEvent[] }>("board").events,
     ];
     let state = initial;
     for (const event of events) {
       expect(parseEvent(JSON.stringify(event))).toEqual(event);
       state = reduce(state, event);
+      expect(state.meetings, event.type).toBeInstanceOf(Array);
     }
     expect(state.engines.speech.map((engine) => engine.name)).toEqual(["speech-analyzer", "gateway-transcribe"]);
     expect(state.recorder.state).toBe("interrupted");
+    expect(state.keepAudio).toBe("month");
   });
 
   it("show the minutes as the window reads them", () => {

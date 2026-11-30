@@ -9,7 +9,7 @@ export function actionsPane(app: App): HTMLElement {
   const root = h("section", { class: "actions-pane" });
 
   const render = () => {
-    const listed = allActions(app.store.state.meetings);
+    const listed = allActions(app.store.state.meetings, app.store.state.organisation);
     if (listed.length === 0) {
       return replace(root, h("div", { class: "empty" }, h("h2", {}, t.actionsView.emptyTitle), h("p", {}, t.actionsView.emptyBody)));
     }
@@ -36,7 +36,7 @@ export function actionsPane(app: App): HTMLElement {
     queueMicrotask(() => !editing && render());
   });
   app.store.subscribe((state, previous) => {
-    if (state.meetings !== previous.meetings && !editing) render();
+    if ((state.meetings !== previous.meetings || state.organisation !== previous.organisation) && !editing) render();
   });
   render();
   return root;

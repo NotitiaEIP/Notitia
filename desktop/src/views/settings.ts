@@ -7,8 +7,8 @@ import { type Language, languageNames, languages, t } from "../strings";
 import type { EngineName } from "../wire";
 import { linkDevicePanel } from "./linkDevice";
 
-export type Tab = "general" | "engines" | "privacy" | "devices";
-const tabs: Tab[] = ["general", "engines", "privacy", "devices"];
+export type Tab = "general" | "recording" | "engines" | "privacy" | "devices";
+const tabs: Tab[] = ["general", "recording", "engines", "privacy", "devices"];
 
 function engineLines(label: string, engines: EngineName[]): HTMLElement[] {
   return engines.map((engine) =>
@@ -67,6 +67,37 @@ function general(app: App, again: () => void, relocalise: () => void): HTMLEleme
   );
 }
 
+function recording(app: App): HTMLElement {
+  const microphones = h("select", {
+    class: "select",
+    "aria-label": t.settingsView.microphone,
+    onchange: (event: Event) => app.chooseMicrophone((event.target as HTMLSelectElement).value || undefined),
+  });
+  microphones.append(h("option", { value: "" }, t.settingsView.microphoneDefault));
+  void app.backend
+    .microphones()
+    .then((names) => {
+      const chosen = app.microphone();
+      for (const name of names) microphones.append(h("option", { value: name, selected: name === chosen }, name));
+      if (chosen && names.includes(chosen)) microphones.value = chosen;
+    })
+    .catch(() => undefined);
+
+  const consent = h("input", {
+    type: "checkbox",
+    class: "switch",
+    "aria-label": t.recordingTab.askConsent,
+    checked: app.needsConsent(),
+    onchange: (event: Event) => app.skipConsent(!(event.target as HTMLInputElement).checked),
+  });
+  return h(
+    "div",
+    { class: "panel" },
+    row(t.settingsView.microphone, microphones, t.settingsView.microphoneHelp),
+    row(t.recordingTab.askConsent, consent, t.recordingTab.askConsentHelp),
+  );
+}
+
 function engines(app: App): HTMLElement {
   const { engines: known } = app.store.state;
   const listed = [...engineLines(t.settingsView.enginesSpeech, known.speech), ...engineLines(t.settingsView.enginesText, known.text)];
@@ -75,12 +106,14 @@ function engines(app: App): HTMLElement {
 
 function privacy(app: App, close: () => void): HTMLElement {
   const { info } = app.store.state;
+  const key = info?.key ?? "ready";
+  const keyText = key === "ready" ? t.settingsView.keyReady : t.settingsView.keyVault;
   return h(
     "div",
     { class: "panel" },
     h("ul", { class: "points" }, ...t.settingsView.privacyPoints.map((point) => h("li", {}, point))),
     h("h3", {}, t.settingsView.data),
-    h("dl", {}, h("dt", {}, t.settingsView.location), h("dd", { class: "path" }, info?.directory ?? "—")),
+    h("dl", {}, h("dt", {}, t.settingsView.location), h("dd", { class: "path" }, info?.directory ?? "—"), h("dt", {}, t.settingsView.key), h("dd", { class: key === "ready" ? "" : "warn-text" }, keyText)),
     h("button", { class: "button danger", type: "button", onclick: () => void (close(), app.eraseAll()) }, icon("trash", 16), t.settingsView.eraseAll),
   );
 }
@@ -89,6 +122,7 @@ export function openSettings(app: App, tab: Tab = "general"): void {
   let current = tab;
   const names: Record<Tab, string> = {
     general: t.settingsTabs.general,
+    recording: t.settingsTabs.recording,
     engines: t.settingsTabs.engines,
     privacy: t.settingsTabs.privacy,
     devices: t.settingsTabs.devices,
@@ -104,7 +138,7 @@ export function openSettings(app: App, tab: Tab = "general"): void {
       ),
     );
     const panel =
-      current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "engines" ? engines(app) : current === "privacy" ? privacy(app, () => opened.close()) : linkDevicePanel();
+      current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "recording" ? recording(app) : current === "engines" ? engines(app) : current === "privacy" ? privacy(app, () => opened.close()) : linkDevicePanel();
     replace(body, h("h2", { class: "panel-title" }, names[current]), panel);
   };
 

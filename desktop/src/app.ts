@@ -1,13 +1,38 @@
 import { type Backend, BackendError } from "./backend";
 import { confirmation } from "./dialog";
+import { Player } from "./player";
 import { type Prefs, apply, load, save } from "./prefs";
-import { type Nav, type State, Store, initial } from "./state";
+import { type Nav, type State, Store, initial, isRecording } from "./state";
 import { t } from "./strings";
-import type { Change, Info } from "./wire";
+import type { Change, Info, OrganisationChange } from "./wire";
+
+const HOUR = 3_600_000;
+
+const CONSENT_KEY = "notitia.consent.skip";
+const MICROPHONE_KEY = "notitia.microphone";
+
+// A convenience of this window alone: when the browser refuses its storage, the window works without it.
+function remembered(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function remember(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Not kept: asked again next time.
+  }
+}
 
 // What the views may do. They read the store and call these; none of them talks to the core on its own.
 export class App {
   readonly store = new Store({ ...initial });
+  readonly player: Player;
   private loading = 0;
   private notify: (message: string) => void = () => {};
   private languageChanged: () => void = () => {};
@@ -16,6 +41,9 @@ export class App {
     const prefs = load();
     apply(prefs);
     this.store.set({ demo: backend.demo, prefs });
+    this.player = new Player(backend, (code) =>
+      this.say(code === "locked" ? t.detail.audioLocked : code === "absent" ? t.detail.audioAbsent : t.detail.unreadable),
+    );
     this.store.subscribe((state, previous) => this.follow(state, previous), { permanent: true });
   }
 
@@ -36,6 +64,9 @@ export class App {
     try {
       const info: Info = await this.backend.open((event) => this.store.dispatch(event));
       this.store.set({ info });
+      // Once at launch, then every hour, as the phone does: the core erases an audio only when it is asked to.
+      void this.backend.maintain().catch(() => undefined);
+      setInterval(() => void this.backend.maintain().catch(() => undefined), HOUR);
     } catch (error) {
       this.store.set({ openError: error instanceof BackendError ? error.code : "failed", ready: true });
     }
@@ -51,6 +82,8 @@ export class App {
       meeting?.transcribedMs !== before?.transcribedMs ||
       meeting?.durationMs !== before?.durationMs;
     if (state.selectedId && moved && meeting) void this.loadDetail(state.selectedId);
+    if (meeting) this.player.load(meeting.id, meeting.audioErasedAt === undefined ? meeting.durationMs : 0);
+    else if (!state.selectedId) this.player.load("", 0);
   }
 
   private async loadDetail(id: string): Promise<void> {
@@ -98,6 +131,56 @@ export class App {
     }
   }
 
+  // What the app keeps beside the core. A refusal is told in words, never with a word of a meeting.
+  async organise(change: OrganisationChange): Promise<boolean> {
+    try {
+      await this.backend.organise(change);
+      return true;
+    } catch (error) {
+      const code = error instanceof BackendError ? error.code : "failed";
+      this.say(code === "locked" ? t.org.locked : code === "invalid" ? t.nav.folderInvalid : t.detail.unreadable);
+      return false;
+    }
+  }
+
+  async trash(ids: string[]): Promise<void> {
+    if (await this.organise({ type: "trash", meetings: ids })) this.say(t.org.trashed);
+  }
+
+  async restore(ids: string[]): Promise<void> {
+    if (await this.organise({ type: "restore", meetings: ids })) this.say(t.org.restored);
+  }
+
+  async deleteForever(ids: string[]): Promise<void> {
+    const sure = await confirmation({
+      title: t.org.deleteForeverTitle,
+      body: t.org.deleteForeverBody,
+      confirm: t.org.deleteForever,
+      danger: true,
+    });
+    if (sure) await this.organise({ type: "deleteForever", meetings: ids });
+  }
+
+  async emptyTrash(): Promise<void> {
+    const sure = await confirmation({
+      title: t.org.emptyTrashTitle,
+      body: t.org.emptyTrashBody,
+      confirm: t.org.emptyTrash,
+      danger: true,
+    });
+    if (sure) await this.organise({ type: "emptyTrash" });
+  }
+
+  async deleteFolder(id: string): Promise<void> {
+    const sure = await confirmation({
+      title: t.nav.deleteFolderTitle,
+      body: t.nav.deleteFolderBody,
+      confirm: t.nav.deleteFolder,
+      danger: true,
+    });
+    if (sure) await this.organise({ type: "deleteFolder", folder: id });
+  }
+
   async eraseAll(): Promise<void> {
     const sure = await confirmation({
       title: t.settingsView.eraseTitle,
@@ -107,5 +190,43 @@ export class App {
     });
     const all = this.store.state.meetings.map((meeting) => meeting.id);
     if (sure && all.length > 0) await this.change({ type: "delete", meetings: all });
+  }
+
+  // ---- The recorder
+
+  // The reminder asked before each recording, unless the user turned it off (as on the Mac).
+  needsConsent(): boolean {
+    return remembered(CONSENT_KEY) !== "1";
+  }
+
+  skipConsent(skip: boolean): void {
+    remember(CONSENT_KEY, skip ? "1" : null);
+  }
+
+  microphone(): string | undefined {
+    return remembered(MICROPHONE_KEY) ?? undefined;
+  }
+
+  chooseMicrophone(name: string | undefined): void {
+    remember(MICROPHONE_KEY, name ?? null);
+  }
+
+  async startRecording(): Promise<void> {
+    if (isRecording(this.store.state.recorder)) return;
+    // Ahead of UTC where this computer is: the core never asks the system for its time zone.
+    const offset = -new Date().getTimezoneOffset();
+    try {
+      await this.backend.startRecording(offset, this.microphone());
+    } catch {
+      this.say(t.recorder.problems.unavailable);
+    }
+  }
+
+  async recording(command: "pause" | "resume" | "stop" | "dismiss"): Promise<void> {
+    try {
+      await this.backend.recording(command);
+    } catch {
+      this.say(t.recorder.problems.unavailable);
+    }
   }
 }

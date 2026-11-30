@@ -1,9 +1,16 @@
 import { defaultTitle } from "./format";
+import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import { type Action, type CoreEvent, type Engines, type Info, type Meeting, type Recorder, minutesOf } from "./wire";
+import type { Action, CoreEvent, Engines, Info, KeepAudio, Meeting, Organisation, Recorder } from "./wire";
 
-// What the window shows: the meetings, or the actions of all of them on a page of their own.
-export type Nav = { kind: "all" } | { kind: "actions" };
+// What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
+export type Nav =
+  | { kind: "all" }
+  | { kind: "pinned" }
+  | { kind: "actions" }
+  | { kind: "folder"; id: string }
+  | { kind: "tag"; name: string }
+  | { kind: "trash" };
 
 export interface State {
   // False until the core has listed the meetings.
@@ -16,9 +23,11 @@ export interface State {
   meetings: Meeting[];
   // Meetings whose file is behind: the core is still writing them.
   unsaved: string[];
-  // Told by the core like everything else; no screen shows it yet.
   recorder: Recorder;
   engines: Engines;
+  // How long the audio stays, as the core says once the meetings are listed.
+  keepAudio?: KeepAudio;
+  organisation: Organisation;
   prefs: Prefs;
   nav: Nav;
   search: string;
@@ -35,6 +44,7 @@ export const initial: State = {
   unsaved: [],
   recorder: { state: "idle" },
   engines: { speech: [], text: [], embedding: [] },
+  organisation: empty,
   prefs: defaults,
   nav: { kind: "all" },
   search: "",
@@ -72,6 +82,19 @@ export function reduce(state: State, event: CoreEvent): State {
       const { speech, text, embedding } = event;
       return { ...state, engines: { speech, text, embedding } };
     }
+    case "organisation": {
+      const { type: _type, ...organisation } = event;
+      // A folder that no longer exists is no longer the one shown.
+      const nav = state.nav;
+      const gone = nav.kind === "folder" && !organisation.folders.some((folder) => folder.id === nav.id);
+      return { ...state, organisation, nav: gone ? { kind: "all" } : nav };
+    }
+    case "settings":
+      return { ...state, keepAudio: event.keepAudio };
+    // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses
+    // its state for it.
+    default:
+      return state;
   }
 }
 
@@ -85,14 +108,15 @@ export function plain(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
-export function matches(meeting: Meeting, query: string): boolean {
+export function matches(meeting: Meeting, query: string, organisation: Organisation = empty): boolean {
   const words = plain(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const minutes = minutesOf(meeting);
+  const minutes = minutesShown(meeting, organisation);
   const haystack = plain(
     [
       titleOf(meeting),
       ...(meeting.speakers ?? []),
+      ...(entryOf(organisation, meeting.id).tags ?? []),
       minutes?.summary ?? "",
       ...(minutes?.decisions ?? []),
       ...(minutes?.actions.flatMap((action) => [action.text, action.owner ?? ""]) ?? []),
@@ -101,13 +125,35 @@ export function matches(meeting: Meeting, query: string): boolean {
   return words.every((word) => haystack.includes(word));
 }
 
-// The meetings found by the search, in the order the user chose.
+function inNav(state: State, meeting: Meeting): boolean {
+  const entry = entryOf(state.organisation, meeting.id);
+  if (state.nav.kind === "trash") return entry.trashedAt !== undefined;
+  if (entry.trashedAt !== undefined) return false;
+  switch (state.nav.kind) {
+    case "pinned":
+      return entry.pinned === true;
+    case "folder":
+      return entry.folder === state.nav.id;
+    case "tag":
+      return hasTag(entry, state.nav.name);
+    default:
+      return true;
+  }
+}
+
+// The meetings of the current view, found by the search, in the order the user chose. In the list of every meeting
+// the pinned ones come first.
 export function visibleMeetings(state: State): Meeting[] {
-  const found = state.meetings.filter((meeting) => matches(meeting, state.search));
+  const found = state.meetings.filter((meeting) => inNav(state, meeting) && matches(meeting, state.search, state.organisation));
   const by = state.prefs.sort;
-  if (by === "old") found.reverse();
-  if (by === "title") found.sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
-  return found;
+  const ordered = [...found];
+  if (by === "old") ordered.reverse();
+  if (by === "title") ordered.sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
+  if (state.nav.kind === "all") {
+    const pinned = (meeting: Meeting) => entryOf(state.organisation, meeting.id).pinned === true;
+    return [...ordered.filter(pinned), ...ordered.filter((meeting) => !pinned(meeting))];
+  }
+  return ordered;
 }
 
 export interface Listed {
@@ -115,15 +161,22 @@ export interface Listed {
   action: Action;
 }
 
-// Every action of every written minutes, as the view of the actions shows them.
-export function allActions(meetings: Meeting[]): Listed[] {
-  return meetings.flatMap((meeting) => (minutesOf(meeting)?.actions ?? []).map((action) => ({ meeting, action })));
+// Every action of every written minutes that is not in the trash, as the view of the actions shows them.
+export function allActions(meetings: Meeting[], organisation: Organisation = empty): Listed[] {
+  return meetings
+    .filter((meeting) => !isTrashed(organisation, meeting.id))
+    .flatMap((meeting) => (minutesShown(meeting, organisation)?.actions ?? []).map((action) => ({ meeting, action })));
 }
 
 // The ones still to do, the earliest due first, those with no due day last.
 export function openActions(listed: Listed[]): Listed[] {
   const open = listed.filter(({ action }) => !action.done);
   return open.sort((a, b) => (a.action.due ?? "9999-99-99").localeCompare(b.action.due ?? "9999-99-99"));
+}
+
+// Whether the recorder holds a meeting: from the first sound to the stop.
+export function isRecording(recorder: Recorder): boolean {
+  return recorder.state === "recording" || recorder.state === "paused" || recorder.state === "interrupted";
 }
 
 type Listener = (state: State, previous: State) => void;

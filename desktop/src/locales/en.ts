@@ -7,6 +7,7 @@ export const en: Strings = {
   sections: { meetings: "Meetings", actions: "Actions" },
   onDevice: "On this computer",
   onDeviceDetail: "Everything stays on this computer, encrypted. Nothing is sent over the Internet.",
+  record: "Record",
   search: "Search meetings",
   settings: "Settings",
   close: "Close",
@@ -20,9 +21,10 @@ export const en: Strings = {
 
   list: {
     emptyTitle: "No meetings",
-    emptyBody: "The meetings of this computer will appear here, with their minutes.",
+    emptyBody: "Start a recording: the minutes will appear here.",
     noResultTitle: "No results",
     noResultBody: "No meeting matches this search.",
+    recordingNow: "Recording now",
     pending: "Minutes to come",
     failed: "Minutes failed",
     unavailable: "No minutes",
@@ -31,7 +33,7 @@ export const en: Strings = {
 
   detail: {
     noSelectionTitle: "No meeting selected",
-    noSelectionBody: "Pick a meeting in the list.",
+    noSelectionBody: "Pick a meeting in the list, or record one.",
     title: "Meeting title",
     summary: "Summary",
     decisions: "Decisions",
@@ -44,7 +46,12 @@ export const en: Strings = {
     ownerNone: "No owner",
     due: "Due date",
     done: "Done",
+    listen: "Listen",
+    pause: "Pause",
     unreadable: "This meeting cannot be read.",
+    audioLocked: "The audio of this meeting is encrypted with another key: it cannot be read.",
+    audioAbsent: "This meeting has no audio any more.",
+    audioErased: (day: string) => `Audio erased on ${day}. The transcript and the minutes stay.`,
     writing: "The minutes are not written yet.",
     writingNoEngine:
       "The minutes will be written as soon as a writing engine is available on this computer. None is installed yet.",
@@ -68,6 +75,41 @@ export const en: Strings = {
     inMeeting: "In the meeting",
   },
 
+  recorder: {
+    recording: "Recording",
+    paused: "Paused",
+    interrupted: "Recording interrupted",
+    pause: "Pause",
+    resume: "Resume",
+    stop: "Stop",
+    onDevice: "On device",
+    interruptedBody: "The sound has stopped coming in. What was heard is kept: you can resume or stop.",
+    dismiss: "Got it",
+    problems: {
+      denied:
+        "Microphone access is denied. Allow Notitia to use the microphone in the privacy settings of your system.",
+      busy: "The microphone is in use by another application. Close it, then try again.",
+      unavailable: "No microphone is available. Plug one in, or pick another in the settings.",
+      storage:
+        "The key that encrypts your meetings is not available, so nothing can be recorded. See the settings.",
+    },
+  },
+
+  consent: {
+    title: "Before recording",
+    subtitle: "Personal data protection",
+    body: "The voice of the participants is personal data. You must tell them that the conversation is recorded and transcribed, and get their agreement.",
+    points: [
+      "The audio stays on this computer and is encrypted.",
+      "The transcript and the minutes are made on the device, without the Internet.",
+      "Voices are told apart without identifying anyone: no voiceprint is kept.",
+      "You can delete the meeting at any time: the audio, the transcript and the minutes are then erased.",
+    ],
+    confirm: "I have informed the participants and they agree to the recording.",
+    dontAsk: "Do not show this reminder again",
+    start: "Start recording",
+  },
+
   settingsView: {
     title: "Settings",
     privacy: "Privacy",
@@ -77,6 +119,9 @@ export const en: Strings = {
       "No cloud backup, no telemetry, no error report sent.",
       "No voiceprint and no emotion analysis. Speakers are told apart meeting by meeting.",
     ],
+    microphone: "Microphone",
+    microphoneDefault: "System default microphone",
+    microphoneHelp: "The microphone is only open while recording, never while paused.",
     engines: "Engines",
     enginesNone: "No transcription or writing engine is installed yet.",
     enginesSpeech: "Transcription",
@@ -85,6 +130,10 @@ export const en: Strings = {
     enginesRemote: "outside the computer",
     data: "Your data",
     location: "Data folder",
+    key: "Encryption key",
+    keyReady: "Ready, kept by the system.",
+    keyVault:
+      "The system keychain does not answer. On Linux, a secret service (GNOME Keyring, KWallet or KeePassXC) must be running and unlocked. Without it, nothing is recorded and no change is kept.",
     eraseAll: "Erase all my data",
     eraseTitle: "Erase all meetings?",
     eraseBody: "All audio, transcripts and minutes will be deleted from this computer, with no way back.",
@@ -97,9 +146,73 @@ export const en: Strings = {
     loading: "Opening your meetings…",
   },
 
+  banner: {
+    noKey: "Nothing can be recorded or changed: the encryption key is not available.",
+    details: "Details",
+  },
+
   nav: {
     all: "All meetings",
+    pinned: "Pinned",
     actions: "Actions",
+    folders: "Folders",
+    tags: "Tags",
+    trash: "Trash",
+    newFolder: "New folder",
+    folderName: "Folder name",
+    create: "Create",
+    rename: "Rename",
+    renameFolder: "Rename folder",
+    deleteFolder: "Delete folder",
+    deleteFolderTitle: "Delete this folder?",
+    deleteFolderBody: "The meetings it holds are not deleted: they go back to “All meetings”.",
+    noFolders: "No folders",
+    noTags: "No tags",
+    folderInvalid: "This name is empty, too long, or already used.",
+  },
+
+  org: {
+    pin: "Pin",
+    unpin: "Unpin",
+    folder: "Folder",
+    noFolder: "No folder",
+    tags: "Tags",
+    addTag: "Add a tag",
+    removeTag: "Remove the tag",
+    trash: "Move to trash",
+    restore: "Restore",
+    deleteForever: "Delete permanently",
+    emptyTrash: "Empty the trash",
+    trashEmptyTitle: "The trash is empty",
+    trashEmptyBody: "Meetings you move to the trash stay here for 30 days, then are deleted with their audio.",
+    trashInfo: "Meetings are permanently deleted, audio included, after 30 days.",
+    daysLeft: (days: number) => (days <= 0 ? "Deleted today" : days === 1 ? "Deleted tomorrow" : `Deleted in ${days} days`),
+    deleteForeverTitle: "Delete permanently?",
+    deleteForeverBody: "The audio, the transcript and the minutes will be erased from this computer. This cannot be undone.",
+    emptyTrashTitle: "Empty the trash?",
+    emptyTrashBody: "All the meetings in the trash will be erased from this computer, with no way back.",
+    trashed: "Meeting moved to the trash.",
+    restored: "Meeting restored.",
+    locked: "Your filing cannot be saved: the encryption key is not available. See the settings.",
+    inTrash: "This meeting is in the trash.",
+    pinnedEmptyTitle: "No pinned meetings",
+    pinnedEmptyBody: "Pin a meeting to find it here.",
+    folderEmptyTitle: "This folder is empty",
+    folderEmptyBody: "File a meeting here from its detail.",
+    tagEmptyTitle: "No meeting with this tag",
+  },
+
+  edit: {
+    edit: "Edit",
+    finish: "Done",
+    byHand: "Edited by hand",
+    revert: "Restore the original",
+    save: "Save",
+    summaryHelp: "Your text replaces the one in the minutes, which you can always restore.",
+    decisionsHelp: "One decision per line.",
+    lineHelp: "Click a sentence to correct it.",
+    editLine: "Correct this sentence",
+    original: "Original text",
   },
 
   quick: {
@@ -111,6 +224,7 @@ export const en: Strings = {
 
   settingsTabs: {
     general: "General",
+    recording: "Recording",
     engines: "Engines",
     privacy: "Privacy",
     devices: "Devices",
@@ -138,6 +252,11 @@ export const en: Strings = {
     sortRecent: "Date, newest first",
     sortOld: "Date, oldest first",
     sortTitle: "Title",
+  },
+
+  recordingTab: {
+    askConsent: "Remind me to inform the participants before each recording",
+    askConsentHelp: "Recommended: the voice of the participants is personal data.",
   },
 
   devices: {

@@ -6,6 +6,7 @@ export const fr = {
   sections: { meetings: "Réunions", actions: "Actions" },
   onDevice: "Sur cet ordinateur",
   onDeviceDetail: "Tout reste sur cet ordinateur, chiffré. Rien n’est envoyé sur Internet.",
+  record: "Enregistrer",
   search: "Rechercher dans les réunions",
   settings: "Réglages",
   close: "Fermer",
@@ -19,9 +20,10 @@ export const fr = {
 
   list: {
     emptyTitle: "Aucune réunion",
-    emptyBody: "Les réunions de cet ordinateur apparaîtront ici, avec leur compte rendu.",
+    emptyBody: "Lancez un enregistrement : le compte rendu apparaîtra ici.",
     noResultTitle: "Aucun résultat",
     noResultBody: "Aucune réunion ne correspond à cette recherche.",
+    recordingNow: "En cours d’enregistrement",
     pending: "Compte rendu à venir",
     failed: "Compte rendu en échec",
     unavailable: "Sans compte rendu",
@@ -30,7 +32,7 @@ export const fr = {
 
   detail: {
     noSelectionTitle: "Aucune réunion sélectionnée",
-    noSelectionBody: "Choisissez une réunion dans la liste.",
+    noSelectionBody: "Choisissez une réunion dans la liste, ou enregistrez-en une.",
     title: "Titre de la réunion",
     summary: "Résumé",
     decisions: "Décisions",
@@ -43,7 +45,12 @@ export const fr = {
     ownerNone: "Sans responsable",
     due: "Échéance",
     done: "Terminée",
+    listen: "Écouter",
+    pause: "Pause",
     unreadable: "Cette réunion ne peut pas être lue.",
+    audioLocked: "L’audio de cette réunion est chiffré avec une autre clé : il ne peut pas être lu.",
+    audioAbsent: "Cette réunion n’a plus d’audio.",
+    audioErased: (day: string) => `Audio effacé le ${day}. La transcription et le compte rendu restent.`,
     writing: "Le compte rendu n’est pas encore écrit.",
     writingNoEngine:
       "Le compte rendu sera écrit dès qu’un moteur de rédaction sera disponible sur cet ordinateur. Aucun n’est installé pour l’instant.",
@@ -67,6 +74,41 @@ export const fr = {
     inMeeting: "Dans la réunion",
   },
 
+  recorder: {
+    recording: "Enregistrement",
+    paused: "En pause",
+    interrupted: "Enregistrement interrompu",
+    pause: "Pause",
+    resume: "Reprendre",
+    stop: "Arrêter",
+    onDevice: "Sur l’appareil",
+    interruptedBody: "Le son n’arrive plus. Ce qui a été entendu est gardé : vous pouvez reprendre ou arrêter.",
+    dismiss: "Compris",
+    problems: {
+      denied:
+        "L’accès au micro est refusé. Autorisez Notitia à utiliser le micro dans les réglages de confidentialité de votre système.",
+      busy: "Le micro est utilisé par une autre application. Fermez-la, puis réessayez.",
+      unavailable: "Aucun micro n’est disponible. Branchez-en un, ou choisissez-en un autre dans les réglages.",
+      storage:
+        "La clé qui chiffre vos réunions n’est pas disponible, rien ne peut donc être enregistré. Voyez les réglages.",
+    },
+  },
+
+  consent: {
+    title: "Avant d’enregistrer",
+    subtitle: "Protection des données personnelles",
+    body: "La voix des participants est une donnée personnelle. Vous devez les informer que la conversation est enregistrée et transcrite, et obtenir leur accord.",
+    points: [
+      "L’audio reste sur cet ordinateur et il est chiffré.",
+      "La transcription et le compte rendu sont faits sur l’appareil, sans Internet.",
+      "Les voix sont distinguées sans identifier personne : aucune empreinte vocale n’est conservée.",
+      "Vous pouvez supprimer la réunion à tout moment : l’audio, la transcription et le compte rendu sont alors effacés.",
+    ],
+    confirm: "J’ai informé les participants et ils acceptent l’enregistrement.",
+    dontAsk: "Ne plus afficher ce rappel",
+    start: "Commencer l’enregistrement",
+  },
+
   settingsView: {
     title: "Réglages",
     privacy: "Confidentialité",
@@ -76,6 +118,9 @@ export const fr = {
       "Aucune sauvegarde dans le cloud, aucune télémétrie, aucun rapport d’erreur envoyé.",
       "Ni empreinte vocale ni analyse d’émotion. Les locuteurs sont séparés réunion par réunion.",
     ],
+    microphone: "Micro",
+    microphoneDefault: "Micro par défaut du système",
+    microphoneHelp: "Le micro n’est ouvert que pendant l’enregistrement, jamais en pause.",
     engines: "Moteurs",
     enginesNone: "Aucun moteur de transcription ni de rédaction n’est installé pour l’instant.",
     enginesSpeech: "Transcription",
@@ -84,6 +129,10 @@ export const fr = {
     enginesRemote: "hors de l’ordinateur",
     data: "Vos données",
     location: "Dossier des réunions",
+    key: "Clé de chiffrement",
+    keyReady: "Prête, gardée par le système.",
+    keyVault:
+      "Le trousseau du système ne répond pas. Sous Linux, il faut un service de secrets (GNOME Keyring, KWallet ou KeePassXC) lancé et déverrouillé. Sans lui, rien ne s’enregistre et aucune modification n’est gardée.",
     eraseAll: "Effacer toutes mes données",
     eraseTitle: "Effacer toutes les réunions ?",
     eraseBody: "Tous les audios, transcriptions et comptes rendus seront supprimés de cet ordinateur, sans retour possible.",
@@ -96,9 +145,74 @@ export const fr = {
     loading: "Ouverture de vos réunions…",
   },
 
+  banner: {
+    noKey: "Rien ne peut être enregistré ni modifié : la clé de chiffrement n’est pas disponible.",
+    details: "Détails",
+  },
+
   nav: {
     all: "Toutes les réunions",
+    pinned: "Épinglées",
     actions: "Actions",
+    folders: "Dossiers",
+    tags: "Tags",
+    trash: "Corbeille",
+    newFolder: "Nouveau dossier",
+    folderName: "Nom du dossier",
+    create: "Créer",
+    rename: "Renommer",
+    renameFolder: "Renommer le dossier",
+    deleteFolder: "Supprimer le dossier",
+    deleteFolderTitle: "Supprimer ce dossier ?",
+    deleteFolderBody: "Les réunions qu’il contient ne sont pas supprimées : elles retournent dans « Toutes les réunions ».",
+    noFolders: "Aucun dossier",
+    noTags: "Aucun tag",
+    folderInvalid: "Ce nom est vide, trop long, ou déjà pris.",
+  },
+
+  org: {
+    pin: "Épingler",
+    unpin: "Désépingler",
+    folder: "Dossier",
+    noFolder: "Aucun dossier",
+    tags: "Tags",
+    addTag: "Ajouter un tag",
+    removeTag: "Retirer le tag",
+    trash: "Mettre à la corbeille",
+    restore: "Restaurer",
+    deleteForever: "Supprimer définitivement",
+    emptyTrash: "Vider la corbeille",
+    trashEmptyTitle: "La corbeille est vide",
+    trashEmptyBody: "Les réunions que vous mettez à la corbeille restent ici 30 jours, puis sont supprimées avec leur audio.",
+    trashInfo: "Les réunions sont supprimées définitivement, audio compris, au bout de 30 jours.",
+    daysLeft: (days: number) => (days <= 0 ? "Supprimée aujourd’hui" : days === 1 ? "Supprimée demain" : `Supprimée dans ${days} jours`),
+    deleteForeverTitle: "Supprimer définitivement ?",
+    deleteForeverBody: "L’audio, la transcription et le compte rendu seront effacés de cet ordinateur. Cette action est définitive.",
+    emptyTrashTitle: "Vider la corbeille ?",
+    emptyTrashBody: "Toutes les réunions de la corbeille seront effacées de cet ordinateur, sans retour possible.",
+    trashed: "Réunion mise à la corbeille.",
+    restored: "Réunion restaurée.",
+    locked:
+      "Le classement ne peut pas être enregistré : la clé de chiffrement n’est pas disponible. Voyez les réglages.",
+    inTrash: "Cette réunion est dans la corbeille.",
+    pinnedEmptyTitle: "Aucune réunion épinglée",
+    pinnedEmptyBody: "Épinglez une réunion pour la retrouver ici.",
+    folderEmptyTitle: "Ce dossier est vide",
+    folderEmptyBody: "Rangez une réunion ici depuis son détail.",
+    tagEmptyTitle: "Aucune réunion avec ce tag",
+  },
+
+  edit: {
+    edit: "Modifier",
+    finish: "Terminer",
+    byHand: "Modifié à la main",
+    revert: "Rétablir l’original",
+    save: "Enregistrer",
+    summaryHelp: "Votre texte remplace celui du compte rendu, que vous pouvez toujours rétablir.",
+    decisionsHelp: "Une décision par ligne.",
+    lineHelp: "Cliquez sur une phrase pour la corriger.",
+    editLine: "Corriger cette phrase",
+    original: "Texte d’origine",
   },
 
   quick: {
@@ -110,6 +224,7 @@ export const fr = {
 
   settingsTabs: {
     general: "Général",
+    recording: "Enregistrement",
     engines: "Moteurs",
     privacy: "Confidentialité",
     devices: "Appareils",
@@ -137,6 +252,11 @@ export const fr = {
     sortRecent: "Date, la plus récente d’abord",
     sortOld: "Date, la plus ancienne d’abord",
     sortTitle: "Titre",
+  },
+
+  recordingTab: {
+    askConsent: "Rappeler l’obligation d’informer les participants avant chaque enregistrement",
+    askConsentHelp: "Recommandé : la voix des participants est une donnée personnelle.",
   },
 
   devices: {

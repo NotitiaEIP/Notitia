@@ -36,7 +36,7 @@ describe("the two languages", () => {
   });
 
   it("do not leave a text empty or copied from the other language by mistake", () => {
-    expect(en.search).not.toBe(fr.search);
-    expect(en.nav.all).not.toBe(fr.nav.all);
+    expect(en.record).not.toBe(fr.record);
+    expect(en.nav.trash).not.toBe(fr.nav.trash);
   });
 });

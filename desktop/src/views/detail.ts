@@ -1,7 +1,9 @@
 import type { App } from "../app";
 import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
-import { titleOf } from "../state";
+import { icon } from "../icons";
+import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
+import { isRecording, titleOf } from "../state";
 import { t } from "../strings";
 import type { Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
@@ -13,35 +15,48 @@ function emptyState(title: string, body: string): HTMLElement {
   return h("div", { class: "empty" }, h("h2", {}, title), h("p", {}, body));
 }
 
-function transcriptList(meeting: Meeting, lines: Line[]): HTMLElement {
-  const order = [...(meeting.speakers ?? [])];
-  for (const line of lines) if (line.speaker && !order.includes(line.speaker)) order.push(line.speaker);
-  return h(
-    "ol",
-    { class: "transcript" },
-    ...lines.map((line) => {
-      const said = line.text?.trim();
-      const color = line.speaker ? voices[order.indexOf(line.speaker) % voices.length] : undefined;
-      return h(
-        "li",
-        { class: said ? "line" : "line muted" },
-        h("span", { class: "stamp" }, clock(line.atMs)),
-        h(
-          "div",
-          { class: "line-body" },
-          line.speaker && h("span", { class: `speaker voice-${color}` }, line.speaker),
-          h("p", {}, said || t.detail.silent),
-        ),
-      );
-    }),
-  );
+function playerBar(app: App, meeting: Meeting): { bar: HTMLElement; release: () => void } {
+  const { player } = app;
+  const button = h("button", { class: "button", type: "button" });
+  const range = h("input", { class: "seek", type: "range", min: 0, max: meeting.durationMs, step: 1000, value: 0, "aria-label": t.detail.listen });
+  const where = h("span", { class: "player-time" });
+  const draw = () => {
+    const position = player.position();
+    replace(button, icon(player.playing ? "pause" : "play", 16), player.playing ? t.detail.pause : t.detail.listen);
+    if (document.activeElement !== range) range.value = String(position);
+    where.textContent = `${clock(position)} / ${clock(meeting.durationMs)}`;
+  };
+  button.addEventListener("click", () => (player.playing ? player.pause() : void player.play()));
+  range.addEventListener("change", () => void player.play(Number(range.value)));
+  const stop = player.subscribe(draw);
+  draw();
+  return { bar: h("div", { class: "player" }, button, range, where), release: stop };
+}
+
+// A textarea that saves what the user typed when they leave it, and grows with it.
+function field(value: string, label: string, save: (text: string) => void, rows = 3): HTMLTextAreaElement {
+  const area = h("textarea", { class: "text-area", rows, "aria-label": label, spellcheck: "true" });
+  area.value = value;
+  const fit = () => {
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight + 2}px`;
+  };
+  area.addEventListener("input", fit);
+  area.addEventListener("change", () => save(area.value));
+  queueMicrotask(fit);
+  return area;
 }
 
 export function detailPane(app: App): HTMLElement {
   const root = h("section", { class: "detail-pane" });
+  let release: (() => void) | undefined;
   let pending = false;
+  // Whether the minutes and the transcript are being retyped: for the meeting shown, never kept for another.
+  let editing: string | undefined;
 
   const render = () => {
+    release?.();
+    release = undefined;
     pending = false;
     const state = app.store.state;
     const summary = state.meetings.find((meeting) => meeting.id === state.selectedId);
@@ -49,12 +64,26 @@ export function detailPane(app: App): HTMLElement {
       return replace(root, emptyState(t.detail.noSelectionTitle, t.detail.noSelectionBody));
     }
     if (state.detailError) {
-      return replace(root, emptyState(titleOf(summary), t.detail.unreadable));
+      return replace(root, emptyState(titleOf(summary), state.detailError === "locked" ? t.detail.audioLocked : t.detail.unreadable));
     }
+    const { organisation } = state;
     const whole = state.detail?.id === summary.id ? state.detail : undefined;
     const meeting = whole ?? summary;
     const lines = whole?.transcript;
+    const entry = entryOf(organisation, meeting.id);
+    const trashed = entry.trashedAt !== undefined;
+    const live = isRecording(state.recorder) && "meeting" in state.recorder && state.recorder.meeting === meeting.id;
     const started = new Date(meeting.startedAt);
+    const editable = !trashed && !live;
+    const retyping = editing === meeting.id && editable;
+    if (editing !== meeting.id) editing = undefined;
+    // The core erased the audio once its time was up (product rule 5): the transcript and the minutes stay.
+    const audible = !live && meeting.durationMs > 0 && meeting.audioErasedAt === undefined;
+    const listen = (atMs: number) => {
+      if (!audible) return;
+      void app.player.play(atMs);
+    };
+    const ask = (change: Parameters<typeof app.organise>[0]) => void app.organise(change);
 
     const title = h("input", {
       class: "title-input",
@@ -63,6 +92,7 @@ export function detailPane(app: App): HTMLElement {
       placeholder: defaultTitle(meeting.startedAt),
       "aria-label": t.detail.title,
       maxlength: 120,
+      disabled: trashed,
       onchange: (event: Event) =>
         void app.change({ type: "edit", meeting: meeting.id, edit: { type: "rename", title: (event.target as HTMLInputElement).value.trim() } }),
       onkeydown: (event: KeyboardEvent) => {
@@ -77,26 +107,110 @@ export function detailPane(app: App): HTMLElement {
       meeting.speakers?.length ? meeting.speakers.join(", ") : undefined,
     ].filter(Boolean);
 
+    const player = audible ? playerBar(app, meeting) : undefined;
+    release = player?.release;
+
+    // Where the meeting is filed: pinned, in a folder, under tags. Beside the core, in the sealed file of the app.
+    const folderSelect = h(
+      "select",
+      {
+        class: "select compact",
+        "aria-label": t.org.folder,
+        disabled: trashed,
+        onchange: (event: Event) => {
+          const folder = (event.target as HTMLSelectElement).value;
+          ask({ type: "moveToFolder", meeting: meeting.id, folder: folder === "" ? null : folder });
+        },
+      },
+      h("option", { value: "" }, t.org.noFolder),
+      ...organisation.folders.map((folder) => h("option", { value: folder.id, selected: entry.folder === folder.id }, folder.name)),
+    );
+    folderSelect.value = entry.folder ?? "";
+
+    const tags = entry.tags ?? [];
+    const tagInput = h("input", {
+      class: "tag-input",
+      type: "text",
+      placeholder: t.org.addTag,
+      "aria-label": t.org.addTag,
+      maxlength: 30,
+      disabled: trashed,
+    });
+    const addTag = () => {
+      const tag = tagInput.value.trim();
+      tagInput.value = "";
+      if (tag && !tags.some((known) => known.toLowerCase() === tag.toLowerCase())) ask({ type: "tags", meeting: meeting.id, tags: [...tags, tag] });
+    };
+    tagInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === ",") {
+        event.preventDefault();
+        addTag();
+      }
+    });
+    tagInput.addEventListener("change", addTag);
+    const tagRow = h(
+      "div",
+      { class: "tag-row" },
+      icon("tag", 15),
+      ...tags.map((tag) =>
+        h(
+          "span",
+          { class: "chip big" },
+          tag,
+          !trashed &&
+            h("button", { class: "chip-x", type: "button", "aria-label": `${t.org.removeTag} : ${tag}`, onclick: () => ask({ type: "tags", meeting: meeting.id, tags: tags.filter((known) => known !== tag) }) }, icon("close", 11)),
+        ),
+      ),
+      tagInput,
+    );
+
+    const edited = hasEdits(organisation, meeting.id);
+    const badge = (shown: boolean) => shown && h("span", { class: "chip edited" }, t.edit.byHand);
+
     const sections: HTMLElement[] = [];
     const minutes = meeting.minutes;
-    if (minutes.type === "written") {
-      const { summary: text, decisions, actions } = minutes.minutes;
+    const shown = minutesShown(meeting, organisation);
+    if (minutes.type === "written" && shown) {
+      const { summary: text, decisions, actions } = shown;
+      const summaryEdited = entry.edits?.summary !== undefined;
+      const decisionsEdited = entry.edits?.decisions !== undefined;
       sections.push(
-        h("section", { class: "block" }, h("h2", {}, t.detail.summary), h("p", { class: "summary" }, text || t.detail.noSummary)),
         h(
           "section",
           { class: "block" },
-          h("h2", {}, t.detail.decisions),
-          decisions.length > 0
-            ? h("ul", { class: "decisions" }, ...decisions.map((decision) => h("li", {}, decision)))
-            : h("p", { class: "muted" }, t.detail.noDecisions),
+          h("h2", {}, t.detail.summary, badge(summaryEdited)),
+          retyping
+            ? h(
+                "div",
+                { class: "edit-block" },
+                field(text, t.detail.summary, (value) => ask({ type: "summary", meeting: meeting.id, text: value }), 6),
+                h("p", { class: "muted small-text" }, t.edit.summaryHelp),
+                summaryEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "summary", meeting: meeting.id, text: null }) }, t.edit.revert),
+              )
+            : h("p", { class: "summary" }, text || t.detail.noSummary),
+        ),
+        h(
+          "section",
+          { class: "block" },
+          h("h2", {}, t.detail.decisions, badge(decisionsEdited)),
+          retyping
+            ? h(
+                "div",
+                { class: "edit-block" },
+                field(decisions.join("\n"), t.detail.decisions, (value) => ask({ type: "decisions", meeting: meeting.id, decisions: value.split("\n").map((line) => line.trim()).filter(Boolean) }), 4),
+                h("p", { class: "muted small-text" }, t.edit.decisionsHelp),
+                decisionsEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "decisions", meeting: meeting.id, decisions: null }) }, t.edit.revert),
+              )
+            : decisions.length > 0
+              ? h("ul", { class: "decisions" }, ...decisions.map((decision) => h("li", {}, decision)))
+              : h("p", { class: "muted" }, t.detail.noDecisions),
         ),
         h(
           "section",
           { class: "block" },
           h("h2", {}, t.detail.actions),
           actions.length > 0
-            ? h("ul", { class: "actions" }, ...actions.map((action) => actionRow(app, meeting, action)))
+            ? h("ul", { class: "actions" }, ...actions.map((action) => actionRow(app, meeting, action, { listen: audible ? listen : undefined })))
             : h("p", { class: "muted" }, t.detail.noActions),
         ),
       );
@@ -104,13 +218,14 @@ export function detailPane(app: App): HTMLElement {
       const noWriter = state.engines.text.length === 0;
       const message =
         minutes.type === "writing" ? (noWriter ? t.detail.writingNoEngine : t.detail.writingEngine) : minutes.type === "failed" ? t.detail.failed : t.detail.unavailable;
+      const again = minutes.type !== "writing" && !live && !trashed;
       sections.push(
         h(
           "section",
           { class: "block notice" },
           h("h2", {}, t.detail.summary),
-          h("p", { class: "muted" }, message),
-          minutes.type !== "writing" &&
+          h("p", { class: "muted" }, live ? t.detail.writing : message),
+          again &&
             h(
               "button",
               { class: "button", type: "button", onclick: () => void app.change({ type: "rewrite", meeting: meeting.id }) },
@@ -121,26 +236,108 @@ export function detailPane(app: App): HTMLElement {
     }
 
     const behind = meeting.transcribedMs !== undefined && meeting.transcribedMs < meeting.durationMs;
+    const transcriptList = (all: Line[]) => {
+      const order = [...(meeting.speakers ?? [])];
+      for (const line of all) if (line.speaker && !order.includes(line.speaker)) order.push(line.speaker);
+      return h(
+        "ol",
+        { class: "transcript" },
+        ...all.map((line) => {
+          const retyped = editedLine(organisation, meeting.id, line.atMs);
+          const said = (retyped ?? line.text)?.trim();
+          const color = line.speaker ? voices[order.indexOf(line.speaker) % voices.length] : undefined;
+          return h(
+            "li",
+            { class: said ? "line" : "line muted" },
+            h("button", { class: "link stamp", type: "button", onclick: () => listen(line.atMs), title: t.detail.listen }, clock(line.atMs)),
+            h(
+              "div",
+              { class: "line-body" },
+              line.speaker && h("span", { class: `speaker voice-${color}` }, line.speaker),
+              retyping
+                ? h(
+                    "div",
+                    { class: "edit-block" },
+                    field(retyped ?? line.text ?? "", t.edit.editLine, (value) => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: value === (line.text ?? "") ? null : value }), 2),
+                    retyped !== undefined && h("button", { class: "link", type: "button", title: line.text ?? "", onclick: () => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: null }) }, t.edit.revert),
+                  )
+                : h("p", { class: retyped !== undefined ? "retyped" : "", title: retyped !== undefined ? `${t.edit.original} : ${line.text ?? ""}` : "" }, said || t.detail.silent),
+            ),
+          );
+        }),
+      );
+    };
     sections.push(
       h(
         "section",
         { class: "block" },
         h("h2", {}, t.detail.transcript),
+        retyping && lines !== undefined && lines.length > 0 && h("p", { class: "muted small-text" }, t.edit.lineHelp),
         lines === undefined
           ? false
           : lines.length > 0
-            ? transcriptList(meeting, lines)
+            ? transcriptList(lines)
             : h("p", { class: "muted" }, state.engines.speech.length === 0 ? t.detail.noTranscriptNoEngine : t.detail.noTranscript),
         behind && lines !== undefined && lines.length > 0 && h("p", { class: "muted" }, t.detail.transcribedUpTo(clock(meeting.transcribedMs ?? 0), clock(meeting.durationMs))),
       ),
     );
+
+    const canEdit = editable && (minutes.type === "written" || (lines?.length ?? 0) > 0);
+    const tools = h(
+      "div",
+      { class: "detail-tools" },
+      player?.bar,
+      meeting.audioErasedAt !== undefined && h("p", { class: "muted small-text" }, t.detail.audioErased(dateLong(new Date(meeting.audioErasedAt)))),
+      !trashed &&
+        h(
+          "button",
+          { class: entry.pinned ? "icon-button on" : "icon-button", type: "button", "aria-pressed": entry.pinned ? "true" : "false", "aria-label": entry.pinned ? t.org.unpin : t.org.pin, title: entry.pinned ? t.org.unpin : t.org.pin, onclick: () => ask({ type: "pin", meeting: meeting.id, on: !entry.pinned }) },
+          icon("pin", 18),
+        ),
+      canEdit &&
+        h(
+          "button",
+          { class: retyping ? "button primary" : "button", type: "button", onclick: () => ((editing = retyping ? undefined : meeting.id), render()) },
+          icon("pencil", 15),
+          retyping ? t.edit.finish : t.edit.edit,
+        ),
+      !trashed &&
+        h(
+          "button",
+          { class: "icon-button danger-icon", type: "button", "aria-label": t.org.trash, title: t.org.trash, disabled: live, onclick: () => void app.trash([meeting.id]) },
+          icon("trash", 18),
+        ),
+    );
+
+    const trashNotice =
+      trashed &&
+      entry.trashedAt !== undefined &&
+      h(
+        "div",
+        { class: "notice trash-notice", role: "status" },
+        h("p", {}, `${t.org.inTrash} ${t.org.daysLeft(daysLeft(entry.trashedAt))}.`),
+        h(
+          "div",
+          { class: "row-actions" },
+          h("button", { class: "button", type: "button", onclick: () => void app.restore([meeting.id]) }, icon("undo", 15), t.org.restore),
+          h("button", { class: "button danger", type: "button", onclick: () => void app.deleteForever([meeting.id]) }, icon("trash", 15), t.org.deleteForever),
+        ),
+      );
 
     replace(
       root,
       h(
         "div",
         { class: "readable" },
-        h("header", { class: "detail-head" }, title, h("p", { class: "muted meta" }, meta.join(" · "))),
+        trashNotice,
+        h(
+          "header",
+          { class: "detail-head" },
+          title,
+          h("p", { class: "muted meta" }, meta.join(" · "), edited && h("span", { class: "chip edited" }, t.edit.byHand)),
+          tools,
+          !trashed && h("div", { class: "filing" }, icon("folder", 15), folderSelect, tagRow),
+        ),
         ...sections,
       ),
     );
@@ -154,15 +351,20 @@ export function detailPane(app: App): HTMLElement {
 
   app.store.subscribe((state, previous) => {
     const meetingOf = (s: typeof state) => s.meetings.find((meeting) => meeting.id === s.selectedId);
+    const liveOf = (s: typeof state) => (isRecording(s.recorder) && "meeting" in s.recorder ? s.recorder.meeting : undefined);
     const same =
       state.selectedId === previous.selectedId &&
       state.detail === previous.detail &&
       state.detailError === previous.detailError &&
       meetingOf(state) === meetingOf(previous) &&
-      state.engines === previous.engines;
+      state.engines === previous.engines &&
+      state.organisation === previous.organisation &&
+      liveOf(state) === liveOf(previous);
     if (same) return;
     const active = document.activeElement;
-    const typing = root.contains(active) && active instanceof HTMLInputElement;
+    const typing =
+      root.contains(active) &&
+      ((active instanceof HTMLInputElement && active.type !== "range") || active instanceof HTMLTextAreaElement);
     if (typing && state.selectedId === previous.selectedId) pending = true;
     else render();
   });

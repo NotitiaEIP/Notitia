@@ -48,3 +48,38 @@ export function confirmation(options: Confirmation): Promise<boolean> {
     const opened = sheet(options.title, content, () => resolve(answer));
   });
 }
+
+// A single line of text asked for: the name of a folder.
+export function promptName(title: string, label: string, initial = "", confirm: string = t.nav.create): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let answer: string | undefined;
+    const input = h("input", { class: "text-input", type: "text", value: initial, maxlength: 60, "aria-label": label, placeholder: label });
+    const done = () => {
+      const value = input.value.trim();
+      if (!value) return;
+      answer = value;
+      opened.close();
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        done();
+      }
+    });
+    const content = h(
+      "div",
+      { class: "sheet-body narrow" },
+      h("h2", { class: "sheet-title" }, title),
+      input,
+      h(
+        "div",
+        { class: "sheet-actions" },
+        h("button", { class: "button", type: "button", onclick: () => opened.close() }, t.cancel),
+        h("button", { class: "button primary", type: "button", onclick: done }, confirm),
+      ),
+    );
+    const opened = sheet(title, content, () => resolve(answer));
+    input.focus();
+    input.select();
+  });
+}
