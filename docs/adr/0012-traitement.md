@@ -6,6 +6,7 @@
 | Modifiée | Le 25 novembre 2026 par T-95 (#262) : le compte rendu s'écrit sur le fil, `unavailable` et `interrupted` partent |
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : les apps offrent leurs moteurs et lisent `transcribedMs`, `transcribed` part |
 | Modifiée | Le 27 novembre 2026 par T-97 (#266) : l'audio effacé ferme la transcription, et un `heard` refusé d'une réunion passée à autre chose n'est pas mis de côté ([ADR 0015](0015-audio-30-jours.md)) |
+| Modifiée | Le 28 novembre 2026 par T-83 (#248) : un appel d'un modèle du cœur est gardé contre la boucle de plantages, et son modèle rendu au repos ([ADR 0018](0018-modeles-du-coeur.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-94 (#260), moitié cœur de T-38 (#141) |
@@ -52,6 +53,10 @@ Le traitement vit dans le cœur (`core/src/pipeline.rs`), sur un fil à lui, `no
    | L'enregistrement est fini, et l'audio n'existe pas (premier son jamais écrit) | La transcription est entière, sans ligne |
    | L'audio est effacé après ses jours gardés (ADR 0015) | La transcription est fermée par l'effacement lui-même, sans attendre le fil. Une fenêtre entendue entre-temps est refusée sans mettre la réunion de côté, et son compte rendu s'écrit |
    | Un autre défaut de lecture, une panique, ou un `heard` refusé alors que la réunion attend encore à ce bord | La réunion attend le prochain lancement. Rien n'est marqué, car le défaut peut passer, et le moteur n'est jamais rappelé en boucle sur la même fenêtre |
+   | L'app est morte pendant l'appel d'un modèle du cœur (ADR 0018) | La fenêtre est retentée au lancement suivant, puis écrite non entendue si la même fenêtre a tué l'app deux fois. Après trois morts de suite, le modèle est refusé `crashed` et le moteur suivant prend le relais. Un appel suspect attend la fin de l'enregistrement |
+   | Une panique pendant l'appel d'un modèle du cœur | Comme une panique, et le modèle est rendu, son état n'étant plus sûr. Elle compte comme une mort pendant l'appel |
+   | Le fichier `call` de la garde ne s'écrit pas | L'appel n'est pas fait, et la réunion attend le prochain lancement |
+   | Le modèle du cœur ne se charge pas | Il est refusé et l'app le sait par `engines` ; le pas suivant prend le moteur suivant, ou le fil se repose |
 
 7. **Une transcription finie passe le compte rendu de `writing` à `unavailable`**, l'état qui dit « pas de rédacteur dans ce build ». C'est vrai tant que G n'existe pas, et l'écran sait déjà l'afficher. G remplacera ce pas par la rédaction.
 8. **`interrupted` ne touche plus que les réunions que le cœur n'entend pas.** Au lancement, un compte rendu `writing` passait en `failed`. C'est maintenant le cas seulement si la réunion n'a pas `transcribedMs` : une réunion de Kotlin tuée en cours, que rien ne reprendra. Une réunion que le cœur entend reprend.

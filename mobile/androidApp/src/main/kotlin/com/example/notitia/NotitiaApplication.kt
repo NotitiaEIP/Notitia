@@ -3,6 +3,8 @@ package com.example.notitia
 import android.app.Application
 import com.example.notitia.bridge.MeetingsKey
 import com.example.notitia.bridge.RustCore
+import com.example.notitia.bridge.coreModels
+import com.example.notitia.bridge.lastExit
 import com.example.notitia.bridge.meetingsDirectory
 import com.example.notitia.recording.AndroidMicrophone
 import com.example.notitia.reminder.AlarmReminderScheduler
@@ -16,6 +18,8 @@ class NotitiaApplication : Application() {
             meetingsKey = MeetingsKey(this)::read,
             microphone = AndroidMicrophone(this),
             engines = enginesForBuild(),
+            models = { coreModels(this) },
+            exited = { lastExit(this) },
             answerEngine = answerEngineForBuild(),
             reminderScheduler = AlarmReminderScheduler(this),
         )

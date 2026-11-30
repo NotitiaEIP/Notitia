@@ -2,7 +2,7 @@ package com.example.notitia
 
 import com.example.notitia.ai.Engine
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
-// No engine yet in a release build: the meetings wait for the model of the beta (T-06).
-fun enginesForBuild(): Flow<List<Engine>> = emptyFlow()
+// A release build lends no engine: the core hears with its own model, offered with this empty list.
+fun enginesForBuild(): Flow<List<Engine>> = flowOf(emptyList())

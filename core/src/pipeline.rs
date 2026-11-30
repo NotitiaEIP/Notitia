@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use crate::audio::AudioError;
+use crate::engine::compiled::{Key, Load, Model, Refusal};
 use crate::engine::{Catalogue, EngineError, Engines, Hint, SpeechEngine, Stop};
 use crate::library::{Library, lock};
 use crate::meeting::{Change, Meeting, MeetingId, MinutesState};
@@ -12,7 +13,10 @@ use crate::minutes::Draft;
 use crate::recorder::State;
 use crate::speech::{self, Next, Windows};
 
+pub mod guard;
 mod write;
+
+use guard::{Call, Calling, Cause, Guard};
 
 // What the core does with a meeting once it is heard: transcribe it, write its minutes, then (I, J) index it and
 // answer about it. One thread, so one model in memory at a time, and one engine call a step: what is more awaited comes
@@ -82,6 +86,8 @@ struct Signal {
     // The meeting the recorder holds, and the seconds it has recorded: its audio grows by whole seconds.
     held: Option<MeetingId>,
     seconds: u64,
+    // How the app's previous process ended, as the app says it at launch: taken by the thread once.
+    cause: Option<Cause>,
     closing: bool,
     // The generation at which the thread found nothing to do.
     idle: Option<u64>,
@@ -138,11 +144,16 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
-    pub fn spawn(library: Arc<Library>, engines: Engines) -> io::Result<Self> {
+    // The guard is read here, before the app can offer a model: one that took the app down before is refused at once.
+    pub fn spawn(library: Arc<Library>, engines: Arc<Engines>) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
+        let guard = Guard::open(library.clone());
+        guard.crashed().into_iter().for_each(|model| engines.compiled().crash(model));
         let worker = Worker {
             library,
             engines,
+            guard,
+            deferred: HashSet::new(),
             shared: shared.clone(),
             windows: None,
             drafts: HashMap::new(),
@@ -170,6 +181,14 @@ impl Pipeline {
     // A meeting an app changed may owe what it did not: minutes asked again.
     pub fn changed(&self) {
         self.shared.wake(|_| true);
+    }
+
+    // How the app's previous process ended: before its first offer, so that the call it died in is judged by it.
+    pub fn exited(&self, cause: Cause) {
+        self.shared.wake(|signal| {
+            signal.cause = Some(cause);
+            true
+        });
     }
 
     // Returns once no audio of these meetings is open, and stops the engine call under way on one of them: a system
@@ -229,7 +248,10 @@ struct Held {
 
 struct Worker {
     library: Arc<Library>,
-    engines: Engines,
+    engines: Arc<Engines>,
+    guard: Guard,
+    // Waiting for the recording to stop: a call that ended the app before is not made while a meeting is recorded.
+    deferred: HashSet<MeetingId>,
     shared: Arc<Shared>,
     // Taken out for a step, and put back only by a step that leaves them true to the meeting: a window taken from
     // them and not heard is never skipped.
@@ -254,24 +276,35 @@ impl Worker {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
             // it, so a meeting listed and still recorded is never taken for one that ended.
             let owed = self.library.kept(Job::owed);
-            let (generation, offers, held) = {
-                let signal = lock(&self.shared.signal);
+            let (generation, offers, held, cause) = {
+                let mut signal = lock(&self.shared.signal);
                 if signal.closing {
                     return;
                 }
-                (signal.generation, signal.offers, signal.held.clone())
+                (signal.generation, signal.offers, signal.held.clone(), signal.cause.take())
             };
+            if cause.is_some() {
+                self.judge(cause);
+            }
+            if held.is_none() {
+                self.deferred.clear();
+            }
             self.resting.retain(|_, at| *at == generation);
             // A meeting written, deleted, or whose minutes failed, lets its draft go.
             self.drafts.retain(|meeting, _| owed.iter().any(|job| matches!(job, Job::Write(owed) if owed == meeting)));
-            let catalogue = lock(&self.engines).clone();
+            let catalogue = self.engines.current();
+            // The model in memory is the chosen engine's, or none: an offer that took it away gives its memory back.
+            let chosen = catalogue.speech().and_then(|engine| engine.model()).and_then(Model::key);
+            self.engines.compiled().resident.keep_only(chosen);
             let able = Able {
                 hear: catalogue.speech().is_some() && self.speech_resting != Some(offers),
                 write: catalogue.text().is_some() && self.text_resting != Some(offers),
             };
-            let resting = |meeting: &MeetingId| self.aside.contains(meeting) || self.resting.contains_key(meeting);
+            let resting = |meeting: &MeetingId| {
+                self.aside.contains(meeting) || self.resting.contains_key(meeting) || self.deferred.contains(meeting)
+            };
             let Some(job) = next(&owed, held.as_ref(), resting, able) else {
-                self.rest(generation);
+                self.rest(generation, held.is_none());
                 continue;
             };
             let step = AssertUnwindSafe(|| self.step(&job, (generation, offers), held.as_ref(), &catalogue));
@@ -282,11 +315,18 @@ impl Worker {
                 self.windows = None;
                 self.drafts.remove(job.meeting());
                 self.aside.insert(job.meeting().clone());
+                // Its state no longer to be trusted: the guard counted the fault, the next call reads the model again.
+                self.engines.compiled().resident.keep_only(None);
             }
         }
     }
 
-    fn rest(&self, generation: u64) {
+    // `idle`: nothing is recorded, so the model in memory goes before the thread says it is done, and a phone gets its
+    // memory back. While a meeting is recorded it stays, from one window to the next.
+    fn rest(&self, generation: u64, idle: bool) {
+        if idle {
+            self.engines.compiled().resident.keep_only(None);
+        }
         let mut signal = lock(&self.shared.signal);
         signal.idle = Some(generation);
         self.shared.woken.notify_all();
@@ -300,7 +340,7 @@ impl Worker {
         match job {
             Job::Transcribe(meeting) => {
                 if let Some(engine) = catalogue.speech() {
-                    self.transcribe(meeting, at, held != Some(meeting), engine);
+                    self.transcribe(meeting, at, (held != Some(meeting), held.is_some()), engine);
                 }
             }
             Job::Write(meeting) => {
@@ -312,7 +352,14 @@ impl Worker {
     }
 
     // One window: read, heard, then added to the meeting with the edge it reaches.
-    fn transcribe(&mut self, id: &MeetingId, (generation, offers): (u64, u64), ended: bool, engine: &dyn SpeechEngine) {
+    // `ended`: this meeting is no longer recorded. `recording`: a meeting is, this one or another.
+    fn transcribe(
+        &mut self,
+        id: &MeetingId,
+        (generation, offers): (u64, u64),
+        (ended, recording): (bool, bool),
+        engine: &dyn SpeechEngine,
+    ) {
         let Ok(meeting) = self.library.meeting(id) else { return self.set_aside(id) };
         // Heard whole since it was listed.
         let Some(from_ms) = meeting.transcribed_ms else { return };
@@ -338,10 +385,31 @@ impl Worker {
         };
         let (lines, until_ms) = match found {
             Ok(Next::Window(window)) => {
+                // Known before a model is loaded: a delete or a close stops the loading too.
                 let stop = self.call(id);
                 let hint = Hint { language: LANGUAGE, previous: &speech::previous(&meeting.transcript) };
-                let heard = engine.transcribe(&window.sound, &hint, &stop);
+                let heard = match engine.model() {
+                    None => Ok(engine.transcribe(&window.sound, &hint, &stop)),
+                    Some(model) => match self.guarded(id, from_ms, model, recording, &stop) {
+                        Guarded::Go(calling) => {
+                            let heard = engine.transcribe(&window.sound, &hint, &stop);
+                            calling.ended(&heard, stop.stopped());
+                            Ok(heard)
+                        }
+                        Guarded::Instead(instead) => Err(instead),
+                    },
+                };
                 *lock(&self.shared.call) = None;
+                let heard = match heard {
+                    Ok(heard) => heard,
+                    Err(Instead::GiveUp) => Err(EngineError::Failed),
+                    Err(Instead::Wait) => return,
+                    Err(Instead::Defer) => {
+                        self.deferred.insert(id.clone());
+                        return;
+                    }
+                    Err(Instead::Aside) => return self.set_aside(id),
+                };
                 let lines = match heard {
                     Ok(segments) => {
                         let last = meeting.transcript.last().and_then(|line| line.text.as_deref());
@@ -407,6 +475,79 @@ impl Worker {
     fn set_aside(&mut self, id: &MeetingId) {
         self.aside.insert(id.clone());
     }
+
+    // The call of a model of the core, loaded first if it must be, both under the guard. `recording`: a meeting is
+    // being recorded, which a second crash would cut.
+    fn guarded(&self, id: &MeetingId, from_ms: u64, model: &Model, recording: bool, stop: &Stop) -> Guarded<'_> {
+        // Before any call of a model: a launch whose app never said how its last process ended judges it a crash.
+        self.judge(None);
+        let Some(key) = model.key() else {
+            model.refuse(Refusal::Missing);
+            self.engines.retell();
+            return Guarded::Instead(Instead::Wait);
+        };
+        if self.guard.has_crashed(key) {
+            self.crash(key);
+            return Guarded::Instead(Instead::Wait);
+        }
+        let load = Call::Load { model: key.clone() };
+        let hear = Call::Hear { model: key.clone(), meeting: id.clone(), from_ms };
+        if recording && (self.guard.suspect(&load) || self.guard.suspect(&hear)) {
+            return Guarded::Instead(Instead::Defer);
+        }
+        if !model.loaded() {
+            let Some(loading) = self.guard.calling(&load) else { return Guarded::Instead(Instead::Aside) };
+            let loaded = model.load(stop);
+            drop(loading);
+            match loaded {
+                Ok(()) => {}
+                // A delete or a close: the file is not at fault, the next turn finds what to do.
+                Err(Load::Stopped) => return Guarded::Instead(Instead::Wait),
+                Err(Load::Refused(why)) => {
+                    model.refuse(why);
+                    self.engines.retell();
+                    return Guarded::Instead(Instead::Wait);
+                }
+            }
+        }
+        if self.guard.given_up(&hear) {
+            self.guard.forget(&hear);
+            return Guarded::Instead(Instead::GiveUp);
+        }
+        self.guard.calling(&hear).map_or(Guarded::Instead(Instead::Aside), Guarded::Go)
+    }
+
+    // The call the app last died in, judged once: a model it trips is refused from now on, and the app told.
+    fn judge(&self, cause: Option<Cause>) {
+        if let Some(model) = self.guard.judge(cause) {
+            self.crash(&model);
+        }
+    }
+
+    fn crash(&self, model: &Key) {
+        self.engines.compiled().crash(model.clone());
+        let current = self.engines.current();
+        current.models().filter(|held| held.key() == Some(model)).for_each(|held| held.refuse(Refusal::Crashed));
+        self.engines.retell();
+    }
+}
+
+// What the guard lets a call of a model of the core do.
+enum Guarded<'a> {
+    Go(Calling<'a>),
+    Instead(Instead),
+}
+
+#[derive(Clone, Copy)]
+enum Instead {
+    // It ended the app twice: its window is written unheard.
+    GiveUp,
+    // Not now: refused, stopped, or found crashed. The next turn takes another engine, or rests.
+    Wait,
+    // Suspect while a meeting is recorded: once the recording stops.
+    Defer,
+    // What is about to happen cannot be written down: until the next launch.
+    Aside,
 }
 
 #[cfg(test)]
@@ -529,13 +670,17 @@ mod tests {
     }
 
     pub(super) fn open(folder: &TempDir) -> (Arc<Told>, Arc<Library>) {
+        open_at(folder.path())
+    }
+
+    pub(super) fn open_at(folder: &std::path::Path) -> (Arc<Told>, Arc<Library>) {
         let told = Arc::new(Told::default());
-        let library = Library::open_at(folder.path().into(), Some(key(1)), told.clone(), Box::new(|| NOW)).unwrap();
+        let library = Library::open_at(folder.into(), Some(key(1)), told.clone(), Box::new(|| NOW)).unwrap();
         (told, Arc::new(library))
     }
 
-    fn engines(ear: &Arc<Ear>) -> Engines {
-        Arc::new(Mutex::new(Arc::new(Catalogue::new(vec![ear.clone()], vec![], vec![]))))
+    fn engines(ear: &Arc<Ear>) -> Arc<Engines> {
+        Engines::quiet(Catalogue::new(vec![ear.clone()], vec![], vec![]))
     }
 
     pub(super) fn begin(library: &Library, name: &str, minute: i64) -> MeetingId {
@@ -707,11 +852,11 @@ mod tests {
         frames(&sentences(&[5_000])).iter().for_each(|frame| writer.write(&[*frame]).unwrap());
         let backlog = recorded(&library, "recorded-2", 30, &sentences(&[2_000, 2_000]));
         // No engine until the pipeline knows what is recorded.
-        let engines: Engines = Arc::default();
+        let engines = Engines::quiet(Catalogue::default());
         let pipeline = Pipeline::spawn(library.clone(), engines.clone()).unwrap();
         pipeline.waker().recorded(&recording(&live, 7_500));
         let ear = Ear::new(30_000, vec![]);
-        *lock(&engines) = Arc::new(Catalogue::new(vec![ear.clone()], vec![], vec![]));
+        engines.set(Catalogue::new(vec![ear.clone()], vec![], vec![]));
         pipeline.offered();
         pipeline.settled();
         let lengths: Vec<bool> = ear.calls().iter().map(|call| call.samples > 16 * 4_000).collect();
@@ -877,7 +1022,7 @@ mod tests {
         let pipeline = Pipeline::spawn(library.clone(), engines.clone()).unwrap();
         pipeline.settled();
         let short = Ear::new(5_000, vec![]);
-        *lock(&engines) = Arc::new(Catalogue::new(vec![short.clone()], vec![], vec![]));
+        engines.set(Catalogue::new(vec![short.clone()], vec![], vec![]));
         pipeline.offered();
         pipeline.settled();
         assert!(long.calls()[0].samples > 16 * 25_000);
@@ -929,11 +1074,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
-        let engines: Engines = Arc::default();
+        let engines = Engines::quiet(Catalogue::default());
         let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone()).unwrap());
         pipeline.forget(std::slice::from_ref(&meeting));
         let ear = Ear::new(30_000, vec![]);
-        *lock(&engines) = Arc::new(Catalogue::new(vec![ear.clone()], vec![], vec![]));
+        engines.set(Catalogue::new(vec![ear.clone()], vec![], vec![]));
         pipeline.offered();
         settles(&pipeline);
         assert_eq!(ear.calls(), []);

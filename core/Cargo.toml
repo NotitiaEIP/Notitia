@@ -19,19 +19,33 @@ time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 uuid = { version = "1.29.2", features = ["v4"] }
 zeroize = "1.9.1"
 
+# The models the core runs itself, in C and C++: only behind the feature that names them, never in the default build.
+notitia-ggml = { path = "ggml", optional = true }
+
 [dev-dependencies]
 tempfile.workspace = true
 
-# The helpers of the tests, opened to the tests of the bridge alone: no app ever builds with it.
 [features]
+# The helpers of the tests, opened to the tests of the bridge alone: no app ever builds with it.
 testing = []
+# Whisper, heard in the core (src/engine/whisper.rs): the Android build turns it on, the iPhone and the computer not yet.
+whisper = ["dep:notitia-ggml"]
 
 [lints]
 workspace = true
 
+# Off by default, and needing a model: tests/whisper.rs says how to run it.
+[[test]]
+name = "whisper"
+required-features = ["whisper", "testing"]
+
+[[example]]
+name = "hearing"
+required-features = ["whisper"]
+
 # What the crates of the core share, written once.
 [workspace]
-members = ["ffi", "uniffi-bindgen"]
+members = ["ffi", "ggml", "uniffi-bindgen"]
 # So that cargo test and cargo clippy, run here, cover the bridge as well.
 default-members = [".", "ffi"]
 

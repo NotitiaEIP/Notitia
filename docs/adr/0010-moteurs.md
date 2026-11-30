@@ -6,6 +6,7 @@
 | Modifiée | Le 24 novembre 2026 par T-94 (#260) : le rappel `run` depuis un fil du cœur est prouvé sur Android, la réunion est transcrite pendant son enregistrement |
 | Modifiée | Le 25 novembre 2026 par T-95 (#262) : la marge sous la fenêtre d'un moteur de texte est fixée, et une offre laisse au moins 1 024 jetons à l'invite |
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : Kotlin relit `engines.json`, le rappel `run` traverse Swift sur le simulateur |
+| Modifiée | Le 28 novembre 2026 par T-83 (#248) : le cœur fait tourner ses propres modèles, nommés dans l'offre par leur runtime et leur fichier, et l'événement `engines` dit ce qui est refusé ([ADR 0018](0018-modeles-du-coeur.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-89 (#256) |
@@ -53,7 +54,10 @@ Les uns tournent dans l'app, les autres seront compilés dans le cœur. Le cœur
 9. **`run` ne lève jamais d'exception, et un échec revient comme une réponse.** UniFFI 0.32.2 change une exception étrangère, levée dans un rappel qui ne rend pas un `Result`, en panique du cœur (`uniffi_core`, `ffi_converter_traits.rs:393`). Sur l'iPhone, l'exception terminerait l'app en traversant Swift. Les deux classes qui tiennent le cœur (`RustCore.kt`, `RustCore.swift`) passent donc chaque moteur par `neverThrowing` (`NotitiaCore.kt`) : une exception y devient la réponse `failed`. Un moteur de plus n'a pas à y penser.
 10. **Le cœur n'a toujours aucun code réseau.** La gateway reste un moteur que Kotlin prête, en debug. `cargo deny` et `clippy.toml` (ADR 0009) ne changent pas.
 
-Un moteur compilé dans le cœur (whisper.cpp, llama.cpp, un modèle de l'équipe) implémentera les mêmes traits, dans sa propre crate. Il s'ajoutera au catalogue sans toucher au découpage (F), au compte rendu (G), au traitement (H), au pont ni aux écrans.
+Un moteur compilé dans le cœur (whisper.cpp, llama.cpp, un modèle de l'équipe) implémentera les mêmes traits, dans sa propre crate. Il s'ajoutera au catalogue sans toucher au découpage (F), au compte rendu (G), au traitement (H), au pont ni aux écrans. Fait par T-83 (#248) pour whisper.cpp ([ADR 0018](0018-modeles-du-coeur.md)) :
+- une entrée de l'offre nomme son runtime et son fichier (`runtime`, `model`) au lieu d'être prêtée, et passe par les mêmes sortes et le même choix (point 5) ;
+- une entrée que cet appareil ne fait pas tourner, ou dont le fichier manque, est refusée seule, et l'événement `engines` la dit dans `refused`, avec sa raison. Le reste de l'offre tient, et le point 7 ne vaut que pour une entrée fausse ;
+- la mise en forme des segments (point 8) sert aux deux sortes de moteur.
 
 ### Les écarts avec la fiche du 17 novembre
 
@@ -99,5 +103,5 @@ Mesuré le 21 novembre 2026 sur un portable (Intel i5-12450H), en release :
 - **Le texte écrit au fil de l'eau**, pour la réponse à une question (J), si les mesures sur le téléphone le demandent.
 - **Le choix du moteur par l'utilisateur** : une demande `prefer`, et un écran de réglages.
 - **L'interdiction de tout moteur distant pour une organisation de santé** (T-72, E11).
-- **Les moteurs compilés dans le cœur**, et le choix de la bêta : T-06 (#23).
+- **Les moteurs compilés dans le cœur**, et le choix de la bêta : T-06 (#23). Le premier, whisper.cpp, est entré avec T-83 ([ADR 0019](0019-whisper.md)) ; llama.cpp suit avec T-105.
 - **Transcrire pendant ou après la réunion.** Le traitement transcrit pendant l'enregistrement (ADR 0012). Un réglage « après la réunion » attend le moteur que T-06 retiendra.

@@ -88,14 +88,14 @@ jobs:
             ~/.cargo/bin/cargo-ndk*
           key: cargo-tools-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
 
-      # Gradle builds the core for Android with the NDK and cargo-ndk, and ./notitia check runs cargo-deny, at the
-      # versions that libs.versions.toml fixes. Rust needs no step: at the first cargo call, rustup installs what
-      # core/rust-toolchain.toml fixes.
-      - name: Install the NDK, cargo-ndk and cargo-deny
+      # Gradle builds the core for Android with the NDK, the SDK's CMake and cargo-ndk, and ./notitia check runs
+      # cargo-deny, at the versions that libs.versions.toml fixes. Rust needs no step: at the first cargo call, rustup
+      # installs what core/rust-toolchain.toml fixes. ./notitia check fetches whisper.cpp itself.
+      - name: Install the NDK, CMake, cargo-ndk and cargo-deny
         if: needs.changes.outputs.app != 'false'
         run: |
           version() { sed -n "s/^$1 = \"\(.*\)\"/\1/p" mobile/gradle/libs.versions.toml; }
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$(version android-ndk)" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$(version android-ndk)" "cmake;$(version android-cmake)" > /dev/null
           # The cache brings a binary back without the record cargo install keeps of it, and cargo install then
           # refuses to overwrite it: the exact version decides instead.
           for tool in cargo-deny cargo-ndk; do
@@ -111,8 +111,8 @@ jobs:
         run: ./notitia check
 
   # The core alone, as the computer app builds it, where files behave otherwise than on Linux: a disk blind to case,
-  # a file held open that cannot be replaced. Skipped like ios when mobile/ and core/ are untouched. No cache: the
-  # core builds in a minute, and the cache of the repo is kept for Gradle and Android.
+  # a file held open that cannot be replaced. With whisper.cpp, built by MSVC and by Apple's clang. Skipped like ios
+  # when mobile/ and core/ are untouched. No cache: the cache of the repo is kept for Gradle and Android.
   core:
     name: core (${{ matrix.os }})
     needs: changes
@@ -122,19 +122,25 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The C++ of whisper.cpp, compiled again at each run.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: core
+        shell: bash
     steps:
       - uses: actions/checkout@v5
 
+      # Only what core/ggml/CMakeLists.txt builds, at the pinned commit: checkout's own submodules would bring it all.
+      - name: Fetch whisper.cpp
+        run: ggml/fetch.sh
+
       # Rust needs no step: at the first cargo call, rustup installs what core/rust-toolchain.toml fixes.
       - name: Lint the core
-        run: cargo clippy --locked -p notitia --all-targets -- -D warnings
+        run: cargo clippy --locked -p notitia -p notitia-ggml --features notitia/whisper --all-targets -- -D warnings
 
       - name: Test the core
-        run: cargo test --locked -p notitia
+        run: cargo test --locked -p notitia -p notitia-ggml --features notitia/whisper
 
   # Skipped when mobile/ and core/ are untouched: a skipped job counts as passed for a required check.
   ios:

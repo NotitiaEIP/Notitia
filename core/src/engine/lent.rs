@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::compiled::Compiled;
 use super::{
     About, Catalogue, EmbeddingEngine, Engine, EngineError, Hint, LONGEST_MS, SHORTEST_MS, SHORTEST_PROMPT, Segment,
-    SpeechEngine, Stop, TextEngine, Window,
+    SpeechEngine, Stop, TextEngine, Window, bounded,
 };
 use crate::audio::SAMPLES_PER_MS;
 
@@ -23,57 +24,106 @@ pub trait Lender: Send + Sync {
 // Past what a name of an engine needs, a fault of the app.
 const LONGEST_NAME: usize = 64;
 
+// Past what a path of a file holds on any system the app runs on.
+const LONGEST_PATH: usize = 4_096;
+
 // On average, a token of a model holds three bytes or more of French. Digits and rare words hold fewer, so a text full
 // of them may hold more tokens than counted: the minutes keep a margin under the window. An engine of the core counts
 // its own.
 const BYTES_PER_TOKEN: usize = 3;
 
-// What the app can run, as it says it. `remote` has no default: an engine that sends what it hears away must say so.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Speech,
+    Text,
+    Embedding,
+}
+
+// An entry as the app writes it, each field read alone: an engine the app runs says whether it is remote, one the core
+// runs names its runtime and its model. Read whole and checked after, so that an entry holding some of both is
+// refused rather than taken quietly for one of them.
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    kind: Kind,
+    name: String,
+    remote: Option<bool>,
+    longest_ms: Option<u32>,
+    context_tokens: Option<usize>,
+    reply_tokens: Option<usize>,
+    runtime: Option<String>,
+    model: Option<String>,
+}
+
+// What the app can run, as it says it. `remote` has no default: an engine that sends what it hears away must say so.
 enum Offered {
     Speech { name: String, remote: bool, longest_ms: u32 },
     Text { name: String, remote: bool, context_tokens: usize, reply_tokens: usize },
     Embedding { name: String, remote: bool },
+    // Run by the core itself, never remote: its runtime knows how long a sound it takes.
+    Compiled { kind: Kind, name: String, runtime: String, model: String },
 }
 
 impl Offered {
-    fn name(&self) -> &str {
-        match self {
-            Offered::Speech { name, .. } | Offered::Text { name, .. } | Offered::Embedding { name, .. } => name,
+    // None for an entry the core would have to correct.
+    fn of(entry: Entry) -> Option<Self> {
+        let Entry { kind, name, remote, longest_ms, context_tokens, reply_tokens, runtime, model } = entry;
+        if !(!name.is_empty() && name.chars().count() <= LONGEST_NAME) {
+            return None;
+        }
+        if runtime.is_some() || model.is_some() {
+            let (runtime, model) = runtime.zip(model)?;
+            let mixed = remote.is_some() || longest_ms.is_some() || context_tokens.is_some() || reply_tokens.is_some();
+            let named = !runtime.is_empty() && runtime.chars().count() <= LONGEST_NAME;
+            let path = !model.is_empty() && model.len() <= LONGEST_PATH && !model.contains('\0');
+            return (!mixed && named && path).then_some(Offered::Compiled { kind, name, runtime, model });
+        }
+        let remote = remote?;
+        match kind {
+            Kind::Speech => {
+                let longest_ms = longest_ms.filter(|longest| (SHORTEST_MS..=LONGEST_MS).contains(longest))?;
+                Some(Offered::Speech { name, remote, longest_ms })
+            }
+            Kind::Text => {
+                let (context_tokens, reply_tokens) = context_tokens.zip(reply_tokens)?;
+                let room = context_tokens.checked_sub(reply_tokens).is_some_and(|room| room >= SHORTEST_PROMPT);
+                (reply_tokens > 0 && room).then_some(Offered::Text { name, remote, context_tokens, reply_tokens })
+            }
+            Kind::Embedding => Some(Offered::Embedding { name, remote }),
         }
     }
 
-    fn holds(&self) -> bool {
-        let named = !self.name().is_empty() && self.name().chars().count() <= LONGEST_NAME;
-        named
-            && match self {
-                Offered::Speech { longest_ms, .. } => (SHORTEST_MS..=LONGEST_MS).contains(longest_ms),
-                Offered::Text { context_tokens, reply_tokens, .. } => {
-                    *reply_tokens > 0
-                        && context_tokens.checked_sub(*reply_tokens).is_some_and(|room| room >= SHORTEST_PROMPT)
-                }
-                Offered::Embedding { .. } => true,
-            }
+    fn name(&self) -> &str {
+        match self {
+            Offered::Speech { name, .. }
+            | Offered::Text { name, .. }
+            | Offered::Embedding { name, .. }
+            | Offered::Compiled { name, .. } => name,
+        }
     }
 }
 
-// Every engine the app can run now: an offer replaces the one before, and an empty one takes them all back.
+// Every engine the app can run now, and every model it hands the core: an offer replaces the one before, and an empty
+// one takes them all back.
 pub struct Offer(Vec<Offered>);
 
 impl Offer {
     // None for a text that is not an offer, or an offer the core would have to correct: a fault of the app, which
-    // tests show at once, rather than an engine quietly changed.
+    // tests show at once, rather than an engine quietly changed. A model this core cannot run is no fault: it is told
+    // refused, and the rest of the offer stands.
     pub fn read(text: &str) -> Option<Self> {
-        let offered: Vec<Offered> = serde_json::from_str(text).ok()?;
+        let entries: Vec<Entry> = serde_json::from_str(text).ok()?;
+        let offered: Vec<Offered> = entries.into_iter().map(Offered::of).collect::<Option<_>>()?;
         let mut names = HashSet::new();
-        offered.iter().all(|engine| engine.holds() && names.insert(engine.name())).then_some(Self(offered))
+        offered.iter().all(|engine| names.insert(engine.name())).then_some(Self(offered))
     }
 
-    pub fn lend(self, lender: &Arc<dyn Lender>) -> Catalogue {
+    pub fn lend(self, lender: &Arc<dyn Lender>, compiled: &Arc<Compiled>) -> Catalogue {
         let mut speech: Vec<Arc<dyn SpeechEngine>> = Vec::new();
         let mut text: Vec<Arc<dyn TextEngine>> = Vec::new();
         let mut embedding: Vec<Arc<dyn EmbeddingEngine>> = Vec::new();
+        let mut unsupported = Vec::new();
         for engine in self.0 {
             let lent = |name, remote| Lent { about: About { name, remote }, lender: lender.clone() };
             match engine {
@@ -85,9 +135,17 @@ impl Offer {
                     text.push(Arc::new(LentText { lent: lent(name, remote), window }));
                 }
                 Offered::Embedding { name, remote } => embedding.push(Arc::new(lent(name, remote))),
+                // Text and embeddings come with llama.cpp (T-105): until then, a model of them is not run.
+                Offered::Compiled { kind: Kind::Speech, name, runtime, model } => {
+                    match compiled.speech(name.clone(), &runtime, &model) {
+                        Some(engine) => speech.push(engine),
+                        None => unsupported.push(name),
+                    }
+                }
+                Offered::Compiled { kind: Kind::Text | Kind::Embedding, name, .. } => unsupported.push(name),
             }
         }
-        Catalogue::new(speech, text, embedding)
+        Catalogue::new(speech, text, embedding).unsupported(unsupported)
     }
 }
 
@@ -200,18 +258,8 @@ impl SpeechEngine for LentSpeech {
         let Reply::Heard { segments } = self.lent.ask(&request, pcm, stop)? else {
             return Err(EngineError::Failed);
         };
-        // Bounded by the check above: at most LONGEST_MS.
         let end = (sound.len() / SAMPLES_PER_MS) as u64;
-        let mut segments: Vec<Segment> = segments
-            .into_iter()
-            .map(|said| {
-                let from = said.from_ms.min(end);
-                Segment { from_ms: from as u32, to_ms: said.to_ms.clamp(from, end) as u32, text: said.text }
-            })
-            .collect();
-        // Stable: two lines said at the same time keep their order.
-        segments.sort_by_key(|segment| segment.from_ms);
-        Ok(segments)
+        Ok(bounded(segments.into_iter().map(|said| (said.from_ms, said.to_ms, said.text)), end))
     }
 }
 
@@ -299,7 +347,7 @@ mod tests {
 
     fn lent(app: &Arc<App>, offer: Value) -> Catalogue {
         let lender: Arc<dyn Lender> = app.clone();
-        Offer::read(&offer.to_string()).unwrap().lend(&lender)
+        Offer::read(&offer.to_string()).unwrap().lend(&lender, &Arc::default())
     }
 
     // One engine of each kind, on the device.
@@ -529,10 +577,74 @@ mod tests {
 
     #[test]
     fn a_damaged_offer_is_refused_or_read() {
-        let offer = fixture()["offer"].to_string();
-        each_damaged(&[offer.as_bytes()], 2_000, |text| {
+        let (offer, models) = (fixture()["offer"].to_string(), models()["offer"].to_string());
+        each_damaged(&[offer.as_bytes(), models.as_bytes()], 2_000, |text| {
             let _ = Offer::read(&String::from_utf8_lossy(text));
         });
+    }
+
+    const MODELS: &str = include_str!("../../tests/fixtures/bridge/models.json");
+
+    fn models() -> Value {
+        serde_json::from_str(MODELS).unwrap()
+    }
+
+    fn compiled(runtime: &str, model: &str) -> Value {
+        json!({"kind": "speech", "name": "m", "runtime": runtime, "model": model})
+    }
+
+    #[test]
+    fn a_model_the_core_runs_is_named_with_its_runtime_and_nothing_of_an_engine_of_the_app() {
+        let with = |field: &str, value: Value| {
+            let mut entry = compiled("whisper", "/models/m.bin");
+            entry[field] = value;
+            entry
+        };
+        let refused = [
+            json!({"kind": "speech", "name": "m", "runtime": "whisper"}),
+            json!({"kind": "speech", "name": "m", "model": "/models/m.bin"}),
+            with("remote", json!(false)),
+            with("longestMs", json!(30_000)),
+            with("contextTokens", json!(4_096)),
+            with("replyTokens", json!(1_024)),
+            with("name", json!("")),
+            compiled("", "/models/m.bin"),
+            compiled(&"w".repeat(65), "/models/m.bin"),
+            compiled("whisper", ""),
+            compiled("whisper", "/models/m\u{0}.bin"),
+            compiled("whisper", &format!("/{}", "m".repeat(4_096))),
+            with("runtime", json!(7)),
+        ];
+        for entry in refused {
+            assert!(Offer::read(&json!([entry]).to_string()).is_none(), "{entry}");
+        }
+        let held = [
+            compiled("whisper", "/models/m.bin"),
+            compiled("whisper", "relative/m.bin"),
+            compiled("whisper", &format!("/{}", "m".repeat(4_095))),
+            json!({"kind": "text", "name": "t", "runtime": "llama", "model": "/models/t.gguf"}),
+            json!({"kind": "embedding", "name": "e", "runtime": "llama", "model": "C:\\Notitia\\e.gguf"}),
+        ];
+        for entry in held {
+            assert!(Offer::read(&json!([entry]).to_string()).is_some(), "{entry}");
+        }
+        assert!(Offer::read(&models()["offer"].to_string()).is_some());
+        let same = json!([compiled("whisper", "/a.bin"), {"kind": "embedding", "name": "m", "remote": false}]);
+        assert!(Offer::read(&same.to_string()).is_none(), "one name for two engines");
+    }
+
+    #[test]
+    fn a_model_this_core_cannot_run_is_refused_alone_and_the_rest_of_the_offer_stands() {
+        let lender: Arc<dyn Lender> = App::answering(&[]);
+        let offer = Offer::read(&models()["offer"].to_string()).unwrap();
+        // No runtime at all: the iPhone without whisper, or a phone without its instructions.
+        let catalogue = offer.lend(&lender, &Arc::default());
+        let told = serde_json::to_value(&catalogue).unwrap();
+        assert_eq!(told["speech"], json!([{"name": "gateway-transcribe", "remote": true}]));
+        let refused =
+            json!([{"name": "whisper-small-q5_1", "why": "unsupported"}, {"name": "qwen-1.5b", "why": "unsupported"}]);
+        assert_eq!(told["refused"], refused);
+        assert_eq!(catalogue.speech().unwrap().about().name, "gateway-transcribe");
     }
 
     #[test]

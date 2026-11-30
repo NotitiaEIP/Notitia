@@ -59,6 +59,8 @@ deny = [
     "opentelemetry",
     "sentry",
     { crate = "uniffi", wrappers = ["notitia-ffi"], reason = "the bridge of the phones alone speaks UniFFI" },
+    # The C and C++ of the models, and their unsafe code, reached through the core alone (docs/adr/0019-whisper.md).
+    { crate = "notitia-ggml", wrappers = ["notitia"], reason = "the core alone calls the models it runs" },
 ]
 
 # The core never asks the system its time zone: the app gives its offset with each recording.

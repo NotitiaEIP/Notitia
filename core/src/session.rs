@@ -1,15 +1,17 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{Ask, Board};
 use crate::audio::{self, AudioError};
+use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
-use crate::library::{self, Choice, Library, LibraryError, lock};
+use crate::library::{self, Choice, Library, LibraryError};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::pipeline::Pipeline;
+use crate::pipeline::guard::Cause;
 use crate::recorder::{Command, Recorder, State};
 use crate::secret::Key;
 
@@ -26,15 +28,18 @@ pub enum Request {
     Settings(Choice),
     // The actions as a day makes them: answered by an event, and nothing else changes.
     Board(Ask),
+    // How the app's previous process ended, said once at launch, before the engines are offered.
+    Exited(Cause),
 }
 
-// The settings and the board, read apart from the commands and the changes: {"type":"settings"} and the choices beside
-// it, {"type":"board"} and the day.
+// The settings, the board and how the app last ended, read apart from the commands and the changes:
+// {"type":"settings"} and the choices beside it, {"type":"board"} and the day, {"type":"exited"} and its cause.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Asked {
     Settings(Choice),
     Board(Ask),
+    Exited { cause: Cause },
 }
 
 impl Request {
@@ -47,6 +52,7 @@ impl Request {
             serde_json::from_str(text).map(|asked| match asked {
                 Asked::Settings(choice) => Request::Settings(choice),
                 Asked::Board(ask) => Request::Board(ask),
+                Asked::Exited { cause } => Request::Exited(cause),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -95,11 +101,8 @@ pub struct Session {
     pipeline: Pipeline,
     recorder: Recorder,
     library: Arc<Library>,
-    // Replaced whole, never changed: a call already under way keeps the engines it started with. Never held while the
-    // app is told, so anyone may read the engines from any thread.
-    engines: Engines,
-    // Held while an offer takes effect and is told: two offers from two threads are told in the order they hold.
-    offering: Mutex<()>,
+    // A call already under way keeps the engines it started with, and anyone may read them from any thread.
+    engines: Arc<Engines>,
     listener: Arc<dyn Listener>,
 }
 
@@ -111,7 +114,7 @@ impl Session {
         listener: Arc<dyn Listener>,
     ) -> Result<Self, LibraryError> {
         let library = Library::open(directory, key, Arc::new(Relay(listener.clone())))?;
-        Self::around(library, listener)
+        Self::around(library, listener, Runtimes::built_in())
     }
 
     // The days a test lives through, in a few lines.
@@ -122,13 +125,26 @@ impl Session {
         listener: Arc<dyn Listener>,
         clock: library::Clock,
     ) -> Result<Self, LibraryError> {
-        let library = Library::open_at(directory.into(), Some(key), Arc::new(Relay(listener.clone())), clock)?;
-        Self::around(library, listener)
+        Self::open_with(directory, key, listener, clock, Runtimes::default())
     }
 
-    fn around(library: Library, listener: Arc<dyn Listener>) -> Result<Self, LibraryError> {
+    // With the models of the core a test runs.
+    #[cfg(test)]
+    fn open_with(
+        directory: &std::path::Path,
+        key: Key,
+        listener: Arc<dyn Listener>,
+        clock: library::Clock,
+        runtimes: Runtimes,
+    ) -> Result<Self, LibraryError> {
+        let library = Library::open_at(directory.into(), Some(key), Arc::new(Relay(listener.clone())), clock)?;
+        Self::around(library, listener, runtimes)
+    }
+
+    fn around(library: Library, listener: Arc<dyn Listener>, runtimes: Runtimes) -> Result<Self, LibraryError> {
         let library = Arc::new(library);
-        let engines = Engines::default();
+        let told = listener.clone();
+        let engines = Arc::new(Engines::new(runtimes, move |catalogue| told.on_event(&Event::Engines(catalogue))));
         // A system that cannot give a thread cannot keep a meeting either.
         let pipeline = Pipeline::spawn(library.clone(), engines.clone()).map_err(|_| LibraryError::Unreadable)?;
         let (waker, told) = (pipeline.waker(), listener.clone());
@@ -137,24 +153,19 @@ impl Session {
             told.on_event(&Event::Recorder(state));
         };
         let recorder = Recorder::spawn(library.clone(), tell).map_err(|_| LibraryError::Unreadable)?;
-        let catalogue = lock(&engines).clone();
-        listener.on_event(&Event::Engines(&catalogue));
-        Ok(Self { pipeline, recorder, library, engines, offering: Mutex::default(), listener })
+        engines.retell();
+        Ok(Self { pipeline, recorder, library, engines, listener })
     }
 
-    // The engines of the app, in place of those it offered before.
+    // The engines of the app and the models it hands the core, in place of those it offered before.
     pub fn offer(&self, offer: Offer, lender: Arc<dyn Lender>) {
-        let catalogue = Arc::new(offer.lend(&lender));
-        let _told = lock(&self.offering);
-        *lock(&self.engines) = catalogue.clone();
         // Before the app is told: a listener that panics does not keep the pipeline from the engines.
-        self.pipeline.offered();
-        self.listener.on_event(&Event::Engines(&catalogue));
+        self.engines.offer(offer, &lender, || self.pipeline.offered());
     }
 
     // The engines as they are now: they stay as they are for whoever holds them.
     pub fn engines(&self) -> Arc<Catalogue> {
-        lock(&self.engines).clone()
+        self.engines.current()
     }
 
     // Says nothing back: what changed comes as events.
@@ -184,6 +195,7 @@ impl Session {
                     self.tidy();
                 }
             }
+            Request::Exited(cause) => self.pipeline.exited(cause),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             Request::Board(ask) => {
                 let board = self.library.view(|meetings| Board::of(meetings, &ask));
@@ -238,6 +250,7 @@ mod tests {
     use super::*;
     use crate::actions::ActionKey;
     use crate::audio::{FRAME_SAMPLES, FRAMES_PER_SECOND};
+    use crate::engine::compiled::Runtimes;
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
     use crate::meeting::testing::id;
@@ -254,6 +267,7 @@ mod tests {
     const ENGINES: &str = include_str!("../tests/fixtures/bridge/engines.json");
     const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
+    const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
 
     // The side of an app: each event as it crossed.
     #[derive(Default)]
@@ -533,7 +547,7 @@ mod tests {
         let ((called, calling), (go, going)) = (mpsc::channel(), mpsc::channel());
         let about = About { name: "holding".into(), remote: false };
         let engine = Arc::new(Holding { about, called, go: Mutex::new(going), stopped: Mutex::default() });
-        *lock(&session.engines) = Arc::new(Catalogue::new(vec![engine.clone()], vec![], vec![]));
+        session.engines.set(Catalogue::new(vec![engine.clone()], vec![], vec![]));
         session.pipeline.offered();
         calling.recv().unwrap();
         ask(&session, &format!("{{\"type\":\"delete\",\"meetings\":[\"{}\"]}}", meeting.as_str()));
@@ -938,6 +952,29 @@ mod tests {
     }
 
     #[test]
+    fn the_models_an_app_hands_the_core_and_how_it_last_ended_cross_as_the_apps_write_and_read_them() {
+        let fixture: Value = serde_json::from_str(MODELS).unwrap();
+        let requests: Vec<Request> = fixture["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|text| Request::read(&text.to_string()).unwrap())
+            .collect();
+        assert_eq!(requests, [Cause::Crash, Cause::Memory, Cause::Other].map(Request::Exited));
+        // A core that runs whisper, on a phone where the model the example names was never delivered.
+        let folder = tempfile::tempdir().unwrap();
+        let app = Arc::new(App::default());
+        let whisper = crate::engine::compiled::testing::Fake::named("whisper");
+        let runtimes = Runtimes::of(vec![whisper]);
+        let clock = Box::new(|| utc_datetime!(2026-11-28 8:00));
+        let session = Session::open_with(folder.path(), key(1), app.clone(), clock, runtimes).unwrap();
+        ask(&session, &fixture["requests"][2].to_string());
+        session.offer(Offer::read(&fixture["offer"].to_string()).unwrap(), Lending::answering(&[]));
+        assert_eq!(app.told().last(), Some(&fixture["events"][0]));
+        assert_eq!(chosen(&session).as_deref(), Some("gateway-transcribe"));
+    }
+
+    #[test]
     fn every_change_the_apps_write_is_still_a_request() {
         let changes: Vec<Value> = serde_json::from_str(CHANGES).unwrap();
         for change in changes {
@@ -955,6 +992,8 @@ mod tests {
         let requests = recorder["requests"].as_array().unwrap().iter().chain(&changes);
         let requests = requests.chain(settings["requests"].as_array().unwrap());
         let requests = requests.chain(board["requests"].as_array().unwrap());
+        let models: Value = serde_json::from_str(MODELS).unwrap();
+        let requests = requests.chain(models["requests"].as_array().unwrap());
         let texts: Vec<String> = requests.map(Value::to_string).collect();
         let good: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
         each_damaged(&good, 2_000, |text| {
@@ -982,6 +1021,12 @@ mod tests {
             "{\"type\":\"board\",\"today\":\"26/10/2026\"}",
             "{\"type\":\"board\",\"today\":\"2026-10-26\",\"lingering\":[{\"meeting\":\"../x\",\"action\":\"1\"}]}",
             "{\"type\":\"boards\",\"today\":\"2026-10-26\"}",
+            "{\"type\":\"exited\"}",
+            "{\"type\":\"exited\",\"cause\":\"swiped\"}",
+            "{\"type\":\"exited\",\"cause\":null}",
+            "{\"type\":\"exited\"}",
+            "{\"type\":\"exited\",\"cause\":\"swiped\"}",
+            "{\"type\":\"exited\",\"cause\":null}",
         ] {
             assert_eq!(Request::read(text), None, "{text}");
         }

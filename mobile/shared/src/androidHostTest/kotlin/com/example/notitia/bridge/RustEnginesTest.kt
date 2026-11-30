@@ -213,4 +213,20 @@ class RustEnginesTest {
         val withoutRemote = """[{"kind":"speech","name":"s","longestMs":30000}]"""
         for (wrong in listOf("", "{}", withoutRemote)) assertEquals(CoreFailure.Invalid, core.offer(wrong, none))
     }
+
+    // The core built for this host runs no model (whisper is the phone's build): each model offered is refused alone, and
+    // the engine of the app beside it stays chosen.
+    @Test
+    fun aModelThisCoreDoesNotRunIsRefusedAndTheRestOfTheOfferStands() {
+        val told = Collections.synchronizedList(mutableListOf<JsonElement>())
+        val core = RustCore()
+        assertNull(core.open(folder.path, key = null) { told += CoreJson.parseToJsonElement(it) })
+        val models = CoreJson.parseToJsonElement(File("../../core/tests/fixtures/bridge/models.json").readText()).jsonObject
+        assertNull(core.offer(models.getValue("offer").toString(), none))
+        val engines = told.last().jsonObject
+        assertEquals("gateway-transcribe", engines.getValue("speech").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
+        val why = engines.getValue("refused").jsonArray.map { it.jsonObject.getValue("why").jsonPrimitive.content }
+        assertEquals(listOf("unsupported", "unsupported"), why)
+        assertNull(core.apply(models.getValue("requests").jsonArray.first().toString()))
+    }
 }

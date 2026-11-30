@@ -1,6 +1,8 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.ai.Engine
+import com.example.notitia.ai.ModelKind
+import com.example.notitia.ai.OfferedModel
 import com.example.notitia.ai.EngineReply
 import com.example.notitia.ai.EngineRequest
 import com.example.notitia.ai.OfferedEngine
@@ -116,12 +118,24 @@ class CoreSessionTest {
     }
 
     // The engines given, through a session opened on a dispatcher the test runs, waiting on the gate before a retry.
-    private class Offering(opens: Boolean = true) {
+    private class Offering(
+        opens: Boolean = true,
+        models: () -> List<OfferedModel> = { emptyList() },
+        exited: () -> ExitCause? = { null },
+    ) {
         val dispatcher = ManualDispatcher()
         val core = FakeCore(opens = opens)
         val engines = MutableSharedFlow<List<Engine>>(extraBufferCapacity = 8)
         val gate = Channel<Unit>()
-        val session = CoreSession(core, "meetings", engines = engines, calls = dispatcher, beforeRetry = { gate.receive() })
+        val session = CoreSession(
+            core,
+            "meetings",
+            engines = engines,
+            models = models,
+            exited = exited,
+            calls = dispatcher,
+            beforeRetry = { gate.receive() },
+        )
 
         init {
             dispatcher.runAll()
@@ -227,5 +241,39 @@ class CoreSessionTest {
         offering.core.run("ear", TRANSCRIBE)
         assertTrue(!offering.retry())
         assertEquals(4, offering.core.offers.size)
+    }
+
+    // Before any offer, so that the core judges the call of a model the app died in by how it died.
+    @Test
+    fun howTheLastProcessEndedIsToldOnceTheCoreIsOpenBeforeAnyOffer() {
+        val offering = Offering(exited = { ExitCause.Memory })
+        assertEquals(listOf<CoreRequest>(Exited(ExitCause.Memory)), offering.core.applied)
+        assertEquals(emptyList(), offering.offered())
+        offering.offer(ear())
+        assertEquals(listOf<CoreRequest>(Exited(ExitCause.Memory)), offering.core.applied, "told once")
+        assertEquals(emptyList(), Offering().core.applied, "nothing when the system cannot say")
+    }
+
+    @Test
+    fun theModelsThisPhoneHoldsAreOfferedWithTheEnginesAndLookedForAgainAtEachOffer() {
+        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin")
+        var held = listOf(small)
+        val offering = Offering(models = { held })
+        offering.offer(ear())
+        held = emptyList()
+        offering.offer(ear())
+        assertEquals(listOf(listOf(small), emptyList()), offering.core.models)
+        assertEquals(listOf(listOf("ear"), listOf("ear")), offering.offered())
+    }
+
+    // A release build lends nothing: the core hears with its own model all the same.
+    @Test
+    fun anAppThatLendsNoEngineStillOffersTheModelsOfTheCore() {
+        val dispatcher = ManualDispatcher()
+        val core = FakeCore()
+        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin")
+        CoreSession(core, "meetings", models = { listOf(small) }, calls = dispatcher)
+        dispatcher.runAll()
+        assertEquals(listOf(listOf(small)), core.models)
     }
 }
