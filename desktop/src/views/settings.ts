@@ -5,9 +5,10 @@ import { icon } from "../icons";
 import { type Accent, type Sort, type Theme, accentColors, accents, sorts, themes } from "../prefs";
 import { type Language, languageNames, languages, t } from "../strings";
 import type { EngineName } from "../wire";
+import { linkDevicePanel } from "./linkDevice";
 
-export type Tab = "general" | "engines" | "privacy";
-const tabs: Tab[] = ["general", "engines", "privacy"];
+export type Tab = "general" | "engines" | "privacy" | "devices";
+const tabs: Tab[] = ["general", "engines", "privacy", "devices"];
 
 function engineLines(label: string, engines: EngineName[]): HTMLElement[] {
   return engines.map((engine) =>
@@ -90,6 +91,7 @@ export function openSettings(app: App, tab: Tab = "general"): void {
     general: t.settingsTabs.general,
     engines: t.settingsTabs.engines,
     privacy: t.settingsTabs.privacy,
+    devices: t.settingsTabs.devices,
   };
   const body = h("div", { class: "settings-body" });
   const nav = h("div", { class: "settings-tabs", role: "tablist", "aria-orientation": "vertical" });
@@ -102,7 +104,7 @@ export function openSettings(app: App, tab: Tab = "general"): void {
       ),
     );
     const panel =
-      current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "engines" ? engines(app) : privacy(app, () => opened.close());
+      current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "engines" ? engines(app) : current === "privacy" ? privacy(app, () => opened.close()) : linkDevicePanel();
     replace(body, h("h2", { class: "panel-title" }, names[current]), panel);
   };
 
