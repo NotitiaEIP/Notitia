@@ -3,6 +3,7 @@ import { sheet } from "../dialog";
 import { time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
+import { isTrashed } from "../organisation";
 import { matches, titleOf } from "../state";
 import { t } from "../strings";
 
@@ -13,7 +14,8 @@ export function openQuick(app: App): void {
   const input = h("input", { class: "text-input", type: "text", placeholder: t.quick.placeholder, "aria-label": t.quick.placeholder, autocomplete: "off", spellcheck: "false" });
 
   const found = () => {
-    return app.store.state.meetings.filter((meeting) => matches(meeting, input.value)).slice(0, 12);
+    const { meetings, organisation } = app.store.state;
+    return meetings.filter((meeting) => !isTrashed(organisation, meeting.id) && matches(meeting, input.value, organisation)).slice(0, 12);
   };
 
   const draw = () => {

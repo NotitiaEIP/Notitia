@@ -1,6 +1,6 @@
-import { BackendError, type Backend } from "./backend";
+import { BackendError, type Backend, type RecordingCommand, SOUND_RATE } from "./backend";
 import { dayKey } from "./format";
-import type { Change, CoreEvent, Info, Line, Meeting, Minutes } from "./wire";
+import type { Change, CoreEvent, Entry, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
 
 // A stand-in for the core, in memory, for `npm run dev` in a browser: it lets the design be worked on without a
 // window of Tauri. Everything here is made up, and disappears with the page.
@@ -92,9 +92,34 @@ function sample(): Stored[] {
   ];
 }
 
+const tone = (ms: number): Int16Array => {
+  const samples = new Int16Array(Math.round((ms / 1000) * SOUND_RATE));
+  samples.forEach((_, at) => {
+    samples[at] = Math.round(Math.sin((at / SOUND_RATE) * 2 * Math.PI * 220) * 2_000 * (1 - (at % 8_000) / 8_000));
+  });
+  return samples;
+};
+
+function seedOrganisation(): Organisation {
+  const day = 86_400;
+  return {
+    writable: true,
+    folders: [{ id: "f1", name: "Clients" }],
+    meetings: {
+      "demo-1": { pinned: true, tags: ["sprint", "équipe"] },
+      "demo-2": { folder: "f1", tags: ["entretien"] },
+      "demo-3": { trashedAt: Math.floor(Date.now() / 1000) - 3 * day },
+    },
+  };
+}
+
 export function createDemo(): Backend {
   let stored = sample();
+  let organisation = seedOrganisation();
   let emit: (event: CoreEvent) => void = () => {};
+  let recorder: Recorder = { state: "idle" };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let recordingId: string | undefined;
 
   const rank = (id: string) => stored.findIndex((entry) => entry.meeting.id === id);
   const tell = (event: CoreEvent) => queueMicrotask(() => emit(event));
@@ -103,6 +128,89 @@ export function createDemo(): Backend {
     const entry = stored[at];
     if (entry) tell({ type: "changed", meeting: entry.meeting, at });
   };
+  const setRecorder = (next: Recorder) => {
+    recorder = next;
+    tell({ type: "recorder", ...next });
+  };
+
+  const tellOrganisation = () => tell({ type: "organisation", ...organisation });
+
+  // The same rules as host/src/organisation.rs, in memory.
+  function organise(change: OrganisationChange): void {
+    const next: Organisation = structuredClone(organisation);
+    const entry = (id: string): Entry => (next.meetings[id] ??= {});
+    const edits = (id: string) => (entry(id).edits ??= {});
+    switch (change.type) {
+      case "pin":
+        entry(change.meeting).pinned = change.on;
+        break;
+      case "moveToFolder":
+        if (change.folder !== null && !next.folders.some((folder) => folder.id === change.folder)) throw new BackendError("invalid");
+        if (change.folder === null) delete entry(change.meeting).folder;
+        else entry(change.meeting).folder = change.folder;
+        break;
+      case "tags":
+        entry(change.meeting).tags = [...new Map(change.tags.map((tag) => [tag.trim().toLowerCase(), tag.trim()])).values()].filter(Boolean);
+        break;
+      case "trash":
+        for (const id of change.meetings) entry(id).trashedAt ??= Math.floor(Date.now() / 1000);
+        break;
+      case "restore":
+        for (const id of change.meetings) delete entry(id).trashedAt;
+        break;
+      case "deleteForever":
+      case "emptyTrash": {
+        const ids =
+          change.type === "emptyTrash"
+            ? Object.keys(next.meetings).filter((id) => next.meetings[id]?.trashedAt !== undefined)
+            : change.meetings.filter((id) => next.meetings[id]?.trashedAt !== undefined);
+        stored = stored.filter((candidate) => !ids.includes(candidate.meeting.id));
+        for (const id of ids) delete next.meetings[id];
+        if (ids.length > 0) tell({ type: "removed", meetings: ids });
+        break;
+      }
+      case "createFolder": {
+        const name = change.name.trim();
+        if (!name || next.folders.some((folder) => folder.name.toLowerCase() === name.toLowerCase())) throw new BackendError("invalid");
+        next.folders.push({ id: `f${Date.now()}`, name });
+        break;
+      }
+      case "renameFolder": {
+        const name = change.name.trim();
+        const folder = next.folders.find((candidate) => candidate.id === change.folder);
+        if (!folder || !name) throw new BackendError("invalid");
+        folder.name = name;
+        break;
+      }
+      case "deleteFolder":
+        next.folders = next.folders.filter((folder) => folder.id !== change.folder);
+        for (const known of Object.values(next.meetings)) if (known.folder === change.folder) delete known.folder;
+        break;
+      case "summary":
+        if (change.text === null) delete edits(change.meeting).summary;
+        else edits(change.meeting).summary = change.text;
+        break;
+      case "decisions":
+        if (change.decisions === null) delete edits(change.meeting).decisions;
+        else edits(change.meeting).decisions = change.decisions.map((line) => line.trim()).filter(Boolean);
+        break;
+      case "line": {
+        const lines = (edits(change.meeting).lines ??= {});
+        if (change.text === null) delete lines[String(change.atMs)];
+        else lines[String(change.atMs)] = change.text;
+        break;
+      }
+    }
+    for (const [id, known] of Object.entries(next.meetings)) {
+      if (known.edits && Object.keys(known.edits.lines ?? {}).length === 0) delete known.edits.lines;
+      if (known.edits && Object.keys(known.edits).length === 0) delete known.edits;
+      if (!known.pinned) delete known.pinned;
+      if (known.tags && known.tags.length === 0) delete known.tags;
+      if (Object.keys(known).length === 0) delete next.meetings[id];
+    }
+    organisation = next;
+    tellOrganisation();
+  }
 
   function write(id: string) {
     const entry = stored.find((candidate) => candidate.meeting.id === id);
@@ -129,8 +237,16 @@ export function createDemo(): Backend {
       emit = onEvent;
       tell({ type: "engines", speech: [{ name: "démo", remote: false }], text: [{ name: "démo", remote: false }], embedding: [] });
       tell({ type: "listed", meetings: stored.map((entry) => entry.meeting) });
-      return { version: "démo", directory: "(en mémoire)" };
+      tellOrganisation();
+      tell({ type: "recorder", ...recorder });
+      return { version: "démo", directory: "(en mémoire)", key: "ready" };
     },
+
+    async organise(change: OrganisationChange): Promise<void> {
+      organise(change);
+    },
+
+    async maintain(): Promise<void> {},
 
     async apply(change: Change): Promise<void> {
       if (change.type === "delete") {
@@ -177,6 +293,74 @@ export function createDemo(): Backend {
       const entry = stored.find((candidate) => candidate.meeting.id === id);
       if (!entry) throw new BackendError("not_found");
       return { ...entry.meeting, transcript: entry.lines };
+    },
+
+    async sound(id: string, fromMs: number, lengthMs: number): Promise<Int16Array> {
+      const entry = stored.find((candidate) => candidate.meeting.id === id);
+      if (!entry) throw new BackendError("not_found");
+      return tone(Math.max(0, Math.min(lengthMs, entry.meeting.durationMs - fromMs)));
+    },
+
+    async startRecording(): Promise<void> {
+      if (recorder.state !== "idle") return;
+      const startedAt = new Date().toISOString();
+      recordingId = `demo-${Date.now()}`;
+      let recordedMs = 0;
+      setRecorder({ state: "recording", startedAt, recordedMs, level: 0 });
+      timer = setInterval(() => {
+        recordedMs += 100;
+        const level = Math.min(1, Math.max(0, 0.35 + Math.sin(recordedMs / 230) * 0.25 + Math.random() * 0.25));
+        if (recordedMs === 100 && recordingId) {
+          stored.unshift({
+            meeting: { id: recordingId, startedAt, durationMs: 0, modifiedAt: startedAt, device: "demo", minutes: { type: "writing" } },
+            lines: [],
+          });
+          changed(recordingId);
+          setRecorder({ state: "recording", meeting: recordingId, startedAt, recordedMs, level });
+        } else {
+          setRecorder({ state: "recording", ...(recordingId ? { meeting: recordingId } : {}), startedAt, recordedMs, level });
+        }
+        const entry = stored.find((candidate) => candidate.meeting.id === recordingId);
+        if (entry && recordedMs % 10_000 === 0) {
+          entry.meeting = { ...entry.meeting, durationMs: recordedMs };
+          changed(entry.meeting.id);
+        }
+      }, 100);
+    },
+
+    async recording(command: RecordingCommand): Promise<void> {
+      if (recorder.state === "idle" || recorder.state === "failed") {
+        if (command === "dismiss") setRecorder({ state: "idle" });
+        return;
+      }
+      const { startedAt, recordedMs } = recorder;
+      const meeting = "meeting" in recorder && recorder.meeting ? { meeting: recorder.meeting } : {};
+      if (command === "pause") {
+        clearInterval(timer);
+        setRecorder({ state: "paused", ...meeting, startedAt, recordedMs });
+      } else if (command === "resume") {
+        let ms = recordedMs;
+        clearInterval(timer);
+        timer = setInterval(() => {
+          ms += 100;
+          setRecorder({ state: "recording", ...meeting, startedAt, recordedMs: ms, level: 0.3 + Math.random() * 0.4 });
+        }, 100);
+      } else if (command === "stop") {
+        clearInterval(timer);
+        const id = recordingId;
+        const entry = stored.find((candidate) => candidate.meeting.id === id);
+        if (entry) {
+          entry.meeting = { ...entry.meeting, durationMs: recordedMs };
+          changed(entry.meeting.id);
+        }
+        setRecorder({ state: "idle" });
+        if (id) setTimeout(() => write(id), 2_500);
+        recordingId = undefined;
+      }
+    },
+
+    async microphones(): Promise<string[]> {
+      return ["Microphone intégré (démo)", "Casque USB (démo)"];
     },
   };
 }

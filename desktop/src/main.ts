@@ -4,12 +4,15 @@ import { App } from "./app";
 import { createDemo } from "./demo";
 import { h, replace } from "./dom";
 import { icon } from "./icons";
+import { isRecording } from "./state";
 import { t } from "./strings";
 import { insideTauri, tauri } from "./tauri";
 import { actionsPane } from "./views/actions";
+import { askBeforeRecording } from "./views/consent";
 import { detailPane } from "./views/detail";
 import { focusSearch, meetingList } from "./views/list";
 import { openQuick } from "./views/quickOpen";
+import { recorderBar } from "./views/recorderBar";
 import { openSettings } from "./views/settings";
 import { sidebar } from "./views/sidebar";
 
@@ -23,13 +26,25 @@ function toast(message: string): void {
 }
 app.onMessage(toast);
 
+function toggleRecording(): void {
+  if (isRecording(app.store.state.recorder)) void app.recording("stop");
+  else askBeforeRecording(app);
+}
+
 function banners(): HTMLElement {
   const root = h("div", { class: "banners" });
   const render = () => {
-    replace(root, app.store.state.demo && h("div", { class: "banner", role: "note" }, icon("alert", 16), t.demoBanner));
+    const { demo, info } = app.store.state;
+    replace(
+      root,
+      demo && h("div", { class: "banner", role: "note" }, icon("alert", 16), t.demoBanner),
+      info &&
+        info.key !== "ready" &&
+        h("div", { class: "banner", role: "alert" }, icon("lock", 16), h("span", { class: "grow" }, t.banner.noKey), h("button", { class: "link", type: "button", onclick: () => openSettings(app, "privacy") }, t.banner.details)),
+    );
   };
   app.store.subscribe((state, previous) => {
-    if (state.demo !== previous.demo) render();
+    if (state.demo !== previous.demo || state.info !== previous.info) render();
   });
   render();
   return root;
@@ -39,9 +54,10 @@ function shell(): HTMLElement {
   const columns = h("div", { class: "columns", "data-section": app.store.state.nav.kind === "actions" ? "actions" : "meetings" });
   columns.append(
     sidebar(app, () => openSettings(app)),
-    meetingList(app),
+    meetingList(app, toggleRecording),
     detailPane(app),
     actionsPane(app),
+    recorderBar(app),
   );
   app.store.subscribe((state, previous) => {
     if (state.nav !== previous.nav) columns.dataset["section"] = state.nav.kind === "actions" ? "actions" : "meetings";
@@ -90,6 +106,9 @@ window.addEventListener("keydown", (event) => {
   } else if (key === "k") {
     event.preventDefault();
     openQuick(app);
+  } else if (event.shiftKey && key === "r") {
+    event.preventDefault();
+    toggleRecording();
   } else if (event.key === ",") {
     event.preventDefault();
     openSettings(app);

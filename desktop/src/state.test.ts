@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { allActions, initial, matches, openActions, reduce } from "./state";
-import type { Meeting } from "./wire";
+import type { CoreEvent, Meeting } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
   return {
@@ -48,6 +48,15 @@ describe("the events of the core, applied", () => {
   it("keeps the engines the core names", () => {
     const after = reduce(listed, { type: "engines", speech: [{ name: "a", remote: false }], text: [], embedding: [] });
     expect(after.engines.speech).toEqual([{ name: "a", remote: false }]);
+  });
+
+  it("keeps how long the audio stays", () => {
+    expect(reduce(listed, { type: "settings", keepAudio: "week" }).keepAudio).toBe("week");
+  });
+
+  it("leaves the state as it was for a kind of event it does not know", () => {
+    const unknown = JSON.parse('{"type":"somethingNew","value":1}') as CoreEvent;
+    expect(reduce(listed, unknown)).toBe(listed);
   });
 
   it("tells the meetings whose file is behind", () => {

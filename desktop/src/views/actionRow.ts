@@ -9,6 +9,8 @@ import type { Action, Meeting } from "../wire";
 export interface ActionRowOptions {
   // The view of all the actions says which meeting each one comes from.
   showMeeting?: boolean;
+  // Plays the meeting from the sentence the action was taken from.
+  listen?: (atMs: number) => void;
 }
 
 // One action of the minutes: done, whose it is, due when, and the very sentence it comes from. Each edit is a
@@ -78,7 +80,17 @@ export function actionRow(app: App, meeting: Meeting, action: Action, options: A
           "p",
           { class: "quote" },
           h("span", {}, `« ${source.quote} »`),
-          h("span", { class: "muted" }, [source.speaker, clock(source.atMs)].filter(Boolean).join(" · ")),
+          h(
+            "button",
+            {
+              class: "link",
+              type: "button",
+              disabled: !options.listen,
+              title: t.detail.listen,
+              onclick: () => options.listen?.(source.atMs),
+            },
+            [source.speaker, clock(source.atMs)].filter(Boolean).join(" · "),
+          ),
         ),
       options.showMeeting &&
         h(
