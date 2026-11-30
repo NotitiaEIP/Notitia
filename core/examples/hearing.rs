@@ -147,7 +147,7 @@ type Opened = (Session, Receiver<Option<u64>>);
 fn open(folder: &Path, model: &Path) -> Result<Opened, Box<dyn Error>> {
     let (sent, heard) = mpsc::channel();
     let session = Session::open(folder, Some(key()?), Arc::new(Heard(Mutex::new(sent))))?;
-    let offer = serde_json::json!([{"kind": "speech", "name": "whisper", "runtime": "whisper", "model": model}]);
+    let offer = serde_json::json!([{"kind": "speech", "name": "whisper", "runtime": "whisper", "model": model, "build": "test"}]);
     session.offer(Offer::read(&offer.to_string()).ok_or("the offer is refused")?, Arc::new(Nothing));
     Ok((session, heard))
 }

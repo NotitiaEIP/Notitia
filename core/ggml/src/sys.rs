@@ -5,6 +5,7 @@ use std::ffi::{c_char, c_int, c_void};
 pub const OK: c_int = 0;
 pub const MISSING: c_int = 1;
 pub const STOPPED: c_int = 3;
+pub const FAILED: c_int = 4;
 
 // Opaque: its fields belong to the shim.
 #[repr(C)]

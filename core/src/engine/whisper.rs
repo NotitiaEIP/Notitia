@@ -54,6 +54,7 @@ impl SpeechRuntime for Whisper {
 fn refused(open: Open) -> Refusal {
     match open {
         Open::Missing => Refusal::Missing,
+        Open::Failed => Refusal::Failed,
         Open::Unreadable | Open::Stopped => Refusal::Unreadable,
     }
 }
@@ -101,6 +102,7 @@ mod tests {
     fn a_model_that_cannot_open_is_refused_for_what_it_is() {
         assert_eq!(refused(Open::Missing), Refusal::Missing);
         assert_eq!(refused(Open::Unreadable), Refusal::Unreadable);
+        assert_eq!(refused(Open::Failed), Refusal::Failed);
         let folder = tempfile::tempdir().unwrap();
         let whisper = Whisper;
         assert_eq!(whisper.check(&folder.path().join("none.bin")), Err(Refusal::Missing));

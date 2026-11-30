@@ -44,12 +44,16 @@ pub enum Refusal {
     Unsupported,
     Missing,
     Unreadable,
+    // Read, but not opened: the memory of the phone, most likely. Tried again with the next offer, never at each window,
+    // which would read hundreds of megabytes for nothing.
+    Failed,
     // It took the app down again and again (pipeline/guard.rs), until another file or another library.
     Crashed,
 }
 
 impl Refusal {
-    const ALL: [Refusal; 4] = [Refusal::Unsupported, Refusal::Missing, Refusal::Unreadable, Refusal::Crashed];
+    const ALL: [Refusal; 5] =
+        [Refusal::Unsupported, Refusal::Missing, Refusal::Unreadable, Refusal::Failed, Refusal::Crashed];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,12 +93,16 @@ impl Runtimes {
     }
 }
 
-// A model as its file was when offered: a file delivered again, or a library updated with the app, is another model.
+// A model as its file was when offered, and by which build of the app: a file delivered again, a library updated, or
+// an app updated is another model, and what the guard knew of the one before no longer holds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {
     runtime: String,
     version: String,
+    // Absent from a file written before it was part of the key: then like the key of no build that offers models now.
+    #[serde(default)]
+    build: String,
     path: String,
     bytes: u64,
     modified_ns: u64,
@@ -103,7 +111,7 @@ pub struct Key {
 impl Key {
     // None for a file that is not there, or a path that names no file the core can find: a relative one names one
     // relative to wherever the app runs from.
-    fn of(runtime: &dyn SpeechRuntime, path: &Path) -> Option<Self> {
+    fn of(runtime: &dyn SpeechRuntime, build: &str, path: &Path) -> Option<Self> {
         if !path.is_absolute() {
             return None;
         }
@@ -112,6 +120,7 @@ impl Key {
         Some(Self {
             runtime: runtime.name().into(),
             version: runtime.version().into(),
+            build: build.into(),
             path: path.to_str()?.into(),
             bytes: metadata.len(),
             modified_ns: u64::try_from(modified.as_nanos()).ok()?,
@@ -186,10 +195,16 @@ impl Compiled {
 
     // An engine of the core for this entry of an offer. None when this core does not run it. What a glance at its file
     // tells is told with the offer itself, not at the first meeting.
-    pub(super) fn speech(self: &Arc<Self>, name: String, runtime: &str, path: &str) -> Option<Arc<dyn SpeechEngine>> {
+    pub(super) fn speech(
+        self: &Arc<Self>,
+        name: String,
+        runtime: &str,
+        path: &str,
+        build: &str,
+    ) -> Option<Arc<dyn SpeechEngine>> {
         let runtime = self.runtimes.speech(runtime)?.clone();
         let path = PathBuf::from(path);
-        let key = Key::of(&*runtime, &path);
+        let key = Key::of(&*runtime, build, &path);
         let checked = match &key {
             None => Err(Refusal::Missing),
             Some(key) if self.has_crashed(key) => Err(Refusal::Crashed),
@@ -432,7 +447,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let fake = Fake::new();
         let compiled = compiled(&fake);
-        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin")).unwrap();
+        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin"), "1").unwrap();
         let model = engine.model().unwrap();
         assert_eq!((model.refused(), model.loaded()), (None, false));
         assert_eq!(engine.transcribe(&[1; 16_000], &hint(), &Stop::default()), Err(EngineError::Failed), "not loaded");
@@ -451,7 +466,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let fake = Fake::new();
         let compiled = compiled(&fake);
-        let refused = |path: &str| compiled.speech("ear".into(), "fake", path).unwrap().model().unwrap().refused();
+        let refused = |path: &str| compiled.speech("ear".into(), "fake", path, "1").unwrap().model().unwrap().refused();
         assert_eq!(refused(folder.path().join("none.bin").to_str().unwrap()), Some(Refusal::Missing));
         assert_eq!(refused("relative/ear.bin"), Some(Refusal::Missing), "names no file wherever the app runs");
         let junk = folder.path().join("junk.bin");
@@ -459,10 +474,12 @@ mod tests {
         assert_eq!(refused(junk.to_str().unwrap()), Some(Refusal::Unreadable));
         let good = model_file(folder.path(), "ear.bin");
         assert_eq!(refused(&good), None);
-        let key = compiled.speech("ear".into(), "fake", &good).unwrap().model().unwrap().key().cloned().unwrap();
+        let key = compiled.speech("ear".into(), "fake", &good, "1").unwrap().model().unwrap().key().cloned().unwrap();
         compiled.crash(key);
         assert_eq!(refused(&good), Some(Refusal::Crashed));
-        assert!(compiled.speech("ear".into(), "llama", &good).is_none(), "a runtime this core does not hold");
+        let updated = compiled.speech("ear".into(), "fake", &good, "2").unwrap();
+        assert_eq!(updated.model().unwrap().refused(), None, "an app updated tries the same file again");
+        assert!(compiled.speech("ear".into(), "llama", &good, "1").is_none(), "a runtime this core does not hold");
         assert_eq!(fake.loads.load(Ordering::SeqCst), 0, "nothing is read whole when offered");
     }
 
@@ -472,10 +489,10 @@ mod tests {
         let fake = Fake::new();
         let compiled = compiled(&fake);
         let (a, b) = (model_file(folder.path(), "a.bin"), model_file(folder.path(), "b.bin"));
-        let first = compiled.speech("a".into(), "fake", &a).unwrap();
-        let second = compiled.speech("b".into(), "fake", &b).unwrap();
+        let first = compiled.speech("a".into(), "fake", &a, "1").unwrap();
+        let second = compiled.speech("b".into(), "fake", &b, "1").unwrap();
         // The same file offered again, as a new catalogue holds it.
-        let again = compiled.speech("a again".into(), "fake", &a).unwrap();
+        let again = compiled.speech("a again".into(), "fake", &a, "1").unwrap();
         for engine in [&first, &second, &first, &again] {
             engine.model().unwrap().load(&Stop::default()).unwrap();
         }
@@ -494,7 +511,7 @@ mod tests {
         let fake = Fake::new();
         fake.opening.lock().unwrap().extend([Err(Load::Refused(Refusal::Unreadable)), Err(Load::Stopped)]);
         let compiled = compiled(&fake);
-        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin")).unwrap();
+        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin"), "1").unwrap();
         let model = engine.model().unwrap();
         assert_eq!(model.load(&Stop::default()), Err(Load::Refused(Refusal::Unreadable)));
         assert_eq!(model.load(&Stop::default()), Err(Load::Stopped));
@@ -509,7 +526,7 @@ mod tests {
     fn a_refusal_reads_back_as_it_was_set() {
         let folder = tempfile::tempdir().unwrap();
         let compiled = compiled(&Fake::new());
-        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin")).unwrap();
+        let engine = compiled.speech("ear".into(), "fake", &model_file(folder.path(), "ear.bin"), "1").unwrap();
         for why in Refusal::ALL {
             engine.model().unwrap().refuse(why);
             assert_eq!(engine.model().unwrap().refused(), Some(why));

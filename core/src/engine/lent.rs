@@ -41,8 +41,8 @@ enum Kind {
 }
 
 // An entry as the app writes it, each field read alone: an engine the app runs says whether it is remote, one the core
-// runs names its runtime and its model. Read whole and checked after, so that an entry holding some of both is
-// refused rather than taken quietly for one of them.
+// runs names its runtime, its model and the build of the app that hands it. Read whole and checked after, so that an
+// entry holding some of both is refused rather than taken quietly for one of them.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -54,6 +54,8 @@ struct Entry {
     reply_tokens: Option<usize>,
     runtime: Option<String>,
     model: Option<String>,
+    // Changes with each update of the app: a model refused for taking the app down is tried again after one.
+    build: Option<String>,
 }
 
 // What the app can run, as it says it. `remote` has no default: an engine that sends what it hears away must say so.
@@ -62,22 +64,23 @@ enum Offered {
     Text { name: String, remote: bool, context_tokens: usize, reply_tokens: usize },
     Embedding { name: String, remote: bool },
     // Run by the core itself, never remote: its runtime knows how long a sound it takes.
-    Compiled { kind: Kind, name: String, runtime: String, model: String },
+    Compiled { kind: Kind, name: String, runtime: String, model: String, build: String },
 }
 
 impl Offered {
     // None for an entry the core would have to correct.
     fn of(entry: Entry) -> Option<Self> {
-        let Entry { kind, name, remote, longest_ms, context_tokens, reply_tokens, runtime, model } = entry;
-        if !(!name.is_empty() && name.chars().count() <= LONGEST_NAME) {
+        let Entry { kind, name, remote, longest_ms, context_tokens, reply_tokens, runtime, model, build } = entry;
+        let named = |name: &str| !name.is_empty() && name.chars().count() <= LONGEST_NAME;
+        if !named(&name) {
             return None;
         }
-        if runtime.is_some() || model.is_some() {
-            let (runtime, model) = runtime.zip(model)?;
+        if runtime.is_some() || model.is_some() || build.is_some() {
+            let ((runtime, model), build) = runtime.zip(model).zip(build)?;
             let mixed = remote.is_some() || longest_ms.is_some() || context_tokens.is_some() || reply_tokens.is_some();
-            let named = !runtime.is_empty() && runtime.chars().count() <= LONGEST_NAME;
             let path = !model.is_empty() && model.len() <= LONGEST_PATH && !model.contains('\0');
-            return (!mixed && named && path).then_some(Offered::Compiled { kind, name, runtime, model });
+            let held = !mixed && named(&runtime) && path && named(&build);
+            return held.then_some(Offered::Compiled { kind, name, runtime, model, build });
         }
         let remote = remote?;
         match kind {
@@ -136,8 +139,8 @@ impl Offer {
                 }
                 Offered::Embedding { name, remote } => embedding.push(Arc::new(lent(name, remote))),
                 // Text and embeddings come with llama.cpp (T-105): until then, a model of them is not run.
-                Offered::Compiled { kind: Kind::Speech, name, runtime, model } => {
-                    match compiled.speech(name.clone(), &runtime, &model) {
+                Offered::Compiled { kind: Kind::Speech, name, runtime, model, build } => {
+                    match compiled.speech(name.clone(), &runtime, &model, &build) {
                         Some(engine) => speech.push(engine),
                         None => unsupported.push(name),
                     }
@@ -590,7 +593,7 @@ mod tests {
     }
 
     fn compiled(runtime: &str, model: &str) -> Value {
-        json!({"kind": "speech", "name": "m", "runtime": runtime, "model": model})
+        json!({"kind": "speech", "name": "m", "runtime": runtime, "model": model, "build": "42"})
     }
 
     #[test]
@@ -601,8 +604,12 @@ mod tests {
             entry
         };
         let refused = [
-            json!({"kind": "speech", "name": "m", "runtime": "whisper"}),
-            json!({"kind": "speech", "name": "m", "model": "/models/m.bin"}),
+            json!({"kind": "speech", "name": "m", "runtime": "whisper", "build": "42"}),
+            json!({"kind": "speech", "name": "m", "model": "/models/m.bin", "build": "42"}),
+            json!({"kind": "speech", "name": "m", "runtime": "whisper", "model": "/models/m.bin"}),
+            json!({"kind": "speech", "name": "m", "remote": false, "longestMs": 30_000, "build": "42"}),
+            with("build", json!("")),
+            with("build", json!("b".repeat(65))),
             with("remote", json!(false)),
             with("longestMs", json!(30_000)),
             with("contextTokens", json!(4_096)),
@@ -622,8 +629,9 @@ mod tests {
             compiled("whisper", "/models/m.bin"),
             compiled("whisper", "relative/m.bin"),
             compiled("whisper", &format!("/{}", "m".repeat(4_095))),
-            json!({"kind": "text", "name": "t", "runtime": "llama", "model": "/models/t.gguf"}),
-            json!({"kind": "embedding", "name": "e", "runtime": "llama", "model": "C:\\Notitia\\e.gguf"}),
+            with("build", json!("b".repeat(64))),
+            json!({"kind": "text", "name": "t", "runtime": "llama", "model": "/models/t.gguf", "build": "42"}),
+            json!({"kind": "embedding", "name": "e", "runtime": "llama", "model": "C:\\Notitia\\e.gguf", "build": "42"}),
         ];
         for entry in held {
             assert!(Offer::read(&json!([entry]).to_string()).is_some(), "{entry}");

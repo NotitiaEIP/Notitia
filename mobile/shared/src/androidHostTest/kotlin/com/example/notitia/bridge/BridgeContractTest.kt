@@ -152,8 +152,8 @@ class BridgeContractTest {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("models.json").readText()).jsonObject
         val folder = "/data/user/0/com.example.notitia/files/models"
         val models = listOf(
-            OfferedModel(ModelKind.Speech, "whisper-small-q5_1", "whisper", "$folder/ggml-small-q5_1.bin"),
-            OfferedModel(ModelKind.Text, "qwen-1.5b", "llama", "$folder/qwen-1.5b.gguf"),
+            OfferedModel(ModelKind.Speech, "whisper-small-q5_1", "whisper", "$folder/ggml-small-q5_1.bin", "42-1764460800000"),
+            OfferedModel(ModelKind.Text, "qwen-1.5b", "llama", "$folder/qwen-1.5b.gguf", "42-1764460800000"),
         )
         val gateway = object : Engine {
             override val offered = OfferedEngine.Speech("gateway-transcribe", remote = true, longest = 30.seconds)

@@ -178,6 +178,16 @@ impl Guard {
         if kept.calling.is_none() && kept.calls.is_empty() && kept.models.is_empty() {
             return self.library.forget_call().is_ok();
         }
+        let written = self.rewrite(&kept);
+        // A file that still says a call is under way would be judged a crash at the next launch, or a call judged
+        // twice: none is better. What the guard counted stays here, and is written whole with the next call.
+        if !written && kept.calling.is_none() {
+            let _ = self.library.forget_call();
+        }
+        written
+    }
+
+    fn rewrite(&self, kept: &Kept) -> bool {
         let bytes = serde_json::to_vec(&Kept {
             version: VERSION,
             calling: kept.calling.clone(),
@@ -259,15 +269,16 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::Pipeline;
     use super::super::tests::{open, recorded, recording, sentences, transcript};
+    use super::super::{Guarded, Pipeline, Shared, Worker};
     use super::testing::{died_during, file};
     use super::*;
     use crate::engine::compiled::testing::{Fake, Heard, model_file};
     use crate::engine::compiled::{Load, Refusal, Runtimes};
     use crate::engine::lent::testing::App;
     use crate::engine::lent::{Lender, Offer};
-    use crate::engine::{Catalogue, Engines};
+    use crate::engine::{Catalogue, Engines, Stop};
+    use crate::library::lock;
     use crate::meeting::testing::id;
 
     // The engines of a session, a model of the fake runtime first, and every engines event as the app reads it.
@@ -290,7 +301,7 @@ mod tests {
         // The model of the fake runtime, and behind it an ear of the app, as the gateway is in debug.
         fn offer(&self, model: &str) {
             let offer = json!([
-                {"kind": "speech", "name": "model", "runtime": "fake", "model": model},
+                {"kind": "speech", "name": "model", "runtime": "fake", "model": model, "build": "1"},
                 {"kind": "speech", "name": "gateway", "remote": true, "longestMs": 30_000},
             ]);
             let heard = json!({"type": "heard", "segments": [{"fromMs": 0, "toMs": 900, "text": "Par la gateway."}]});
@@ -461,6 +472,43 @@ mod tests {
         pipeline.settled();
         assert_eq!((fake.loads.load(Ordering::SeqCst), fake.calls.load(Ordering::SeqCst)), (0, 0));
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0), "aside until the next launch");
+    }
+
+    #[test]
+    fn a_call_that_returns_on_a_full_disk_is_never_judged_a_crash_at_the_next_launch() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let model = key_of(&Session::new(&Fake::new()), &model_file(folder.path(), "model.bin"));
+        // A fault counted before: the file has something to say once the call returns.
+        died_during(&library, &hear_call(&model, "recorded-1", 0));
+        let guard = Guard::open(library.clone());
+        guard.judge(Some(Cause::Crash));
+        let calling = guard.calling(&hear_call(&model, "recorded-1", 10_000)).unwrap();
+        // Where the next write goes, a folder: as a full disk, nothing more can be written.
+        fs::create_dir(folder.path().join("call.tmp")).unwrap();
+        calling.ended(&Err::<(), _>(EngineError::Failed), false);
+        assert_eq!(file(&library), None, "no file still saying a call is under way");
+        assert!(guard.suspect(&hear_call(&model, "recorded-1", 0)), "what was counted stays in memory");
+        assert_eq!(Guard::open(library.clone()).judge(None), None);
+    }
+
+    #[test]
+    fn a_cause_said_after_the_turn_began_is_the_one_a_call_is_judged_by() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let session = Session::new(&Fake::new());
+        let model = key_of(&session, &model_file(folder.path(), "model.bin"));
+        let call = hear_call(&model, "recorded-1", 0);
+        died_during(&library, &call);
+        let shared = Arc::new(Shared::default());
+        let worker = Worker::new(library.clone(), session.engines.clone(), shared.clone());
+        // Said by the app once the thread had read the signal, and before the thread read the offer that followed.
+        lock(&shared.signal).cause = Some(Cause::Other);
+        let catalogue = session.engines.current();
+        let guarded = worker.guarded(&id("recorded-1"), 0, catalogue.models().next().unwrap(), false, &Stop::default());
+        assert!(matches!(guarded, Guarded::Go(_)));
+        drop(guarded);
+        assert!(!worker.guard.suspect(&call), "swiped away: nobody's fault");
     }
 
     #[test]
