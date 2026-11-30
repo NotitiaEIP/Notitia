@@ -17,6 +17,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Vue « Actions » de toutes les réunions | Fait |
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
+| **QR code** pour lier un ordinateur à un téléphone | Écran et code d'**aperçu** seulement : le protocole n'est pas écrit, voir « Lier un appareil » |
 | **Transcription et compte rendu** | **En attente d'un moteur.** Le cœur transcrit et rédige par les moteurs que l'app lui prête (`Offer`, [ADR 0010](../docs/adr/0010-moteurs.md)). L'app n'en prête aucun pour l'instant (le choix est l'objet de la fiche T-06). L'interface le dit, elle ne l'invente pas |
 | Garder la clé des réunions dans le coffre du système | Pas encore : T-86. Sans clé, le cœur lit et modifie les réunions mais n'enregistre rien |
 | Enregistrer au micro, réécouter l'audio | Pas encore : il faut d'abord la clé |
@@ -55,7 +56,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Les droits de la fenêtre, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json`, `src-tauri/tauri.conf.json` |
 | Les types du JSON du cœur | `src/wire.ts` (lus contre `core/tests/fixtures/bridge/` par `src/wire.test.ts`) |
 | L'état et la façon d'appliquer un événement | `src/state.ts` |
-| Les écrans | `src/views/` (barre latérale, liste, détail, actions, réglages, ouverture rapide) |
+| Les écrans | `src/views/` (barre latérale, liste, détail, actions, réglages, ouverture rapide, lien d'appareil) |
 | Les choix de l'utilisateur (langue, apparence, accent, tri) | `src/prefs.ts` |
 | Tous les textes, en français et en anglais | `src/locales/fr.ts` et `src/locales/en.ts` (même forme : un texte ajouté d'un seul côté ne compile pas) |
 | Le thème | `src/style.css` |
@@ -129,6 +130,14 @@ Le cadre dit « français seulement jusqu'au Greenlight » ([docs/projet/cadre.m
 L'app a pourtant un sélecteur de langue, à la demande de l'équipe : **le français reste la langue par défaut**, l'anglais
 est à choisir dans Réglages › Général, et les textes anglais n'ont pas été relus par un humain. Ni le téléphone ni le Mac
 n'ont ce choix. Pour retirer l'anglais : supprimer `src/locales/en.ts` et le sélecteur de `src/views/settings.ts`.
+
+## Lier un appareil (QR code)
+
+Réglages › Appareils a le bouton « Générer un QR code ». Le lien entre appareils (marche 2 de
+[Le lien entre appareils](../docs/architecture/lien.md)) n'est **pas écrit** : son protocole aura sa propre fiche
+avant d'être codé. Le code est donc un **aperçu** : il contient `notitia://link?v=0&preview=` et vingt caractères tirés
+au hasard, **aucune donnée, aucune clé, aucun nom**, et ne relie rien. L'écran le dit en toutes lettres. Quand le
+protocole existera, c'est `src/views/linkDevice.ts` qu'on branchera (le dessin du QR, `qrSvg`, est déjà bon : il se lit avec un lecteur de QR).
 
 ## Confidentialité
 

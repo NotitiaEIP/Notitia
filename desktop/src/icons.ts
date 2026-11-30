@@ -10,6 +10,7 @@ const paths = {
   alert: '<path d="M12 4 2.800 19.500h18.400L12 4Z"/><path d="M12 10v4.500M12 17.200v.1"/>',
   lock: '<rect x="5" y="10.500" width="14" height="9.500" rx="2.500"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500"/>',
   tag: '<path d="M3.500 12.200V4.500h7.700l9.300 9.300a1.500 1.500 0 0 1 0 2.100l-5.600 5.600a1.500 1.500 0 0 1-2.100 0l-9.300-9.300Z"/><circle cx="8" cy="9" r="1.300"/>',
+  qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.500v2.500H14zM18.500 18.500H20V20h-1.500zM14 19v1M20 14v1.500"/>',
   wave: '<path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/>',
 } as const;
 

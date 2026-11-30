@@ -112,6 +112,7 @@ export const fr = {
     general: "Général",
     engines: "Moteurs",
     privacy: "Confidentialité",
+    devices: "Appareils",
   },
 
   general: {
@@ -138,6 +139,16 @@ export const fr = {
     sortTitle: "Titre",
   },
 
+  devices: {
+    body: "Reliez ce poste à votre téléphone pour retrouver vos réunions des deux côtés, sans compte et sans serveur.",
+    soon: "Bientôt",
+    generate: "Générer un QR code",
+    regenerate: "Générer un autre code",
+    previewNotice:
+      "Aperçu seulement : le lien entre appareils n’est pas encore actif (prochaine étape de l’équipe). Ce code ne donne accès à aucune donnée et ne relie rien.",
+    previewAlt: "QR code d’aperçu",
+    codeLabel: "Code d’aperçu",
+  },
 };
 
 export type Strings = typeof fr;

@@ -1098,6 +1098,60 @@ ol {
   margin-top: var(--space-l);
 }
 
+/* ---- Link a device */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 0 var(--space-s);
+  border-radius: 999px;
+  background: var(--field);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.devices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-m);
+}
+
+.qr-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-s);
+}
+
+.qr-frame {
+  width: 220px;
+  padding: var(--space-s);
+  border-radius: var(--radius-m);
+  background: #fff;
+}
+
+.qr-frame svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.qr-code {
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.notice-line {
+  display: flex;
+  gap: var(--space-s);
+  max-width: 440px;
+  font-size: 13px;
+  color: var(--orange);
+}
+
 /* ---- Quick open */
 
 .quick-list {

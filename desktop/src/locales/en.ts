@@ -113,6 +113,7 @@ export const en: Strings = {
     general: "General",
     engines: "Engines",
     privacy: "Privacy",
+    devices: "Devices",
   },
 
   general: {
@@ -139,4 +140,14 @@ export const en: Strings = {
     sortTitle: "Title",
   },
 
+  devices: {
+    body: "Link this computer to your phone to find your meetings on both, with no account and no server.",
+    soon: "Soon",
+    generate: "Generate a QR code",
+    regenerate: "Generate another code",
+    previewNotice:
+      "Preview only: linking devices is not active yet (the team's next step). This code gives access to no data and links nothing.",
+    previewAlt: "Preview QR code",
+    codeLabel: "Preview code",
+  },
 };
