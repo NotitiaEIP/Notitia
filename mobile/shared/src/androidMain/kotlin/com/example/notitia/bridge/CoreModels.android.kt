@@ -3,6 +3,7 @@ package com.example.notitia.bridge
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import com.example.notitia.ai.ModelKind
 import com.example.notitia.ai.OfferedModel
@@ -20,9 +21,24 @@ private val whisper = listOf(
 // store will deliver them (Play for On-device AI); in development, adb puts them there.
 fun coreModels(context: Context): List<OfferedModel> {
     val folder = File(context.filesDir, "models")
+    val build = build(context)
     return whisper.mapNotNull { (name, file) ->
-        File(folder, file).takeIf(File::isFile)?.let { OfferedModel(ModelKind.Speech, name, "whisper", it.path) }
+        File(folder, file).takeIf(File::isFile)?.let { OfferedModel(ModelKind.Speech, name, "whisper", it.path, build) }
     }
+}
+
+// The version and the time of the last install: a debug build installed again keeps its version, not its time.
+private fun build(context: Context): String = try {
+    val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+    val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        installed.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        installed.versionCode.toLong()
+    }
+    "$version-${installed.lastUpdateTime}"
+} catch (_: PackageManager.NameNotFoundException) {
+    "unknown"
 }
 
 // How the previous process of the app ended, as Android tells it from Android 11 on: before, or when it cannot say,
@@ -34,10 +50,14 @@ fun lastExit(context: Context): ExitCause? {
     } catch (_: RuntimeException) {
         null
     }
-    return when (last?.reason) {
-        null, ApplicationExitInfo.REASON_UNKNOWN -> null
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> ExitCause.Crash
-        ApplicationExitInfo.REASON_LOW_MEMORY -> ExitCause.Memory
-        else -> ExitCause.Other
-    }
+    return exitCause(last?.reason)
+}
+
+// Killed for the processor or the memory it took, the app was most likely running its model: counted as a crash, so the
+// window is let go rather than taken up again for ever. An ANR is the main thread's, never the model's.
+internal fun exitCause(reason: Int?): ExitCause? = when (reason) {
+    null, ApplicationExitInfo.REASON_UNKNOWN -> null
+    ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> ExitCause.Crash
+    ApplicationExitInfo.REASON_LOW_MEMORY -> ExitCause.Memory
+    else -> ExitCause.Other
 }

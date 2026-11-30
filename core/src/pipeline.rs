@@ -147,21 +147,7 @@ impl Pipeline {
     // The guard is read here, before the app can offer a model: one that took the app down before is refused at once.
     pub fn spawn(library: Arc<Library>, engines: Arc<Engines>) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
-        let guard = Guard::open(library.clone());
-        guard.crashed().into_iter().for_each(|model| engines.compiled().crash(model));
-        let worker = Worker {
-            library,
-            engines,
-            guard,
-            deferred: HashSet::new(),
-            shared: shared.clone(),
-            windows: None,
-            drafts: HashMap::new(),
-            resting: HashMap::new(),
-            speech_resting: None,
-            text_resting: None,
-            aside: HashSet::new(),
-        };
+        let worker = Worker::new(library, engines, shared.clone());
         let thread = thread::Builder::new().name("notitia-pipeline".into()).spawn(move || worker.run())?;
         Ok(Self { shared, thread: Some(thread) })
     }
@@ -271,6 +257,24 @@ struct Worker {
 }
 
 impl Worker {
+    fn new(library: Arc<Library>, engines: Arc<Engines>, shared: Arc<Shared>) -> Self {
+        let guard = Guard::open(library.clone());
+        guard.crashed().into_iter().for_each(|model| engines.compiled().crash(model));
+        Self {
+            library,
+            engines,
+            guard,
+            deferred: HashSet::new(),
+            shared,
+            windows: None,
+            drafts: HashMap::new(),
+            resting: HashMap::new(),
+            speech_resting: None,
+            text_resting: None,
+            aside: HashSet::new(),
+        }
+    }
+
     fn run(mut self) {
         loop {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
@@ -479,8 +483,11 @@ impl Worker {
     // The call of a model of the core, loaded first if it must be, both under the guard. `recording`: a meeting is
     // being recorded, which a second crash would cut.
     fn guarded(&self, id: &MeetingId, from_ms: u64, model: &Model, recording: bool, stop: &Stop) -> Guarded<'_> {
-        // Before any call of a model: a launch whose app never said how its last process ended judges it a crash.
-        self.judge(None);
+        // Before any call of a model: a launch whose app never said how its last process ended judges it a crash. The
+        // cause is taken here too: the app says it before its offer, so a catalogue read after the turn began may hold
+        // the model while the cause is still waiting in the signal.
+        let cause = lock(&self.shared.signal).cause.take();
+        self.judge(cause);
         let Some(key) = model.key() else {
             model.refuse(Refusal::Missing);
             self.engines.retell();

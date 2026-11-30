@@ -38,7 +38,8 @@ internal fun readEvent(event: String): CoreEvent? = try {
 internal data class EngineAbout(val name: String, val remote: Boolean)
 
 // An engine offered that the core does not use, and why: a model this phone cannot run (unsupported), a file not
-// delivered (missing), damaged (unreadable), or one that took the app down again and again (crashed).
+// delivered (missing), damaged (unreadable), read but not opened, for lack of memory most likely (failed), or one that
+// took the app down again and again (crashed).
 @Serializable
 internal data class RefusedEngine(val name: String, val why: String)
 

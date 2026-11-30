@@ -15,6 +15,8 @@ pub enum Open {
     Unreadable,
     // Asked to stop while it was read.
     Stopped,
+    // A model it reads, that it could not open now: memory, most likely.
+    Failed,
 }
 
 // Why a window is not heard.
@@ -145,6 +147,7 @@ impl Model {
             (sys::OK, Some(raw)) => Ok(Self { raw }),
             (sys::MISSING, _) => Err(Open::Missing),
             (sys::STOPPED, _) => Err(Open::Stopped),
+            (sys::FAILED, _) => Err(Open::Failed),
             _ => Err(Open::Unreadable),
         }
     }

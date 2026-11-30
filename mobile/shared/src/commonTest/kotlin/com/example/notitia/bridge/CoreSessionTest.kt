@@ -256,7 +256,7 @@ class CoreSessionTest {
 
     @Test
     fun theModelsThisPhoneHoldsAreOfferedWithTheEnginesAndLookedForAgainAtEachOffer() {
-        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin")
+        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin", "1")
         var held = listOf(small)
         val offering = Offering(models = { held })
         offering.offer(ear())
@@ -271,7 +271,7 @@ class CoreSessionTest {
     fun anAppThatLendsNoEngineStillOffersTheModelsOfTheCore() {
         val dispatcher = ManualDispatcher()
         val core = FakeCore()
-        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin")
+        val small = OfferedModel(ModelKind.Speech, "whisper-small", "whisper", "/models/small.bin", "1")
         CoreSession(core, "meetings", models = { listOf(small) }, calls = dispatcher)
         dispatcher.runAll()
         assertEquals(listOf(listOf(small)), core.models)

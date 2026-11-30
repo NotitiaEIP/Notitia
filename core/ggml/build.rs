@@ -126,14 +126,21 @@ fn main() {
     for library in ["notitia_shim", "whisper", "ggml", "ggml-cpu", "ggml-base"] {
         println!("cargo:rustc-link-lib=static={library}");
     }
-    let stdlib: &[&str] = match (os.as_str(), target("ENV").as_str()) {
-        (_, "msvc") => &[],
+    for library in system_libraries(&os, &target("ENV")) {
+        println!("cargo:rustc-link-lib={library}");
+    }
+}
+
+// What the static libraries above call of the system and of C++: a static library carries none of its own, and CMake
+// tells cargo nothing. Rust's own standard library brings the C library, threads and maths everywhere.
+fn system_libraries(os: &str, env: &str) -> &'static [&'static str] {
+    match (os, env) {
+        // ggml-cpu reads the name of the processor in the registry. MSVC brings its C++ runtime itself.
+        ("windows", "msvc") => &["advapi32"],
+        ("windows", _) => &["advapi32", "stdc++"],
         ("android", _) => &["c++_static", "c++abi"],
         ("macos" | "ios", _) => &["c++"],
         _ => &["stdc++"],
-    };
-    for library in stdlib {
-        println!("cargo:rustc-link-lib={library}");
     }
 }
 

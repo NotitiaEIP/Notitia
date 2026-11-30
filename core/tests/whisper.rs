@@ -49,7 +49,7 @@ fn ask(session: &Session, text: &str) {
 }
 
 fn offer(session: &Session, model: &std::path::Path) {
-    let offer = serde_json::json!([{"kind": "speech", "name": "whisper", "runtime": "whisper", "model": model}]);
+    let offer = serde_json::json!([{"kind": "speech", "name": "whisper", "runtime": "whisper", "model": model, "build": "test"}]);
     session.offer(Offer::read(&offer.to_string()).unwrap(), Arc::new(Nothing));
 }
 
