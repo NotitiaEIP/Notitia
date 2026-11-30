@@ -1,0 +1,218 @@
+import { defaultTitle } from "./format";
+import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
+import { type Prefs, defaults } from "./prefs";
+import type { Action, CoreEvent, Engines, Info, KeepAudio, Meeting, Organisation, Recorder } from "./wire";
+
+// What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
+export type Nav =
+  | { kind: "all" }
+  | { kind: "pinned" }
+  | { kind: "actions" }
+  | { kind: "folder"; id: string }
+  | { kind: "tag"; name: string }
+  | { kind: "trash" };
+
+export interface State {
+  // False until the core has listed the meetings.
+  ready: boolean;
+  // Why the core could not be opened, a code of the app.
+  openError?: string;
+  info?: Info;
+  demo: boolean;
+  // The most recent first, without their lines: the order the core gives them.
+  meetings: Meeting[];
+  // Meetings whose file is behind: the core is still writing them.
+  unsaved: string[];
+  recorder: Recorder;
+  engines: Engines;
+  // How long the audio stays, as the core says once the meetings are listed.
+  keepAudio?: KeepAudio;
+  organisation: Organisation;
+  prefs: Prefs;
+  nav: Nav;
+  search: string;
+  selectedId?: string;
+  // The selected meeting whole, with its lines.
+  detail?: Meeting;
+  detailError?: string;
+}
+
+export const initial: State = {
+  ready: false,
+  demo: false,
+  meetings: [],
+  unsaved: [],
+  recorder: { state: "idle" },
+  engines: { speech: [], text: [], embedding: [] },
+  organisation: empty,
+  prefs: defaults,
+  nav: { kind: "all" },
+  search: "",
+};
+
+// What the core says, applied to what the window shows. The window keeps no copy that it changes itself
+// (docs/adr/0004-pont-json.md): a request goes out, an event comes back.
+export function reduce(state: State, event: CoreEvent): State {
+  switch (event.type) {
+    case "listed":
+      return { ...state, ready: true, meetings: event.meetings };
+    case "changed": {
+      const others = state.meetings.filter((meeting) => meeting.id !== event.meeting.id);
+      const at = Math.min(Math.max(event.at, 0), others.length);
+      return { ...state, meetings: [...others.slice(0, at), event.meeting, ...others.slice(at)] };
+    }
+    case "removed": {
+      const gone = new Set(event.meetings);
+      const selectedGone = state.selectedId !== undefined && gone.has(state.selectedId);
+      return {
+        ...state,
+        meetings: state.meetings.filter((meeting) => !gone.has(meeting.id)),
+        unsaved: state.unsaved.filter((id) => !gone.has(id)),
+        selectedId: selectedGone ? undefined : state.selectedId,
+        detail: selectedGone ? undefined : state.detail,
+      };
+    }
+    case "unsaved":
+      return { ...state, unsaved: event.meetings };
+    case "recorder": {
+      const { type: _type, ...recorder } = event;
+      return { ...state, recorder };
+    }
+    case "engines": {
+      const { speech, text, embedding } = event;
+      return { ...state, engines: { speech, text, embedding } };
+    }
+    case "organisation": {
+      const { type: _type, ...organisation } = event;
+      // A folder that no longer exists is no longer the one shown.
+      const nav = state.nav;
+      const gone = nav.kind === "folder" && !organisation.folders.some((folder) => folder.id === nav.id);
+      return { ...state, organisation, nav: gone ? { kind: "all" } : nav };
+    }
+    case "settings":
+      return { ...state, keepAudio: event.keepAudio };
+    // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses
+    // its state for it.
+    default:
+      return state;
+  }
+}
+
+export function titleOf(meeting: Meeting): string {
+  const title = meeting.title?.trim();
+  return title ? title : defaultTitle(meeting.startedAt);
+}
+
+// Lower case without accents: "reunion" finds "Réunion".
+export function plain(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+export function matches(meeting: Meeting, query: string, organisation: Organisation = empty): boolean {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const minutes = minutesShown(meeting, organisation);
+  const haystack = plain(
+    [
+      titleOf(meeting),
+      ...(meeting.speakers ?? []),
+      ...(entryOf(organisation, meeting.id).tags ?? []),
+      minutes?.summary ?? "",
+      ...(minutes?.decisions ?? []),
+      ...(minutes?.actions.flatMap((action) => [action.text, action.owner ?? ""]) ?? []),
+    ].join("\n"),
+  );
+  return words.every((word) => haystack.includes(word));
+}
+
+function inNav(state: State, meeting: Meeting): boolean {
+  const entry = entryOf(state.organisation, meeting.id);
+  if (state.nav.kind === "trash") return entry.trashedAt !== undefined;
+  if (entry.trashedAt !== undefined) return false;
+  switch (state.nav.kind) {
+    case "pinned":
+      return entry.pinned === true;
+    case "folder":
+      return entry.folder === state.nav.id;
+    case "tag":
+      return hasTag(entry, state.nav.name);
+    default:
+      return true;
+  }
+}
+
+// The meetings of the current view, found by the search, in the order the user chose. In the list of every meeting
+// the pinned ones come first.
+export function visibleMeetings(state: State): Meeting[] {
+  const found = state.meetings.filter((meeting) => inNav(state, meeting) && matches(meeting, state.search, state.organisation));
+  const by = state.prefs.sort;
+  const ordered = [...found];
+  if (by === "old") ordered.reverse();
+  if (by === "title") ordered.sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
+  if (state.nav.kind === "all") {
+    const pinned = (meeting: Meeting) => entryOf(state.organisation, meeting.id).pinned === true;
+    return [...ordered.filter(pinned), ...ordered.filter((meeting) => !pinned(meeting))];
+  }
+  return ordered;
+}
+
+export interface Listed {
+  meeting: Meeting;
+  action: Action;
+}
+
+// Every action of every written minutes that is not in the trash, as the view of the actions shows them.
+export function allActions(meetings: Meeting[], organisation: Organisation = empty): Listed[] {
+  return meetings
+    .filter((meeting) => !isTrashed(organisation, meeting.id))
+    .flatMap((meeting) => (minutesShown(meeting, organisation)?.actions ?? []).map((action) => ({ meeting, action })));
+}
+
+// The ones still to do, the earliest due first, those with no due day last.
+export function openActions(listed: Listed[]): Listed[] {
+  const open = listed.filter(({ action }) => !action.done);
+  return open.sort((a, b) => (a.action.due ?? "9999-99-99").localeCompare(b.action.due ?? "9999-99-99"));
+}
+
+// Whether the recorder holds a meeting: from the first sound to the stop.
+export function isRecording(recorder: Recorder): boolean {
+  return recorder.state === "recording" || recorder.state === "paused" || recorder.state === "interrupted";
+}
+
+type Listener = (state: State, previous: State) => void;
+
+export class Store {
+  state: State;
+  // The views, which are built again when the language changes; and the app itself, which is built once.
+  private views = new Set<Listener>();
+  private permanent = new Set<Listener>();
+
+  constructor(state: State = initial) {
+    this.state = state;
+  }
+
+  subscribe(listener: Listener, options: { permanent?: boolean } = {}): () => void {
+    const into = options.permanent ? this.permanent : this.views;
+    into.add(listener);
+    return () => into.delete(listener);
+  }
+
+  // Before the views are drawn again: the old ones no longer listen.
+  dropViews(): void {
+    this.views.clear();
+  }
+
+  set(change: Partial<State>): void {
+    this.replace({ ...this.state, ...change });
+  }
+
+  dispatch(event: CoreEvent): void {
+    this.replace(reduce(this.state, event));
+  }
+
+  private replace(next: State): void {
+    const previous = this.state;
+    this.state = next;
+    for (const listener of [...this.permanent, ...this.views]) listener(next, previous);
+  }
+}

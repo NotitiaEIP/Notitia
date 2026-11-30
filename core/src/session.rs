@@ -585,9 +585,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         ask(&session, "{\"type\":\"start\",\"tracks\":2,\"offsetMinutes\":60}");
-        // As loud as each other and in step: added, they go past full scale.
-        session.hear(0, sound(1_000, 30_000.0, 440.0));
-        session.hear(1, sound(1_000, 30_000.0, 440.0));
+        // As loud as each other and in step, read after read as two streams give them: added, they go past full scale.
+        let heard = sound(1_000, 30_000.0, 440.0);
+        for read in heard.chunks(640) {
+            session.hear(0, read.to_vec());
+            session.hear(1, read.to_vec());
+        }
         ask(&session, "{\"type\":\"stop\"}");
         session.settled();
         let meeting = app.recorded();

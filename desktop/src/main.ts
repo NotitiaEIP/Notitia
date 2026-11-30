@@ -1,0 +1,116 @@
+import "./style.css";
+
+import { App } from "./app";
+import { createDemo } from "./demo";
+import { h, replace } from "./dom";
+import { icon } from "./icons";
+import { isRecording } from "./state";
+import { t } from "./strings";
+import { insideTauri, tauri } from "./tauri";
+import { actionsPane } from "./views/actions";
+import { askBeforeRecording } from "./views/consent";
+import { detailPane } from "./views/detail";
+import { focusSearch, meetingList } from "./views/list";
+import { openQuick } from "./views/quickOpen";
+import { recorderBar } from "./views/recorderBar";
+import { openSettings } from "./views/settings";
+import { sidebar } from "./views/sidebar";
+
+// In a window of Tauri the core answers. In a browser (npm run dev) a stand-in does, so the design can be worked on.
+const app = new App(insideTauri() ? tauri : createDemo());
+
+function toast(message: string): void {
+  const note = h("div", { class: "toast", role: "status" }, message);
+  document.body.append(note);
+  setTimeout(() => note.remove(), 6000);
+}
+app.onMessage(toast);
+
+function toggleRecording(): void {
+  if (isRecording(app.store.state.recorder)) void app.recording("stop");
+  else askBeforeRecording(app);
+}
+
+function banners(): HTMLElement {
+  const root = h("div", { class: "banners" });
+  const render = () => {
+    const { demo, info } = app.store.state;
+    replace(
+      root,
+      demo && h("div", { class: "banner", role: "note" }, icon("alert", 16), t.demoBanner),
+      info &&
+        info.key !== "ready" &&
+        h("div", { class: "banner", role: "alert" }, icon("lock", 16), h("span", { class: "grow" }, t.banner.noKey), h("button", { class: "link", type: "button", onclick: () => openSettings(app, "privacy") }, t.banner.details)),
+    );
+  };
+  app.store.subscribe((state, previous) => {
+    if (state.demo !== previous.demo || state.info !== previous.info) render();
+  });
+  render();
+  return root;
+}
+
+function shell(): HTMLElement {
+  const columns = h("div", { class: "columns", "data-section": app.store.state.nav.kind === "actions" ? "actions" : "meetings" });
+  columns.append(
+    sidebar(app, () => openSettings(app)),
+    meetingList(app, toggleRecording),
+    detailPane(app),
+    actionsPane(app),
+    recorderBar(app),
+  );
+  app.store.subscribe((state, previous) => {
+    if (state.nav !== previous.nav) columns.dataset["section"] = state.nav.kind === "actions" ? "actions" : "meetings";
+  });
+  return h("div", { class: "window" }, banners(), columns);
+}
+
+function failure(): HTMLElement {
+  return h("div", { class: "empty" }, h("h2", {}, t.open.failedTitle), h("p", {}, t.open.failedBody));
+}
+
+const root = document.getElementById("app");
+if (root) {
+  replace(root, h("div", { class: "empty" }, h("p", {}, t.open.loading)));
+  let built = false;
+  // The language changed: every view is drawn again in the new one, and the old views stop listening. What is
+  // recorded goes on, the core is not touched.
+  app.onLanguage(() => {
+    if (!built) return;
+    app.store.dropViews();
+    replace(root, shell());
+  });
+  app.store.subscribe(
+    (state) => {
+      if (state.openError && !built) {
+        built = true;
+        replace(root, failure());
+      } else if (state.ready && !state.openError && !built) {
+        built = true;
+        replace(root, shell());
+      }
+    },
+    { permanent: true },
+  );
+  void app.start();
+}
+
+window.addEventListener("keydown", (event) => {
+  const modifier = event.ctrlKey || event.metaKey;
+  if (!modifier) return;
+  const key = event.key.toLowerCase();
+  if (key === "f") {
+    event.preventDefault();
+    app.setNav({ kind: "all" });
+    focusSearch();
+  } else if (key === "k") {
+    event.preventDefault();
+    openQuick(app);
+  } else if (event.shiftKey && key === "r") {
+    event.preventDefault();
+    toggleRecording();
+  } else if (event.key === ",") {
+    event.preventDefault();
+    openSettings(app);
+  }
+});

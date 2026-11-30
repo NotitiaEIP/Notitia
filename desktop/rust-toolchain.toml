@@ -1,0 +1,5 @@
+# The same Rust as the core (core/rust-toolchain.toml): the two move together, in a pull request of their own.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

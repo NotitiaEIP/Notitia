@@ -1,0 +1,5 @@
+node_modules/
+dist/
+target/
+# Written by the build of Tauri, never by hand.
+src-tauri/gen/

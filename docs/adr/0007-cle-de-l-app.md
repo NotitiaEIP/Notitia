@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 19 novembre 2026, acceptée à la fusion de sa PR. Point 6 remplacé en partie par l'[ADR 0014](0014-reunions-scellees.md) le 26 novembre 2026 : les réunions sont scellées depuis, et une clé perdue les rend illisibles avec les audios |
+| Complétée | Le 30 novembre 2026 par T-86 (#251) : la clé de l'ordinateur, sous Windows et Linux |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Nathan pour Android |
 | Tâche d'origine | T-58 (#189), avec la moitié Android de US-81 (#37) |
@@ -34,6 +35,24 @@ Perdue, elle rend tous les audios illisibles pour toujours. Écrasée par erreur
 
 Un témoin de la version 1, scellé par une autre bibliothèque, est relu par `MeetingsKeyTest` : le format ne peut plus changer sans qu'on le voie.
 
+## Sur Windows et Linux
+
+L'ordinateur n'a pas de Keystore, mais chaque système a un coffre qui garde un secret pour un utilisateur : le Gestionnaire d'identifiants sous Windows, le Secret Service sous Linux (GNOME Keyring, KWallet, KeePassXC). L'app y range **la clé elle-même**, sans enveloppe, comme le fera l'iPhone (point 8). C'est `desktop/host/src/keystore.rs`.
+
+1. **Les 32 octets, sous le service `com.notitia.desktop` et le compte `meetings-key`.** Ils sont tirés par `getrandom`, la source du cœur.
+2. **Sous Windows, sur cette machine seulement.** L'identifiant est écrit avec la persistance `Local`. Celle que la bibliothèque choisit d'office, `Enterprise`, suit un profil itinérant sur tous les PC d'un domaine : la clé quitterait l'ordinateur (règle produit 3).
+3. **Sous Linux, un Secret Service ou rien.** Sans service lancé et déverrouillé, l'app le dit dans un bandeau et dans les réglages, n'enregistre rien, et ne garde aucune modification (ADR 0014, point 6). Elle n'écrit jamais la clé dans un fichier à la place. La session avec le service est chiffrée en Rust, sans OpenSSL.
+4. **Durable avant d'être utilisée**, comme au point 4 : la clé écrite est relue, et n'est donnée au cœur que si le coffre rend les mêmes octets.
+5. **Jamais écrasée sur une panne.** Un coffre qui ne répond pas, ou qui refuse, ne coûte pas la clé : l'app ouvre le cœur sans elle et réessaie au lancement suivant (point 5).
+6. **Mise de côté si elle ne sera jamais une clé.** Un secret qui ne fait pas 32 octets ne s'ouvrira jamais. Il est recopié sous `meetings-key.lost-<ms>`, relu, puis une nouvelle clé est tirée (point 6). Si la copie échoue, rien n'est remplacé. Une clé de l'app sous une autre forme, un jour, prendra un autre nom de compte : une app plus ancienne ne la prendra jamais pour une clé abîmée.
+7. **Sans `Debug`, effacée de la mémoire.** La clé lue vit dans un `Zeroizing`, effacé à la fin de l'ouverture, puis dans la `Key` du cœur (point 7). Le cœur est appelé sans pont : aucun tampon d'UniFFI ne la copie en chemin.
+
+| Option | Pourquoi pas |
+| --- | --- |
+| Le crate `keyring`, qui choisit le coffre pour l'app | Il range la clé avec la persistance `Enterprise` sous Windows, sans moyen de la changer. Ses auteurs conseillent d'ailleurs aux apps de nommer `keyring-core` et leurs coffres eux-mêmes |
+| Une enveloppe scellée par le coffre, comme sur Android | Le coffre garde déjà le secret lui-même : une enveloppe n'ajouterait qu'un fichier à perdre |
+| Un fichier de clé en clair, protégé par les droits du dossier, quand le Secret Service manque | La clé serait à côté des réunions qu'elle scelle : une copie du dossier les ouvrirait |
+
 ## Options écartées
 
 | Option | Pourquoi pas |
@@ -51,4 +70,4 @@ Un témoin de la version 1, scellé par une autre bibliothèque, est relu par `M
 
 **Ce qu'on paie.** Le premier écran attend le Keystore une fois, avant de lister les réunions : 12 à 17 ms à chaque lancement, mesurés le 20 novembre 2026 sur un Pixel 10, hors du fil principal. La première image ne l'attend pas et arrive en 0,7 s, en build de debug. Le tirage de la clé au premier lancement n'a pas été mesuré : il aurait fallu effacer une clé qui scelle de vrais audios. Le tampon qu'UniFFI alloue pour faire traverser la clé n'est pas effacé : il est hors de notre code.
 
-**Ce qui reste ouvert.** La clé de l'iPhone (US-81). Une clé perdue ne se voit que par l'échec de l'enregistrement : les réglages (T-44) pourront le dire.
+**Ce qui reste ouvert.** La clé de l'iPhone (US-81). Sur l'ordinateur, une clé mise de côté ne se voit pas encore à l'écran : les réunions qu'elle scellait sont seulement cachées (ADR 0014). Une clé perdue ne se voit que par l'échec de l'enregistrement : les réglages (T-44) pourront le dire.
