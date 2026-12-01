@@ -10,6 +10,8 @@ COMMANDS = {
     "board": "Affiche le classement, ou promeut un modèle champion d'une fonction",
     "bulletin": "Dit si un modèle est prêt pour l'app, et pourquoi, face aux gros modèles",
     "try": "Montre ce que des modèles répondent sur ton propre texte",
+    "package": "Prépare un modèle pour l'app, avec sa fiche de poste",
+    "serve": "Fait répondre un modèle à l'adresse qu'appelle le build de test de l'app",
     "pack": "Met le dernier point de sauvegarde dans un .zip, pour le passer sans Hugging Face",
     "unpack": "Installe un .zip reçu d'un collègue, avant « run train --resume »",
 }
