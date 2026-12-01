@@ -5,6 +5,9 @@ COMMANDS = {
     "check": "Vérifie l'installation : GPU, librairies, passerelle, prompts de l'app, données",
     "generate": "Fait écrire des exemples par le modèle professeur, relus sans leur plan par deux modèles",
     "label": "Fait écrire la référence des exemples venus d'ailleurs, sûre quand deux modèles s'accordent",
+    "train": "Entraîne le module LoRA sur les fonctions de l'app, ou reprend un entraînement",
+    "pack": "Met le dernier point de sauvegarde dans un .zip, pour le passer sans Hugging Face",
+    "unpack": "Installe un .zip reçu d'un collègue, avant « run train --resume »",
 }
 
 

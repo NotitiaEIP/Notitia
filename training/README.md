@@ -13,7 +13,7 @@ L'atelier où l'on entraîne les petits modèles de Notitia, ceux qui tourneront
       └──── « Cibler » : de nouveaux exemples du genre d'erreur à corriger ◄────┘
 ```
 
-Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA** sur un portable avec une **RTX 5070 (8 Go)**.
+Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA** sur un portable avec une **RTX 5070 (8 Go)**. Le choix des serveurs pour l'entraînement final est dans [`docs/benchmark-serveurs-entrainement.pdf`](docs/benchmark-serveurs-entrainement.pdf).
 
 ## Sommaire
 
@@ -24,25 +24,27 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 5. [Les gros modèles](#les-gros-modèles)
 6. [Les commandes](#les-commandes)
 7. [La recette](#la-recette)
-8. [Ce qui va où](#ce-qui-va-où)
-9. [Ordres de grandeur](#ordres-de-grandeur)
-10. [Limites du prototype](#limites-du-prototype)
-11. [Ajouter un poste](#ajouter-un-poste)
-12. [Dépannage](#dépannage)
+8. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
+9. [Ce qui va où](#ce-qui-va-où)
+10. [Ordres de grandeur](#ordres-de-grandeur)
+11. [Limites du prototype](#limites-du-prototype)
+12. [Ajouter un poste](#ajouter-un-poste)
+13. [Dépannage](#dépannage)
 
 ## Ce qui est en place
 
 - **Des données sûres sans les écrire à la main** : le code tire le plan d'une réunion, un gros modèle l'écrit bloc par bloc, deux autres la relisent sans le plan. La bonne réponse est connue d'avance, dates comprises.
 - **Des données ciblées** : plus d'échéances floues, de volontaires sans prénom, de pièges d'un type, de questions sans réponse… pour l'entraînement ou pour le test seulement, avec le coût affiché avant de lancer.
 - **Des cas écrits à la main** que le générateur fabrique mal, jamais appris, toujours testés.
+- **Un entraînement LoRA multi-postes**, avec un point de sauvegarde toutes les 25 étapes, qui se reprend sur une autre machine.
 - **Les vraies réunions protégées** : elles restent sur la machine et ne partent jamais vers un gros modèle en ligne.
 
 ## Les postes
 
 | Poste | Dans l'app | Ici | État |
 | --- | --- | --- | --- |
-| Compte rendu | `core/src/minutes/prompt.rs` (cœur Rust) | `notitia_train/tasks/minutes.py` | Données |
-| Réponse avec sources (RAG) | `RagAnswerEngine.kt` (`mobile/shared`) | `notitia_train/tasks/answer.py` | Données |
+| Compte rendu | `core/src/minutes/prompt.rs` (cœur Rust) | `notitia_train/tasks/minutes.py` | Données, entraînement |
+| Réponse avec sources (RAG) | `RagAnswerEngine.kt` (`mobile/shared`) | `notitia_train/tasks/answer.py` | Données, entraînement |
 | Transcription | `notitia-transcribe` sur la passerelle | à venir | Banc de mesure sur le jeu d'évaluation (T-91) |
 | Recherche (vecteurs) | `notitia-embed` sur la passerelle | à venir | Distiller Qwen3-Embedding 8B dans un petit modèle |
 | Ordre du jour | US-35, pas encore codé | à venir | Même base que le compte rendu |
@@ -150,6 +152,10 @@ Toutes se lancent dans un terminal ouvert dans le dossier `training/` (`.\run` d
 | `run generate --task minutes --n 50 --focus dates` | Des exemples riches en un genre de moment (voir [Les ciblages](#les-ciblages)) | Partout |
 | `run generate --task minutes --n 20 --for-test` | Des exemples gardés pour le test seulement, jamais appris | Partout |
 | `run label --task minutes` | Fait écrire la référence des exemples ajoutés sans elle | Partout |
+| `run train --smoke` | Teste toute la chaîne avec un petit modèle et 3 étapes | Partout, même sans GPU |
+| `run train` | Entraîne le module LoRA ; un point de sauvegarde part sur Hugging Face toutes les 25 étapes | PC avec RTX |
+| `run train --resume` | Reprend au point de sauvegarde le plus avancé, le tien ou celui d'un collègue | PC avec RTX |
+| `run pack` / `run unpack` | Passe un point de sauvegarde à un collègue par fichier, sans Hugging Face | Partout |
 
 Chaque commande accepte `--help`.
 
@@ -160,14 +166,32 @@ Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--c
 | Section | Ce qu'elle règle |
 | --- | --- |
 | `[run]` | Le nom de l'entraînement et les postes appris |
+| `[model]` | Le modèle de base et la longueur maximale d'un exemple |
+| `[lora]`, `[train]` | Le rang du module, les passages, le taux d'apprentissage, la fréquence des sauvegardes |
 | `[data]` | La part gardée pour le test (10 %) |
+| `[smoke]` | Le petit modèle du test rapide |
 | `[teacher]` | Le professeur et le relecteur |
+
+## Reprendre l'entraînement d'un collègue
+
+Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le module LoRA, l'état de l'optimiseur et l'étape atteinte. Dans tous les cas, commence par `git pull` : même code, mêmes réglages, mêmes données.
+
+**Avec Hugging Face** (automatique) : chaque point de sauvegarde part sur le dépôt privé. Sur l'autre machine, `run train --resume` le télécharge et repart de cette étape.
+
+**Sans Hugging Face** (par fichier) :
+
+1. Celui qui a entraîné lance `run pack` : il obtient un `.zip` dans `outputs/` (environ 100 à 300 Mo).
+2. Il l'envoie par Drive ou WeTransfer.
+3. Le collègue lance `run unpack <fichier.zip>`, puis `run train --resume`.
+
+**Une seule personne entraîne à la fois sur un même entraînement**, sinon les points de sauvegarde s'écrasent. Pour tester une autre idée, crée une autre recette (et change le dépôt Hugging Face).
 
 ## Ce qui va où
 
 | Quoi | Où | Pourquoi |
 | --- | --- | --- |
 | Code, recettes, exemples inventés et cas écrits à la main (`data/<poste>/*.jsonl`) | Le repo Notitia, dossier `training/` | Petits fichiers texte, identiques pour tous |
+| Points de sauvegarde et modules LoRA | Dépôt Hugging Face privé | Trop gros pour GitHub, faits pour reprendre un entraînement |
 | Vraies réunions enregistrées | `data/private/`, **jamais dans Git, sur Hugging Face ni chez un gros modèle** | Données personnelles : stockage chez OVHcloud en France, avec l'accord des participants |
 | `.env` | Ta machine seulement | Contient tes clés |
 
@@ -175,10 +199,13 @@ Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--c
 
 - Une réunion écrite d'après son plan et relue par deux modèles coûte environ 0,001 $, soit 0,10 $ les 100 ; une question, dix fois moins. Le coût estimé s'affiche avant de lancer, le coût réel à la fin.
 - Au 30 novembre : 137 réunions sûres (dont 33 pour le test) et 139 questions sûres (dont 17 pour le test), plus 10 cas écrits à la main.
+- Le test rapide prend une à deux minutes sur un processeur, une fois les modèles téléchargés.
 
 ## Limites du prototype
 
+- 8 Go de mémoire GPU : les réunions inventées font de 300 à 1 000 mots. Une réunion réelle d'une heure demande la L40S 48 Go louée chez OVHcloud, et un compte rendu par tranches (US-36).
 - Données inventées seulement : le modèle apprend ce que le professeur sait écrire. Les vraies réunions viendront plus tard, avec accord écrit et noms masqués.
+- Qwen3-1.7B ne lit que du texte. Gemma 4 E2B et Qwen3.5 sont les candidats suivants : il suffit de changer le modèle de base dans la recette.
 
 ## Ajouter un poste
 
@@ -194,10 +221,13 @@ Le reste de l'atelier n'a rien à savoir du poste : il lit tout cela. Ajoute-le 
 
 | Message | Solution |
 | --- | --- |
+| `CUDA out of memory` | Ferme le navigateur et les jeux, branche le portable sur secteur, ou baisse la longueur maximale à 2048 dans la recette |
 | `Le pilote NVIDIA gère CUDA 12.x` | Mets à jour le pilote NVIDIA, puis relance l'installation (`install.bat` ou `./install.sh`) |
+| `HTTP 401` ou `403` sur Hugging Face | Le jeton n'a pas le droit d'écriture, ou tu n'es pas membre de l'organisation |
 | `HTTP 400` sur la passerelle | Le budget de la clé est épuisé : demande à Alexandre de le relever, ou passe par DeepInfra |
 | `HTTP 429` | Trop d'appels à la minute pour cette clé : baisse `--workers` |
 | `Passerelle injoignable` | Le réseau coupe la connexion à la passerelle : mets une clé DeepInfra dans `AI_API_KEY_TRAINING`, le kit passe alors par là |
+| Hugging Face lent ou injoignable | Un modèle déjà téléchargé se charge sans réseau ; pour le premier téléchargement, garde le VPN allumé jusqu'au bout |
 | La première commande met plusieurs minutes à démarrer | Windows analyse les fichiers tout juste installés ; ça n'arrive qu'une fois |
 | `prompt : l'app a changé son prompt` dans `run check` | Recopie le nouveau prompt dans le module du poste, puis refais écrire ou vérifie ses exemples |
 
