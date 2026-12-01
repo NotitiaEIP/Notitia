@@ -1,0 +1,64 @@
+/* The tokens of DESIGN.md, the same values as NotitiaTheme in the app. */
+:root {
+  color-scheme: light dark;
+
+  --background: #f3f2f7;
+  --surface: #ffffff;
+  --divider: #e5e3ea;
+  --outline: #8a8895;
+  --text: #121117;
+  --text-secondary: #5e5c69;
+  --text-tertiary: #6f6d7a;
+  --accent: #882dcd;
+  --on-accent: #ffffff;
+  --accent-content: #882dcd;
+  --accent-soft: rgb(136 45 205 / 10%);
+  --card-shadow: 0 1px 2px rgb(18 17 23 / 8%);
+
+  /* In rem, so the text follows the browser's size setting like sp follows the phone's. */
+  --display: 700 2.125rem / 2.5rem var(--font);
+  --title1: 700 1.75rem / 2.125rem var(--font);
+  --title2: 600 1.375rem / 1.75rem var(--font);
+  --title3: 600 1.125rem / 1.5rem var(--font);
+  --body: 400 1.0625rem / 1.625rem var(--font);
+  --callout: 400 0.9375rem / 1.375rem var(--font);
+  --label: 600 1rem / 1.25rem var(--font);
+  --caption: 400 0.8125rem / 1.125rem var(--font);
+  --font: "Schibsted Grotesk", system-ui, sans-serif;
+
+  --space-xxs: 2px;
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --space-xxxl: 48px;
+
+  --radius-badge: 8px;
+  --radius-field: 12px;
+  --radius-card: 16px;
+  --radius-full: 999px;
+
+  --content-max-width: 640px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --quick: 150ms;
+  --standard: 250ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b0a0f;
+    --surface: #1e1d25;
+    --divider: #2c2b36;
+    --outline: #6f6d7a;
+    --text: #f4f3f7;
+    --text-secondary: #a3a1ad;
+    --text-tertiary: #8c8a97;
+    --accent-content: #cb95f3;
+    --accent-soft: rgb(136 45 205 / 22%);
+    /* In dark, a higher surface is lighter: no shadow. */
+    --card-shadow: none;
+  }
+}

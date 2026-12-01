@@ -1,0 +1,26 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base>
+  <section class="hero">
+    <h1>Vos réunions, sans rien oublier</h1>
+    <p class="lead">
+      Notitia enregistre une réunion, la transcrit et en tire un compte rendu&nbsp;: décisions, actions
+      et responsables. Tout se passe sur votre téléphone.
+    </p>
+    <p class="note">La bêta arrive. Ce site se remplit avec elle.</p>
+  </section>
+</Base>
+
+<style>
+  .hero {
+    display: grid;
+    gap: var(--space-xl);
+  }
+
+  .note {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+</style>
