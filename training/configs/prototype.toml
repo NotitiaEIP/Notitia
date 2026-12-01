@@ -1,0 +1,51 @@
+# Prototype: one module for the jobs the app gives a model, sized for a laptop RTX 5070 (8 GB).
+
+[run]
+name = "notitia-proto"
+# One module learns every listed task: the app tells them apart by its own system prompt.
+tasks = ["minutes", "answer"]
+
+[model]
+base = "Qwen/Qwen3-1.7B"
+# A one-hour meeting does not fit in 8 GB: the generated meetings stay around 2,000 tokens.
+max_length = 3072
+
+[lora]
+r = 16
+alpha = 32
+dropout = 0.05
+
+[train]
+epochs = 2
+learning_rate = 2e-4
+batch_size = 1
+grad_accum = 8
+warmup_ratio = 0.05
+logging_steps = 5
+save_steps = 25
+seed = 42
+
+[data]
+test_ratio = 0.1
+
+[smoke]
+# Checks the whole pipeline in a few minutes, on any PC, even without a GPU, on the hand-written samples.
+base = "Qwen/Qwen3-0.6B"
+max_length = 2048
+max_steps = 3
+
+[evaluation]
+# The big models a trained module is held against: it is ready for the app only when it invents no more than they do.
+references = ["gateway:notitia-smart", "gateway:notitia-fast"]
+# Training ends with its marks and its report, unless the workshop is told otherwise.
+after_training = true
+
+[evaluation.sizes]
+# Billions of parameters of the gateway models, when their maker says it: DeepSeek V4 Flash does not.
+"gateway:notitia-fast" = 24.0
+
+[teacher]
+# The teacher writes the examples block by block; both models then read them again without the plan, as the app
+# would, and an example is sure only when they find what the plan says.
+model = "notitia-smart"
+verifier = "notitia-fast"
