@@ -112,19 +112,25 @@ enum TextCommand {
         case .strikethrough: #selector(BlockTextView.notitiaToggleStrikethrough(_:))
         case .code: #selector(BlockTextView.notitiaToggleCode(_:))
         }
-        NSApp.sendAction(selector, to: nil, from: nil)
+        NSApp.sendAction(selector, to: editorTarget, from: nil)
+    }
+
+    /// Le panneau « Mise en forme » est une fenêtre à part : sans cible, l'action n'atteindrait pas le texte
+    /// de la fenêtre principale. `nil` : la chaîne des répondeurs habituelle.
+    private static var editorTarget: BlockTextView? {
+        NSApp.mainWindow?.firstResponder as? BlockTextView
     }
 
     static func sendColor(_ color: NoteColor?) {
-        NSApp.sendAction(#selector(BlockTextView.notitiaSetColor(_:)), to: nil, from: ColorCommandSender(color: color))
+        NSApp.sendAction(#selector(BlockTextView.notitiaSetColor(_:)), to: editorTarget, from: ColorCommandSender(color: color))
     }
 
     static func sendHighlight(_ color: NoteColor?) {
-        NSApp.sendAction(#selector(BlockTextView.notitiaSetHighlight(_:)), to: nil, from: ColorCommandSender(color: color))
+        NSApp.sendAction(#selector(BlockTextView.notitiaSetHighlight(_:)), to: editorTarget, from: ColorCommandSender(color: color))
     }
 
     static func sendLink() {
-        NSApp.sendAction(#selector(BlockTextView.notitiaEditLink(_:)), to: nil, from: nil)
+        NSApp.sendAction(#selector(BlockTextView.notitiaEditLink(_:)), to: editorTarget, from: nil)
     }
 }
 

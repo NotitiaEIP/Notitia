@@ -25,7 +25,7 @@ partie 5 : les entretiens demandent un CR, pas un carnet de notes).
 | Sujet | Décision |
 |---|---|
 | Cible | **macOS 26 (Tahoe) minimum**, Xcode 26.3+, Swift 6.2 (package) / Swift 6 + `MainActor` par défaut (app) |
-| Identité | **« Natif Apple pur »** : couleur d'accent du système, SF Pro, SF Symbols, couleurs système, pas de couleur de marque ni d'emoji dans l'interface. Liquid Glass seulement pour les éléments flottants. Voir `macos/docs/DESIGN.md` |
+| Identité | **Maquette commune à toutes les apps** (décembre 2026) : un seul accent, le violet `Color.notitia` (#882DCD), puis des gris ; SF Pro, SF Symbols, pas d'emoji. Rouge seulement pour Arrêter et les suppressions, une couleur par personne seulement dans la transcription. Liquid Glass pour les éléments flottants. Voir `macos/docs/DESIGN.md` |
 | Éditeur | Éditeur **par blocs typés**, texte riche. Chaque bloc est un `NSTextView` (`BlockTextView`), pas un `TextEditor` (il faut intercepter Entrée, Retour arrière, Tab et les flèches) |
 | Données | SwiftData en local. Contenu d'une note = `NoteDocument` en **JSON versionné** (positions en UTF-16, styles et couleurs sémantiques) |
 | Confidentialité | **100 % hors ligne, RGPD dès la conception** : sandbox **sans** `com.apple.security.network.client`, audio chiffré (AES-GCM, clé dans le trousseau), consentement avant chaque enregistrement, export complet, effacement total. Voir `macos/docs/PRIVACY.md` |
@@ -70,7 +70,7 @@ dans `~/Library/Containers/com.notitia.Notitia/Data/tmp/`, utilisées pour `maco
   ancien chemin (le code a déménagé de `EIP/Notitia` vers `EIP/Notitia-macOS`, puis dans `Notitia/macos`).
   Supprime `macos/apple/NotitiaKit/.build` ou fais Clean Build Folder (⇧⌘K).
 - **Le tutoriel ne s'affiche que si la base est vide.** Pour revoir le premier lancement : Réglages ›
-  Confidentialité › « Effacer toutes mes données », ou le menu Aide › « Revoir le tutoriel ». Ne lance pas de
+  Mes données › « Effacer toutes mes données », ou le menu Aide › « Revoir le tutoriel ». Ne lance pas de
   tests manuels sur les **vraies** données (bundle `com.notitia.Notitia`, conteneur sandbox) : utilise
   `-NotitiaDemoMode YES`.
 - **Mise en page de l'éditeur** : la hauteur des blocs se mesure avec un `NSLayoutManager` séparé. Sinon on

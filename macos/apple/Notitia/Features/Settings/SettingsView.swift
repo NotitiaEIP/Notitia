@@ -8,8 +8,8 @@ struct SettingsView: View {
         TabView {
             Tab("Général", systemImage: "gearshape") { GeneralSettings() }
             Tab("Transcription", systemImage: "waveform") { TranscriptionSettings() }
-            Tab("Intelligence", systemImage: "sparkles") { IntelligenceSettings() }
-            Tab("Confidentialité", systemImage: "lock.shield") { PrivacySettings() }
+            Tab("Compte rendu", systemImage: "doc.text") { IntelligenceSettings() }
+            Tab("Mes données", systemImage: "lock") { PrivacySettings() }
         }
         .frame(width: 580)
         .scenePadding()
@@ -20,16 +20,17 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @AppStorage(Preferences.Keys.noteSortOrder) private var sortOrder = NoteSortOrder.modified
+    @AppStorage(Preferences.Keys.appearance) private var appearance = AppAppearance.system
 
     var body: some View {
         Form {
+            Picker("Apparence", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appearance) { appearance.apply() }
             Picker("Trier les notes par", selection: $sortOrder) {
                 ForEach(NoteSortOrder.allCases) { Text($0.label).tag($0) }
-            }
-            LabeledContent("Apparence") {
-                Text("Suit le réglage du système (clair ou sombre) et votre couleur d'accent.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
             }
             LabeledContent("Version") {
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
@@ -230,7 +231,7 @@ private struct PrivacySettings: View {
             Section {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Vos données restent sur ce Mac").font(.headline)
+                        Text("Tout reste sur ce Mac").font(.headline)
                         Text("Notes, transcriptions et enregistrements sont stockés uniquement dans le conteneur privé de Notitia. L'application n'a pas l'autorisation d'accéder à Internet : rien n'est envoyé, rien n'est collecté.")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

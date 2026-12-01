@@ -4,9 +4,8 @@ import SwiftUI
 
 /// Jetons de design de Notitia.
 ///
-/// Identité « Natif Apple » : pas de couleur de marque, on s'appuie sur la couleur
-/// d'accent choisie par l'utilisateur, les couleurs système (qui s'adaptent au mode sombre),
-/// SF Pro et SF Symbols. Voir docs/DESIGN.md.
+/// Un seul accent, le violet commun à toutes les apps Notitia, puis des gris et les couleurs système.
+/// SF Pro, SF Symbols et Liquid Glass pour ce qui flotte. Voir docs/DESIGN.md.
 enum Spacing {
     static let xxs: CGFloat = 2
     static let xs: CGFloat = 4
@@ -26,10 +25,33 @@ enum Radius {
 enum Metrics {
     /// Largeur de lecture confortable du contenu d'une note.
     static let readableWidth: CGFloat = 760
+    /// Largeur pendant un enregistrement : transcription en direct et notes côte à côte.
+    static let liveWidth: CGFloat = 1000
     /// Largeur d'un niveau d'indentation de bloc.
     static let indentWidth: CGFloat = 24
     /// Gouttière à gauche des blocs (poignée de déplacement).
     static let gutterWidth: CGFloat = 28
+}
+
+extension Color {
+    /// Violet de Notitia (#882DCD), le même sur toutes les plateformes. Plus clair en mode sombre pour rester lisible.
+    static let notitia = Color(nsColor: NSColor(name: "notitia") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.72, green: 0.50, blue: 0.93, alpha: 1)
+            : NSColor(srgbRed: 0x88 / 255, green: 0x2D / 255, blue: 0xCD / 255, alpha: 1)
+    })
+}
+
+/// Une couleur par personne, seulement dans la transcription : c'est la seule exception au violet.
+enum SpeakerPalette {
+    static let colors: [Color] = [.blue, .teal, .orange, .pink, .indigo, .brown]
+
+    /// « Locuteur 3 » prend toujours la même couleur, même renommé.
+    static func color(for speaker: String) -> Color {
+        let digits = speaker.reversed().prefix { $0.isNumber }.reversed()
+        let index = Int(String(digits)).map { $0 - 1 } ?? abs(speaker.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+        return colors[((index % colors.count) + colors.count) % colors.count]
+    }
 }
 
 extension NoteColor {

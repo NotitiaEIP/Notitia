@@ -6,9 +6,10 @@ import SwiftUI
 
 extension Workspace {
     /// Point d'entrée « Enregistrer » : crée la note si besoin, puis demande le consentement.
-    func beginRecording() {
+    /// `inNewNote` : le bouton de la barre latérale ouvre toujours une nouvelle réunion.
+    func beginRecording(inNewNote: Bool = false) {
         guard !services.recorder.isActive else { return }
-        if editor == nil || editor?.isReadOnly == true {
+        if inNewNote || editor == nil || editor?.isReadOnly == true {
             let title = "Réunion du " + Date.now.formatted(date: .abbreviated, time: .shortened)
             createNote(title: title)
         }
@@ -128,65 +129,121 @@ struct RecordingBar: View {
                 .opacity(pulse && recorder.state == .recording ? 0.35 : 1)
                 .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
                 .onAppear { pulse = true }
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text(recorder.state == .paused ? "En pause" : recorder.state == .finishing ? "Finalisation…" : "Enregistrement")
-                    .font(.callout.weight(.semibold))
-                Text(recorder.engineName)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+                .accessibilityHidden(true)
 
             Text(TranscriptSegment.formatTimestamp(recorder.elapsed))
-                .font(.system(.title3, design: .rounded).monospacedDigit())
-                .frame(minWidth: 64)
+                .font(.title2.weight(.semibold).monospacedDigit())
+                .frame(minWidth: 72, alignment: .leading)
+                .accessibilityLabel(recorder.state == .paused ? "En pause" : "Durée de l'enregistrement")
+                .accessibilityValue(TranscriptSegment.formatTimestamp(recorder.elapsed))
 
-            LevelMeter(level: recorder.level)
-                .frame(width: 70, height: 18)
+            LevelMeter(level: recorder.state == .recording ? recorder.level : 0)
+                .frame(width: 150, height: 28)
+
+            Text(recorder.state == .finishing ? "Finalisation…" : recorder.engineName)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Button {
                 recorder.togglePause()
             } label: {
-                Image(systemName: recorder.state == .paused ? "play.fill" : "pause.fill")
-                    .frame(width: 18)
+                Label(recorder.state == .paused ? "Reprendre" : "Pause",
+                      systemImage: recorder.state == .paused ? "play.fill" : "pause.fill")
             }
             .buttonStyle(.glass)
+            .controlSize(.large)
             .help(recorder.state == .paused ? "Reprendre (⇧⌘P)" : "Pause (⇧⌘P)")
             .disabled(recorder.state == .finishing || recorder.state == .starting)
 
+            // Le rouge est réservé à Arrêter : c'est la seule action qui met fin à la réunion.
             Button {
                 Task { await recorder.stop() }
             } label: {
                 Label("Arrêter", systemImage: "stop.fill")
             }
             .buttonStyle(.glassProminent)
+            .controlSize(.large)
             .tint(.red)
             .help("Arrêter et enregistrer (⇧⌘R)")
             .disabled(recorder.state == .finishing)
         }
-        .padding(.horizontal, Spacing.l)
+        .padding(.leading, Spacing.xl)
+        .padding(.trailing, Spacing.s)
         .padding(.vertical, Spacing.s)
         .glassEffect(.regular, in: Capsule())
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Enregistrement en cours")
+        .accessibilityLabel("Contrôles de l'enregistrement")
     }
 }
 
+/// Niveau du micro en barres violettes, plus hautes au centre.
 struct LevelMeter: View {
     let level: Float
-    private let bars = 12
+    private let bars = 24
 
     var body: some View {
-        HStack(alignment: .center, spacing: 2) {
+        HStack(alignment: .center, spacing: 3) {
             ForEach(0..<bars, id: \.self) { index in
-                let threshold = Float(index) / Float(bars)
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(level > threshold ? Color.primary.opacity(0.75) : Color.primary.opacity(0.12))
-                    .frame(width: 3, height: 4 + CGFloat(index % 4) * 3)
+                let shape = 0.35 + 0.65 * sin(Double(index + 1) / Double(bars + 1) * .pi)
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.notitia.opacity(level > 0 ? 1 : 0.3))
+                    .frame(width: 3)
+                    .frame(maxHeight: .infinity)
+                    .scaleEffect(y: max(0.15, CGFloat(shape) * CGFloat(min(level * 1.6, 1))), anchor: .center)
             }
         }
         .animation(.linear(duration: 0.08), value: level)
         .accessibilityHidden(true)
+    }
+}
+
+/// Lecture de l'audio sous la transcription : lecture, position, durée.
+struct AudioPlayerBar: View {
+    let recording: Recording
+    @Environment(AudioPlaybackController.self) private var player
+    /// Position pendant qu'on fait glisser le curseur ; la lecture ne repart qu'au relâchement.
+    @State private var scrub: Double?
+
+    private var isCurrent: Bool { player.recordingID == recording.uid }
+    private var position: Double { scrub ?? (isCurrent ? player.currentTime : 0) }
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            Button {
+                player.toggle(recording.uid)
+            } label: {
+                Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .tint(.notitia)
+            .accessibilityLabel(isCurrent && player.isPlaying ? "Mettre en pause" : "Écouter l'enregistrement")
+
+            Text(TranscriptSegment.formatTimestamp(position))
+                .font(.caption.monospacedDigit())
+
+            Slider(value: Binding(get: { position }, set: { scrub = $0 }), in: 0...max(recording.duration, 1),
+                   onEditingChanged: { editing in
+                       if !editing, let scrub {
+                           player.play(recording.uid, from: scrub)
+                           self.scrub = nil
+                       }
+                   })
+            .tint(.notitia)
+            .frame(width: 280)
+            .accessibilityLabel("Position dans l'audio")
+
+            Text(TranscriptSegment.formatTimestamp(recording.duration))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.leading, Spacing.s)
+        .padding(.trailing, Spacing.l)
+        .padding(.vertical, Spacing.s)
+        .glassEffect(.regular, in: Capsule())
     }
 }
 
@@ -195,6 +252,8 @@ struct LevelMeter: View {
 struct TranscriptBlockView: View {
     let block: Block
     let model: NoteEditorModel
+    /// Sans en-tête ni cadre : pendant l'enregistrement, la colonne a déjà son titre.
+    var isCompact = false
     @Environment(RecordingController.self) private var recorder
     @Environment(AudioPlaybackController.self) private var player
     @Environment(AppServices.self) private var services
@@ -206,9 +265,10 @@ struct TranscriptBlockView: View {
     @State private var speakerToRename: String?
     @State private var speakerName = ""
 
-    init(block: Block, model: NoteEditorModel) {
+    init(block: Block, model: NoteEditorModel, isCompact: Bool = false) {
         self.block = block
         self.model = model
+        self.isCompact = isCompact
         let uid = block.recordingID ?? UUID()
         _recordings = Query(filter: #Predicate<Recording> { $0.uid == uid })
     }
@@ -222,7 +282,7 @@ struct TranscriptBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            header
+            if !isCompact { header }
             if isLive, let error = recorder.transcriptionError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
@@ -256,9 +316,9 @@ struct TranscriptBlockView: View {
                 }
             }
         }
-        .padding(Spacing.l)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: Radius.l))
-        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(0.6)))
+        .padding(isCompact ? 0 : Spacing.l)
+        .background(isCompact ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.quaternary.opacity(0.35)), in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(isCompact ? 0 : 0.6)))
         .confirmationDialog("Supprimer l'audio de cet enregistrement ?", isPresented: $confirmDeleteAudio) {
             Button("Supprimer l'audio", role: .destructive) {
                 if let recording {
@@ -385,7 +445,9 @@ struct TranscriptBlockView: View {
                 Button {
                     beginRename(speaker)
                 } label: {
-                    Text(speakerNames[speaker] ?? speaker).bold()
+                    Text(speakerNames[speaker] ?? speaker)
+                        .bold()
+                        .foregroundStyle(SpeakerPalette.color(for: speaker))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRenameSpeakers)
@@ -393,6 +455,7 @@ struct TranscriptBlockView: View {
             }
 
             Text(segment.text)
+                .font(isCompact ? .system(size: 15) : .body)
                 .foregroundStyle(segment.isFinal ? .primary : .secondary)
                 .italic(!segment.isFinal)
                 .textSelection(.enabled)

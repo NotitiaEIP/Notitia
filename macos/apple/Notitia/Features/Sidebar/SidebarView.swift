@@ -16,17 +16,17 @@ struct SidebarView: View {
         let rootFolders = folders.filter { $0.parent == nil }
         List(selection: $workspace.sidebarSelection) {
             Section {
-                Label("Toutes les notes", systemImage: "note.text")
+                SidebarLabel("Notes", systemImage: "note.text", item: .allNotes)
                     .badge(activeNotes.count)
                     .tag(SidebarItem.allNotes)
-                Label("Épinglées", systemImage: "pin")
-                    .badge(activeNotes.filter(\.isPinned).count)
-                    .tag(SidebarItem.pinned)
-                Label("Récentes", systemImage: "clock")
-                    .tag(SidebarItem.recent)
-                Label("Enregistrements", systemImage: "waveform")
+                SidebarLabel("Réunions", systemImage: "waveform", item: .recordings)
                     .badge(activeNotes.filter(\.hasRecording).count)
                     .tag(SidebarItem.recordings)
+                SidebarLabel("Actions", systemImage: "checkmark.circle", item: .actions)
+                    .badge(openActionCount)
+                    .tag(SidebarItem.actions)
+                SidebarLabel("Demander à Notitia", systemImage: "sparkles", item: .ask)
+                    .tag(SidebarItem.ask)
             }
 
             Section {
@@ -54,11 +54,7 @@ struct SidebarView: View {
             if !tags.isEmpty {
                 Section("Tags") {
                     ForEach(tags) { tag in
-                        Label {
-                            Text(tag.name)
-                        } icon: {
-                            Image(systemName: "number").foregroundStyle(tag.color.color)
-                        }
+                        SidebarLabel(tag.name, systemImage: "number", item: .tag(tag.uid))
                         .badge(tag.notes.filter { !$0.isTrashed }.count)
                         .tag(SidebarItem.tag(tag.uid))
                         .contextMenu {
@@ -77,7 +73,7 @@ struct SidebarView: View {
             }
 
             Section {
-                Label("Corbeille", systemImage: "trash")
+                SidebarLabel("Corbeille", systemImage: "trash", item: .trash)
                     .badge(trashedNotes.count)
                     .tag(SidebarItem.trash)
                     .dropDestination(for: String.self) { items, _ in
@@ -93,15 +89,31 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .top) {
+            SidebarRecordButton()
+                .padding(.horizontal, Spacing.m)
+                .padding(.bottom, Spacing.s)
+        }
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Button {
-                    workspace.requestNewFolder(parent: workspace.currentFolder)
-                } label: {
-                    Label("Nouveau dossier", systemImage: "folder.badge.plus")
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Label("Tout reste sur ce Mac", systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button {
+                        workspace.requestNewFolder(parent: workspace.currentFolder)
+                    } label: {
+                        Label("Nouveau dossier", systemImage: "folder.badge.plus")
+                    }
+                    .help("Nouveau dossier (⇧⌘N)")
+                    Spacer()
+                    SettingsLink {
+                        Label("Réglages", systemImage: "gearshape")
+                    }
+                    .help("Réglages (⌘,)")
                 }
                 .buttonStyle(.borderless)
-                Spacer()
+                .labelStyle(.iconOnly)
             }
             .padding(Spacing.m)
         }
@@ -118,6 +130,80 @@ struct SidebarView: View {
     }
 }
 
+extension SidebarView {
+    /// Actions pas encore faites, dans toutes les notes (hors corbeille).
+    private var openActionCount: Int {
+        activeNotes.reduce(0) { count, note in
+            count + note.document.blocks.filter { $0.kind == .todo && !$0.isChecked && !$0.text.isEmpty }.count
+        }
+    }
+}
+
+/// Ligne de la barre latérale : icône grise, violette quand la ligne est choisie (maquette commune).
+struct SidebarLabel: View {
+    let title: String
+    let systemImage: String
+    let item: SidebarItem
+    @Environment(Workspace.self) private var workspace
+
+    init(_ title: String, systemImage: String, item: SidebarItem) {
+        self.title = title
+        self.systemImage = systemImage
+        self.item = item
+    }
+
+    var body: some View {
+        let isSelected = workspace.sidebarSelection == item
+        Label {
+            Text(title)
+                .fontWeight(isSelected ? .semibold : .regular)
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(isSelected ? AnyShapeStyle(Color.notitia) : AnyShapeStyle(.secondary))
+        }
+    }
+}
+
+/// En haut de la barre latérale : « Enregistrer une réunion », ou l'enregistrement en cours.
+struct SidebarRecordButton: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(RecordingController.self) private var recorder
+
+    var body: some View {
+        if recorder.isActive {
+            Button {
+                if let noteID = recorder.noteID { workspace.open(noteID: noteID) }
+            } label: {
+                HStack(spacing: Spacing.s) {
+                    Circle()
+                        .fill(recorder.state == .paused ? Color.orange : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(recorder.state == .paused ? "En pause" : "Enregistrement")
+                    Text(TranscriptSegment.formatTimestamp(recorder.elapsed)).monospacedDigit()
+                }
+                .font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .help("Revenir à la réunion en cours")
+        } else {
+            Button {
+                workspace.beginRecording(inNewNote: true)
+            } label: {
+                Label("Enregistrer une réunion", systemImage: "mic")
+                    .font(.callout.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .tint(.notitia)
+            .help("Enregistrer et transcrire une réunion (⇧⌘R)")
+            .disabled(recorder.state == .finishing)
+        }
+    }
+}
+
 struct FolderRow: View {
     let folder: Folder
     let onDelete: () -> Void
@@ -125,12 +211,7 @@ struct FolderRow: View {
     @State private var isTargeted = false
 
     var body: some View {
-        Label {
-            Text(folder.name)
-        } icon: {
-            Image(systemName: folder.symbolName)
-                .foregroundStyle(folder.color.color)
-        }
+        SidebarLabel(folder.name, systemImage: folder.symbolName, item: .folder(folder.uid))
         .badge(folder.notes.filter { !$0.isTrashed }.count)
         .draggable(DragPayload.folder(folder.uid)) {
             Label(folder.name, systemImage: folder.symbolName)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import NotitiaKit
 
@@ -11,6 +12,7 @@ enum Preferences {
         static let transcriptionEngine = "transcriptionEngine"
         static let aiService = "aiService"
         static let noteSortOrder = "noteSortOrder"
+        static let appearance = "appearance"
         /// Annoter les sons (rires, applaudissements) et le volume pendant l'enregistrement. Activé par défaut.
         static let annotateSounds = "annotateSounds"
         /// Analyser le ton des passages (texte seulement) après l'enregistrement. Désactivé par défaut (opt-in).
@@ -52,6 +54,35 @@ enum Preferences {
         ("de_DE", "Allemand"),
         ("zh_CN", "Chinois (mandarin)"),
     ]
+}
+
+/// Apparence choisie dans Réglages › Général : celle du système, claire ou sombre.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: String(localized: "Comme le système")
+        case .light: String(localized: "Claire")
+        case .dark: String(localized: "Sombre")
+        }
+    }
+
+    /// Appliquée à toute l'app, réglages compris ; `nil` suit le système.
+    @MainActor
+    func apply() {
+        NSApp.appearance = switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    static var current: AppAppearance {
+        UserDefaults.standard.string(forKey: Preferences.Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+    }
 }
 
 /// Ordre de tri de la liste des notes.

@@ -56,14 +56,17 @@ enum DebugSnapshots {
             // Transcription enrichie (annotations, ton), puis « Citer avec le contexte »
             if let editor = workspace.editor, let transcript = editor.blocks.first(where: { $0.kind == .transcript }),
                let recording = meeting.recordings.first {
+                editor.pane = .transcript
                 editor.scrollTarget = transcript.id
                 try? await Task.sleep(for: .seconds(1.5))
                 capture("2-transcript-light")
                 if let cited = recording.segments.dropFirst(3).first {
                     editor.insertQuote(recordingID: recording.uid, segmentID: cited.id, after: transcript.id)
+                    editor.pane = .note
                     try? await Task.sleep(for: .seconds(1.5))
                     capture("2-quote-light")
                 }
+                editor.pane = .note
             }
             workspace.editor?.run(.summary(focus: []))
             // Barre de génération, pendant le résumé.

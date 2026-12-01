@@ -1,22 +1,36 @@
-# Identité visuelle — « Natif Apple »
+# Identité visuelle — la maquette commune
 
 ## Intention
 
-L'ancienne identité (bleu nuit, rose et cyan néon, mascotte méduse, emojis) était jugée trop enfantine.
-La nouvelle est **sobre, sérieuse et discrète** : Notitia doit ressembler à une application
-qu'Apple aurait pu livrer avec macOS. Le contenu de l'utilisateur est la seule chose qui attire l'œil.
+En novembre 2026, l'équipe a dessiné une maquette par système (iOS, macOS, Android, Windows, Linux) avec la même
+base : un seul accent violet, les mêmes rubriques et la même façon d'ouvrir une réunion. L'app Mac la suit, dans
+le style de macOS 26 (Liquid Glass). Le contenu de l'utilisateur reste ce qui attire l'œil.
 
 ## Principes
 
-1. **Pas de couleur de marque.** L'accent est la couleur choisie par l'utilisateur dans Réglages Système.
-2. **Couleurs système uniquement** (`NoteColor` → `systemBlue`, `systemRed`…). Elles s'adaptent
-   automatiquement aux modes clair et sombre et au contraste renforcé.
+1. **Un seul accent, le violet** `Color.notitia` (#882DCD, plus clair en mode sombre), posé sur toute l'app par
+   `.tint`. Il sert à agir, à sélectionner et à signaler. Le reste est en gris et en couleurs système.
+2. **Deux exceptions** : le rouge pour Arrêter un enregistrement et pour supprimer, et une couleur par personne
+   dans la transcription (`SpeakerPalette`). Un retard ou une action faite se dit en violet, en gras ou en mots,
+   jamais avec une nouvelle couleur.
 3. **SF Pro et SF Symbols.** Aucune police ni icône tierce. Pas d'emoji dans l'interface.
-4. **Composants natifs d'abord** : `NavigationSplitView`, `List(.sidebar)`, `Form(.grouped)`, `.inspector`,
-   `ContentUnavailableView`, `Menu`, `ControlGroup`. Liquid Glass (`.glassEffect`, `.buttonStyle(.glass)`)
-   seulement pour les éléments flottants (barre d'enregistrement, contrôles de zoom).
-5. **La couleur a un sens** : dossier, tag, branche de carte mentale, surlignage choisi par l'utilisateur.
-   Jamais de couleur décorative.
+4. **Composants natifs d'abord** : `NavigationSplitView` à trois colonnes, `List(.sidebar)`, `Form(.grouped)`,
+   `.inspector`, `ContentUnavailableView`, `Menu`, `Picker(.segmented)`, scène `Settings`.
+5. **Liquid Glass pour ce qui flotte** : bouton « Enregistrer une réunion » (`.glassProminent`), barre
+   d'enregistrement, lecteur audio, barre de génération et champ de « Demander à Notitia » (`.glassEffect`), réunis
+   dans un `GlassEffectContainer`. La barre d'outils est en verre d'elle-même.
+
+## Écrans
+
+| Écran | Ce qu'on y voit |
+|---|---|
+| Barre latérale | « Enregistrer une réunion » en haut (l'enregistrement en cours à sa place), Notes, Réunions, Actions, Demander à Notitia, dossiers, tags, corbeille ; « Tout reste sur ce Mac » et les réglages en bas |
+| Notes | Liste groupée par jour (Aujourd'hui, Hier, Cette semaine, puis par mois), épinglées en tête |
+| Réunion | Onglets Note (modifiable, Résumer, Mise en forme, ajouter une action) et Transcription (verrouillée, lecteur en bas) |
+| Enregistrement | Transcription en direct à gauche, notes à droite, barre flottante en bas |
+| Actions | À faire puis faites, ou par réunion ; choisir une action ouvre sa note |
+| Demander à Notitia | Historique de la session au milieu, questions et passages cités à droite |
+| Réglages | Général, Transcription, Compte rendu, Mes données |
 
 ## Jetons (`apple/Notitia/DesignSystem/Theme.swift`)
 

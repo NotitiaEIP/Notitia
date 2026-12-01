@@ -21,10 +21,18 @@ struct NoteListView: View {
                     ForEach(pinned) { row(for: $0) }
                 }
             }
-            Section {
-                ForEach(others) { row(for: $0) }
-            } header: {
-                if !pinned.isEmpty { Text("Notes") }
+            if showsDateSections {
+                ForEach(NoteDateSection.grouped(others, date: sortDate)) { group in
+                    Section(group.section.title) {
+                        ForEach(group.items) { row(for: $0) }
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(others) { row(for: $0) }
+                } header: {
+                    if !pinned.isEmpty { Text("Notes") }
+                }
             }
         }
         .listStyle(.inset)
@@ -81,7 +89,16 @@ struct NoteListView: View {
     // MARK: Filtrage
 
     private var showsPinnedSection: Bool {
-        workspace.searchText.isEmpty && workspace.sidebarSelection != .trash && workspace.sidebarSelection != .pinned
+        workspace.searchText.isEmpty && workspace.sidebarSelection != .trash
+    }
+
+    /// « Aujourd'hui », « Hier »… quand la liste est triée par date.
+    private var showsDateSections: Bool {
+        showsPinnedSection && sortOrder != .title
+    }
+
+    private func sortDate(_ note: Note) -> Date {
+        sortOrder == .created ? note.createdAt : note.updatedAt
     }
 
     private var filteredNotes: [Note] {
@@ -97,11 +114,7 @@ struct NoteListView: View {
 
         let scoped: [Note]
         switch workspace.sidebarSelection ?? .allNotes {
-        case .allNotes: scoped = allNotes.filter { !$0.isTrashed }
-        case .pinned: scoped = allNotes.filter { !$0.isTrashed && $0.isPinned }
-        case .recent:
-            let limit = Calendar.current.date(byAdding: .day, value: -7, to: .now) ?? .now
-            scoped = allNotes.filter { !$0.isTrashed && $0.updatedAt >= limit }
+        case .allNotes, .actions, .ask: scoped = allNotes.filter { !$0.isTrashed }
         case .recordings: scoped = allNotes.filter { !$0.isTrashed && $0.hasRecording }
         case .folder(let uid):
             // Un dossier affiche aussi les notes de ses sous-dossiers.
@@ -124,10 +137,8 @@ struct NoteListView: View {
     private var title: String {
         if !workspace.searchText.isEmpty { return String(localized: "Recherche") }
         switch workspace.sidebarSelection ?? .allNotes {
-        case .allNotes: return String(localized: "Toutes les notes")
-        case .pinned: return String(localized: "Épinglées")
-        case .recent: return String(localized: "Récentes")
-        case .recordings: return String(localized: "Enregistrements")
+        case .allNotes, .actions, .ask: return String(localized: "Notes")
+        case .recordings: return String(localized: "Réunions")
         case .folder(let uid): return workspace.folder(uid)?.name ?? ""
         case .tag(let uid): return "#" + (workspace.tag(uid)?.name ?? "")
         case .trash: return String(localized: "Corbeille")
@@ -142,8 +153,8 @@ struct NoteListView: View {
             ContentUnavailableView("Corbeille vide", systemImage: "trash",
                                    description: Text("Les notes supprimées y restent 30 jours."))
         } else if workspace.sidebarSelection == .recordings {
-            ContentUnavailableView("Aucun enregistrement", systemImage: "waveform",
-                                   description: Text("Lancez un enregistrement avec ⇧⌘R."))
+            ContentUnavailableView("Aucune réunion", systemImage: "waveform",
+                                   description: Text("Enregistrez une réunion avec le bouton de la barre latérale ou ⇧⌘R."))
         } else {
             ContentUnavailableView {
                 Label("Aucune note", systemImage: "note.text")
@@ -206,37 +217,54 @@ struct NoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: Spacing.xs) {
+                if note.hasRecording {
+                    Image(systemName: "waveform")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.notitia)
+                        .accessibilityLabel("Réunion")
+                }
                 Text(note.displayTitle)
                     .font(.headline)
                     .lineLimit(1)
                 Spacer(minLength: Spacing.xs)
-                if note.hasRecording {
-                    Image(systemName: "waveform").font(.caption).foregroundStyle(.secondary)
-                }
                 if note.isPinned {
                     Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel("Épinglée")
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                Text(note.updatedAt.noteListFormatted)
-                    .foregroundStyle(.secondary)
+                Text(timeLabel)
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
                     .fixedSize()
                 Text(snippet ?? (note.preview.isEmpty ? String(localized: "Aucun contenu") : note.preview))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .font(.callout)
-            if showsFolder, let folder = note.folder {
-                Label {
-                    Text(folder.pathDescription)
-                } icon: {
-                    Image(systemName: folder.symbolName).foregroundStyle(folder.color.color)
+            HStack(spacing: Spacing.s) {
+                Text(note.hasRecording ? note.recordings.reduce(0) { $0 + $1.duration }.meetingDuration : String(localized: "Note écrite"))
+                if showsFolder, let folder = note.folder {
+                    Label {
+                        Text(folder.pathDescription)
+                    } icon: {
+                        Image(systemName: folder.symbolName)
+                    }
+                    .labelStyle(.titleAndIcon)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.vertical, Spacing.xs)
+    }
+
+    /// L'heure pour aujourd'hui et hier (la rubrique dit déjà le jour), la date sinon.
+    private var timeLabel: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(note.updatedAt) || calendar.isDateInYesterday(note.updatedAt) {
+            return note.updatedAt.formatted(date: .omitted, time: .shortened)
+        }
+        return note.updatedAt.noteListFormatted
     }
 }
