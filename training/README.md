@@ -20,32 +20,39 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 1. [Ce qui est en place](#ce-qui-est-en-place)
 2. [Les postes](#les-postes)
 3. [Installation, une fois par machine](#installation-une-fois-par-machine)
-4. [Les données](#les-données)
-5. [Les notes, les tests et le bulletin](#les-notes-les-tests-et-le-bulletin)
-6. [Les gros modèles](#les-gros-modèles)
-7. [Les commandes](#les-commandes)
-8. [La recette](#la-recette)
-9. [Passer un modèle à l'app](#passer-un-modèle-à-lapp)
-10. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
-11. [Ce qui va où](#ce-qui-va-où)
-12. [Ordres de grandeur](#ordres-de-grandeur)
-13. [Limites du prototype](#limites-du-prototype)
-14. [Ajouter un poste](#ajouter-un-poste)
-15. [Dépannage](#dépannage)
+4. [L'atelier](#latelier)
+5. [Le parcours, de A à Z](#le-parcours-de-a-à-z)
+6. [Les données](#les-données)
+7. [Les notes, les tests et le bulletin](#les-notes-les-tests-et-le-bulletin)
+8. [L'entraînement en direct](#lentraînement-en-direct)
+9. [Les gros modèles](#les-gros-modèles)
+10. [Les commandes](#les-commandes)
+11. [La recette](#la-recette)
+12. [Passer un modèle à l'app](#passer-un-modèle-à-lapp)
+13. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
+14. [Ce qui va où](#ce-qui-va-où)
+15. [Ordres de grandeur](#ordres-de-grandeur)
+16. [Limites du prototype](#limites-du-prototype)
+17. [Ajouter un poste](#ajouter-un-poste)
+18. [Dépannage](#dépannage)
 
 ## Ce qui est en place
 
+- **Un atelier dans le navigateur** (`atelier.bat` sous Windows, `atelier.sh` sous Linux) : toutes les étapes, de la donnée au module pour l'app, sans terminal. Chaque bouton affiche la commande qu'il lance.
 - **Des données sûres sans les écrire à la main** : le code tire le plan d'une réunion, un gros modèle l'écrit bloc par bloc, deux autres la relisent sans le plan. La bonne réponse est connue d'avance, dates comprises.
 - **Des données ciblées** : plus d'échéances floues, de volontaires sans prénom, de pièges d'un type, de questions sans réponse… pour l'entraînement ou pour le test seulement, avec le coût affiché avant de lancer.
 - **Des cas écrits à la main** que le générateur fabrique mal, jamais appris, toujours testés.
-- **Un entraînement LoRA multi-postes**, avec un point de sauvegarde toutes les 25 étapes, qui se reprend sur une autre machine.
+- **Un entraînement LoRA multi-postes**, suivi en direct : progression, temps restant, courbe d'erreur, mémoire de la carte.
+- **Un test automatique à la fin de l'entraînement** : le module, le modèle de base et les gros modèles sont notés sur les mêmes exemples, puis le bulletin s'écrit seul.
 - **Des notes sans juge** : ce que l'app afficherait, comparé à l'attendu, par le code. Aucun modèle ne donne son avis.
 - **Des tests de comportement** nommés (« N'invente aucune action : 13 / 14 »), critiques quand ils attrapent une invention.
-- **Les erreurs par type**, chacune avec le ciblage qui prépare les exemples pour la corriger.
-- **Un bulletin** : « Prêt pour l'app » ou « Pas encore prêt », et pourquoi, face aux gros modèles ; avec la taille du modèle et ses pires réponses.
+- **Les erreurs par type**, chacune avec un bouton « Cibler » qui prépare les exemples pour la corriger.
+- **Un bulletin** : « Prêt pour l'app » ou « Pas encore prêt », et pourquoi, face aux gros modèles ; avec la taille du modèle, ses pires réponses, et un export PDF.
 - **Un champion par poste**, qui ne change que si un module le bat de façon sûre.
 - **Un dossier pour l'app** (`run package`) et un faux serveur pour le build de test (`run serve`).
 - **Les vraies réunions protégées** : elles restent sur la machine et ne partent jamais vers un gros modèle en ligne.
+
+Ce qui a été vérifié et ce qui reste à faire : [`docs/atelier-suite.md`](docs/atelier-suite.md).
 
 ## Les postes
 
@@ -83,6 +90,41 @@ Prérequis :
    Sans Hugging Face, tout marche aussi : on se passe les points de sauvegarde par fichier.
 4. Lance `run check` : tout doit être `[OK]`, sauf la carte NVIDIA sur un PC qui n'en a pas.
 
+## L'atelier
+
+**Double-clique sur `atelier.bat`** (sous Linux : `./atelier.sh`) : il installe tout la première fois, vérifie la machine (`run check`), puis ouvre l'atelier dans le navigateur (`run studio`, sur http://127.0.0.1:8766). Garde sa fenêtre ouverte tant que tu t'en sers.
+
+Sur un serveur sans écran : `./atelier.sh --no-browser`, puis `ssh -L 8766:127.0.0.1:8766 <serveur>` depuis ton PC, et http://127.0.0.1:8766 dans ton navigateur.
+
+L'atelier ne fait rien d'autre que lancer les commandes de ce README : chaque bouton affiche la commande qu'il lance, et tout reste faisable au terminal ou sur un serveur loué. Il n'écoute que ce PC.
+
+| Page | Ce qu'on y fait |
+| --- | --- |
+| Accueil | Le parcours en quatre étapes (données, entraînement, notes, app), la prochaine chose à faire, l'état de chaque poste. La carte « Noter » mène au bulletin du meilleur module |
+| Données | **Nouvelles données** : nombre, ciblage, « pour l'entraînement » ou « pour le test seulement », coût estimé. Importer un exemple, relire (garder ou écarter) |
+| Entraîner | Régler une recette, lancer un entraînement et le **suivre en direct** ; avec « Tester à la fin », ses notes puis son bulletin s'enchaînent seuls. Préparer un module ou le brancher sur l'app de test |
+| Noter | Classer les modèles, lire les réponses ratées à côté de l'attendu. Onglet **Tests et erreurs** : les tests de comportement, les cas ratés et leur raison, les erreurs par type avec « Cibler ». Promouvoir un champion |
+| Bulletin | Prêt pour l'app ou pas, et pourquoi : notes face à la base et aux gros modèles, taille, tests, cas écrits à la main, erreurs à cibler, pires réponses. **Exporter en PDF** |
+| Essayer | Coller un texte et comparer les réponses des modèles |
+| Tâches | Ce qui tourne, son journal, la courbe d'un entraînement ; une étape qui attend la précédente y est marquée « Après l'étape d'avant » |
+
+Sur un PC sans carte NVIDIA, tout marche sauf le vrai entraînement : on y prépare les données, on y note (environ une minute par exemple pour le modèle local, quelques secondes pour les gros modèles) et on y essaie les modèles. Le « Test rapide » vérifie toute la chaîne avec un petit modèle, même sans carte.
+
+## Le parcours, de A à Z
+
+| Étape | Dans l'atelier | Au terminal |
+| --- | --- | --- |
+| 1. Avoir des données | Données → **Nouvelles données** | `run generate --task minutes --n 300`, puis `--task answer` |
+| 2. Relire les exemples douteux | Données → onglet « À relire » | – |
+| 3. Entraîner (PC avec RTX) | Entraîner → **Entraîner**, « Tester à la fin » coché | `run train` |
+| 4. Tester le module | s'enchaîne seul après l'entraînement | `run evaluate --model run --model base --references` |
+| 5. Lire son bulletin | s'ouvre seul à la fin ; ou Noter → **Bulletin** | `run bulletin --model run` |
+| 6. Corriger ses erreurs | Bulletin → **Cibler** sur une erreur, puis réentraîner | `run generate --task minutes --n 50 --focus dates`, puis `run train` |
+| 7. En faire le champion | Bulletin → **Promouvoir** | `run board --promote run` |
+| 8. Le passer à l'app | Entraîner → **Préparer** | `run package` |
+
+« Prêt pour l'app » et « champion » sont deux choses : le bulletin juge le module face aux gros modèles (n'invente-t-il pas plus qu'eux ?), la promotion le juge face au champion actuel (fait-il mieux, à coup sûr ?).
+
 ## Les données
 
 ### Comment un exemple est écrit
@@ -91,7 +133,7 @@ Les exemples sont inventés, mais leur bonne réponse est connue d'avance :
 
 1. **Le code tire un plan au sort** : qui décide quoi, qui confie quelle tâche à qui, quelle échéance est dite (« jeudi », « dans deux semaines »), quels pièges traversent la réunion (une idée refusée, une tâche déjà faite, un « il faudrait » que personne ne prend). La date de chaque échéance est calculée par le code, pas devinée par un modèle.
 2. **Le professeur écrit la réunion bloc par bloc**, un moment à la fois. Un bloc qui s'écarte de sa consigne est réécrit seul, et le code écrit lui-même l'ouverture et la fin : le professeur ne peut pas glisser un récapitulatif plein de nouvelles promesses.
-3. **Deux modèles relisent la réunion sans le plan**, avec le prompt de l'app. L'exemple n'est sûr que s'ils y retrouvent ce que le plan dit. Sinon il est gardé « à relire » : un humain tranche.
+3. **Deux modèles relisent la réunion sans le plan**, avec le prompt de l'app. L'exemple n'est sûr que s'ils y retrouvent ce que le plan dit. Sinon il attend dans la page Données qu'un humain tranche.
 
 Deux pièges viennent tout droit de l'app : elle ne sait pas qui parle, donc un « je m'en occupe » ne donne **aucun responsable** ; et elle attend une date `AAAA-MM-JJ`, que le modèle doit calculer à partir du jour de la réunion.
 
@@ -101,7 +143,7 @@ Chaque lancement prend une **graine neuve** : il apporte toujours des exemples n
 
 ### Les ciblages
 
-Un ciblage tire des plans riches en un genre de moment.
+Un ciblage tire des plans riches en un genre de moment. C'est ce que propose le bouton « Cibler » du bulletin, pour l'erreur qu'il corrige.
 
 | Ciblage (`--focus`) | Ce que contient chaque exemple | Corrige |
 | --- | --- | --- |
@@ -131,6 +173,8 @@ Par défaut, un exemple va d'un côté ou de l'autre selon son identifiant (10 %
 
 ### Ajouter des exemples venus d'ailleurs
 
+- **Dans l'atelier**, page Données → Importer : colle une transcription, avec sa référence si tu l'as.
+- **Depuis un autre outil** : `POST http://127.0.0.1:8766/api/add`, en-tête `X-Notitia: atelier`, corps `{"task": "minutes", "text": "...", "reference": "...", "origin": "team"}`.
 - **Sans référence**, l'exemple attend : `run label` la fait écrire par deux modèles, sûre quand ils s'accordent.
 
 Chaque exemple porte son origine : `synthetic` (inventé), `team` (écrit ou corrigé par l'équipe), `public` (corpus, avec sa licence) ou `consented` (vraie réunion, avec la référence de l'accord écrit). Une vraie réunion est rangée dans `data/private/`, hors de Git. **Elle ne part jamais vers un gros modèle** : ni pour écrire des questions, ni pour l'étiqueter, ni quand les gros modèles sont notés. Sa référence s'écrit à la main.
@@ -188,15 +232,30 @@ Le bulletin (`run bulletin --model run`, ou la page Bulletin) donne un verdict p
 
 - **Prêt pour l'app :** sur chaque test critique, le module ne se trompe pas plus souvent que le **meilleur** des gros modèles de repère sur ce même test, et le champion actuel n'est pas nettement devant lui (à 90 %).
 - **Pas encore prêt :** avec les tests en cause et leurs chiffres, par exemple « Une idée refusée n'est pas une décision : 1 cas raté sur 5 (meilleur gros modèle : 0 sur 5) ».
-- **Verdict impossible :** aucun gros modèle n'a de notes sur le même jeu de test, ou le module n'a été noté qu'avant les tests de comportement (« à renoter » : `run evaluate` le renote).
+- **Verdict impossible :** aucun gros modèle n'a de notes sur le même jeu de test, ou le module n'a été noté qu'avant les tests de comportement (« à renoter », avec le bouton qui le fait).
 
-Il montre aussi les notes face à la base et aux gros modèles, la taille (paramètres, poids du module, estimation en 4 bits pour un téléphone, vitesse sur cette machine), les tests, les cas écrits à la main, les erreurs par type avec leur ciblage, et les trois pires réponses à côté de l'attendu. Il s'écrit dans `reports/bulletin-<modèle>-<date>.md`.
+Il montre aussi les notes face à la base et aux gros modèles, la taille (paramètres, poids du module, estimation en 4 bits pour un téléphone, vitesse sur cette machine), les tests, les cas écrits à la main, les erreurs par type avec « Cibler », et les trois pires réponses à côté de l'attendu. Il s'écrit dans `reports/bulletin-<modèle>-<date>.md`, et s'exporte en PDF depuis l'atelier.
 
 Les gros modèles de repère sont dans la recette (`[evaluation] references`). `run evaluate --references` ne note que ceux qui n'ont pas encore de notes sur ce jeu : tant que le jeu de test ne change pas, leurs notes resservent sans nouvel appel.
 
 ### Le champion
 
 `run board --promote run` ne promeut un module que s'il est devant le champion à 90 % de chances au moins, sur les exemples que les deux ont passés. Un gros modèle en ligne sert de repère, jamais de champion. Le champion de chaque poste est noté dans `registry/champions.json`, dans Git.
+
+## L'entraînement en direct
+
+Pendant un entraînement lancé depuis l'atelier, la page Entraîner montre :
+
+- la progression (pourcentage, étape sur le total), le temps restant et l'heure de fin ;
+- la courbe d'erreur, qui doit descendre ;
+- la mémoire de la carte, le passage sur les données, le nombre d'exemples, et le coût si la recette donne `gpu_cost_per_hour` ;
+- les quatre étapes : préparer les données, entraîner, tester, écrire le bulletin ;
+- le journal, replié ;
+- si la carte manque de mémoire (« CUDA out of memory »), ce qu'il faut changer.
+
+Avec « Tester à la fin » (coché par défaut, `after_training` dans la recette), trois tâches s'enchaînent : l'entraînement, puis les notes du module, de la base et des gros modèles pas encore notés, puis le bulletin. Chacune attend la précédente et ne part que si elle a réussi ; sinon elle est arrêtée avec la raison « l'étape précédente n'a pas abouti ». À la fin, le bulletin s'ouvre seul si tu es sur la page Entraîner ou Tâches ; ailleurs, un message propose « Voir le bulletin ».
+
+Le « Test rapide » enchaîne de la même façon un entraînement de 3 étapes avec Qwen3-0.6B, puis ses notes sur les échantillons, sans gros modèle ni bulletin : il vérifie la chaîne en quelques minutes, même sans carte NVIDIA.
 
 ## Les gros modèles
 
@@ -217,6 +276,7 @@ Toutes se lancent dans un terminal ouvert dans le dossier `training/` (`.\run` d
 
 | Commande | Ce qu'elle fait | Où la lancer |
 | --- | --- | --- |
+| `run studio` | Ouvre l'atelier | Partout |
 | `run check` | Vérifie le GPU, les librairies, l'accès aux gros modèles, les prompts de l'app et les données | Partout |
 | `run generate --task minutes --n 300` | Fait écrire 300 nouvelles réunions et leur compte rendu | Partout |
 | `run generate --task answer --n 300` | Fait écrire 300 questions sur les réunions déjà là | Partout |
@@ -240,17 +300,17 @@ Chaque commande accepte `--help`. Un modèle se nomme partout de la même façon
 
 ## La recette
 
-Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--config` en choisit une autre.
+Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--config` en choisit une autre, et la page Entraîner en écrit de nouvelles.
 
 | Section | Ce qu'elle règle |
 | --- | --- |
-| `[run]` | Le nom de l'entraînement et les postes appris |
+| `[run]` | Le nom de l'entraînement et les postes appris ; facultatif, `gpu_cost_per_hour` pour afficher le coût pendant l'entraînement |
 | `[model]` | Le modèle de base et la longueur maximale d'un exemple |
 | `[lora]`, `[train]` | Le rang du module, les passages, le taux d'apprentissage, la fréquence des sauvegardes |
 | `[data]` | La part gardée pour le test (10 %) |
 | `[smoke]` | Le petit modèle du test rapide |
 | `[teacher]` | Le professeur et le relecteur |
-| `[evaluation]` | Les gros modèles de repère (`references`) |
+| `[evaluation]` | Les gros modèles de repère (`references`), le test à la fin de l'entraînement (`after_training`) |
 | `[evaluation.sizes]` | La taille des gros modèles, en milliards de paramètres, quand leur auteur la donne |
 
 ## Passer un modèle à l'app
@@ -277,7 +337,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 2. Il l'envoie par Drive ou WeTransfer.
 3. Le collègue lance `run unpack <fichier.zip>`. Il peut alors noter et essayer le module, ou lancer `run train --resume`.
 
-**Une seule personne entraîne à la fois sur un même entraînement**, sinon les points de sauvegarde s'écrasent. Pour tester une autre idée, crée une autre recette (et change le dépôt Hugging Face).
+**Une seule personne entraîne à la fois sur un même entraînement**, sinon les points de sauvegarde s'écrasent. Pour tester une autre idée, crée une autre recette dans la page Entraîner (et change le dépôt Hugging Face).
 
 ## Ce qui va où
 
@@ -285,7 +345,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 | --- | --- | --- |
 | Code, recettes, exemples inventés et cas écrits à la main (`data/<poste>/*.jsonl`), champions | Le repo Notitia, dossier `training/` | Petits fichiers texte, identiques pour tous |
 | Points de sauvegarde et modules LoRA | Dépôt Hugging Face privé | Trop gros pour GitHub, faits pour reprendre un entraînement |
-| Notes détaillées (`outputs/evals/`), bulletins et rapports (`reports/`), dossiers pour l'app | Ta machine | Se refabriquent à partir du reste |
+| Notes détaillées (`outputs/evals/`), bulletins et rapports (`reports/`), dossiers pour l'app, journaux des tâches | Ta machine | Se refabriquent à partir du reste |
 | Vraies réunions enregistrées | `data/private/`, **jamais dans Git, sur Hugging Face ni chez un gros modèle** | Données personnelles : stockage chez OVHcloud en France, avec l'accord des participants |
 | `.env` | Ta machine seulement | Contient tes clés |
 
@@ -301,7 +361,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 
 - 8 Go de mémoire GPU : les réunions inventées font de 300 à 1 000 mots. Une réunion réelle d'une heure demande la L40S 48 Go louée chez OVHcloud, et un compte rendu par tranches (US-36).
 - Données inventées seulement : le modèle apprend ce que le professeur sait écrire. Les vraies réunions viendront plus tard, avec accord écrit et noms masqués.
-- Les notes comparent les mots, pas le sens : une décision bien trouvée mais dite tout autrement peut compter comme oubliée et inventée à la fois. Lis les réponses ratées avant de conclure.
+- Les notes comparent les mots, pas le sens : une décision bien trouvée mais dite tout autrement peut compter comme oubliée et inventée à la fois. Lis les réponses ratées dans la page Noter avant de conclure.
 - Le contenu du résumé n'est pas noté, seulement sa langue : un résumé en anglais compte comme une faute de format. Les décisions, les actions, leurs responsables et leurs dates, eux, sont notés.
 - Certains tests de pièges n'ont encore que quelques cas : « peu de cas » le rappelle. `--for-test --focus pieges:<type>` en ajoute.
 - Qwen3-1.7B ne lit que du texte. Gemma 4 E2B et Qwen3.5 sont les candidats suivants : il suffit de changer le modèle de base dans la recette.
@@ -321,18 +381,19 @@ L'atelier, les notes et le bulletin n'ont rien à savoir du poste : ils lisent t
 
 | Message | Solution |
 | --- | --- |
-| `CUDA out of memory` | Ferme le navigateur et les jeux, branche le portable sur secteur, ou baisse la longueur maximale à 2048 dans la recette |
+| `CUDA out of memory` | L'atelier le signale sur la carte d'entraînement. Ferme le navigateur et les jeux, branche le portable sur secteur, ou baisse la longueur maximale à 2048 dans la recette |
 | `Le pilote NVIDIA gère CUDA 12.x` | Mets à jour le pilote NVIDIA, puis relance l'installation (`install.bat` ou `./install.sh`) |
 | `HTTP 401` ou `403` sur Hugging Face | Le jeton n'a pas le droit d'écriture, ou tu n'es pas membre de l'organisation |
 | `HTTP 400` sur la passerelle | Le budget de la clé est épuisé : demande à Alexandre de le relever, ou passe par DeepInfra |
 | `HTTP 429` | Trop d'appels à la minute pour cette clé : baisse `--workers` |
 | `Passerelle injoignable` | Le réseau coupe la connexion à la passerelle : mets une clé DeepInfra dans `AI_API_KEY_TRAINING`, le kit passe alors par là |
 | « Référence impossible » pendant `run evaluate` | Un gros modèle n'a pas répondu (clé, crédit, réseau) : les notes des autres sont gardées, relance `run evaluate --references` plus tard |
-| « Verdict impossible » dans le bulletin | Aucun gros modèle noté sur ce jeu de test, ou un module noté avant les tests : `run evaluate --references` |
+| « Verdict impossible » dans le bulletin | Aucun gros modèle noté sur ce jeu de test, ou un module noté avant les tests : bouton « Noter de nouveau », ou `run evaluate --references` |
+| « l'étape précédente n'a pas abouti » dans Tâches | L'entraînement ou les notes ont échoué : leur journal dit pourquoi |
 | Hugging Face lent ou injoignable | Un modèle déjà téléchargé se charge sans réseau ; pour le premier téléchargement, garde le VPN allumé jusqu'au bout |
 | La première commande met plusieurs minutes à démarrer | Windows analyse les fichiers tout juste installés ; ça n'arrive qu'une fois |
 | `prompt : l'app a changé son prompt` dans `run check` | Recopie le nouveau prompt dans le module du poste, puis refais écrire ou vérifie ses exemples |
 
 Les tests du kit, depuis `training/` : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .` (sous Linux : `.venv/bin/python`).
 
-Pour aller plus loin : la conception des tests et du bulletin ([`docs/conception/2026-11-27-tests-bulletin-design.md`](docs/conception/2026-11-27-tests-bulletin-design.md)), ses maquettes ([`docs/conception/2026-11-27-maquettes.html`](docs/conception/2026-11-27-maquettes.html)), et le plan d'implémentation ([`docs/plans/2026-11-27-tests-bulletin.md`](docs/plans/2026-11-27-tests-bulletin.md)).
+Pour aller plus loin : la conception des tests et du bulletin ([`docs/conception/2026-11-27-tests-bulletin-design.md`](docs/conception/2026-11-27-tests-bulletin-design.md)), ses maquettes ([`docs/conception/2026-11-27-maquettes.html`](docs/conception/2026-11-27-maquettes.html)), le plan d'implémentation ([`docs/plans/2026-11-27-tests-bulletin.md`](docs/plans/2026-11-27-tests-bulletin.md)), et l'état du travail ([`docs/atelier-suite.md`](docs/atelier-suite.md)).
