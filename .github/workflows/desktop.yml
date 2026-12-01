@@ -53,12 +53,20 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # whisper.cpp is compiled twice, for the tests and for the app, and again at each run: a fresh checkout dates its
+    # sources from now, so a cached build of it is never up to date.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v5
+
+      # Only what core/ggml/CMakeLists.txt builds, at the pinned commit: checkout's own submodules would bring it all.
+      - name: Fetch whisper.cpp
+        working-directory: .
+        shell: bash
+        run: bash core/ggml/fetch.sh
 
       # What Tauri and the microphone build against on Linux. Windows brings its own (WebView2, WASAPI).
       - name: Install the system libraries
@@ -139,12 +147,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v5
+
+      - name: Fetch whisper.cpp
+        working-directory: .
+        shell: bash
+        run: bash core/ggml/fetch.sh
 
       - name: Install the system libraries
         if: runner.os == 'Linux'

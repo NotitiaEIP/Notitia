@@ -610,6 +610,43 @@ mod tests {
         assert_eq!(file(&library), None, "no fault was counted");
     }
 
+    // Closing the app while its model hears: the call is stopped and waited for, and the next launch finds no call to
+    // judge, so a computer, which never says how its app last ended, counts no crash for it.
+    #[test]
+    fn a_close_during_a_call_of_a_model_of_the_core_counts_no_fault() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        drop(library);
+        let ((called, calling), (go, going)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        let fake = Fake::hearing(vec![Heard::Hold { called, go: going }]);
+        let path = model_file(folder.path(), "model.bin");
+        let (_session, pipeline, library) = launch(&folder, &fake, &path);
+        calling.recv().unwrap();
+        assert_eq!(file(&library).unwrap()["calling"]["type"], "hear", "written down while it hears");
+        let shared = pipeline.shared.clone();
+        // The model returns a while after the close stopped it: a close that did not wait for it would return first,
+        // the call still written down.
+        let returning = thread::spawn(move || {
+            while !lock(&shared.call).as_ref().is_some_and(|(_, stop)| stop.stopped()) {
+                thread::yield_now();
+            }
+            thread::sleep(std::time::Duration::from_millis(100));
+            go.send(()).unwrap();
+        });
+        drop(pipeline);
+        assert_eq!(file(&library), None, "a close is no crash");
+        returning.join().unwrap();
+        assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0), "nothing heard is kept");
+        drop(library);
+
+        let fake = Fake::new();
+        let (_, pipeline, library) = launch(&folder, &fake, &path);
+        pipeline.settled();
+        assert!(transcript(&library, &meeting)[0].text.is_some(), "heard at the next launch");
+        assert_eq!(file(&library), None);
+    }
+
     #[test]
     fn a_window_that_ended_the_app_twice_is_written_unheard_and_a_model_three_times_is_refused_for_good() {
         let folder = tempfile::tempdir().unwrap();

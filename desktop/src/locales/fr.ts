@@ -52,14 +52,16 @@ export const fr = {
     audioAbsent: "Cette réunion n’a plus d’audio.",
     audioErased: (day: string) => `Audio effacé le ${day}. La transcription et le compte rendu restent.`,
     writing: "Le compte rendu n’est pas encore écrit.",
+    writingAfterTranscript: "Le compte rendu sera écrit une fois la réunion transcrite.",
     writingNoEngine:
-      "Le compte rendu sera écrit dès qu’un moteur de rédaction sera disponible sur cet ordinateur. Aucun n’est installé pour l’instant.",
+      "La transcription est faite sur cet ordinateur. Le résumé, les décisions et les actions arriveront avec une prochaine version.",
     writingEngine: "Le compte rendu s’écrit sur cet ordinateur.",
     failed: "Le compte rendu n’a pas pu être écrit.",
     unavailable: "Cette réunion n’a pas de compte rendu.",
     rewrite: "Écrire le compte rendu",
     noTranscriptNoEngine:
-      "Aucune transcription : aucun moteur de transcription n’est installé sur cet ordinateur pour l’instant. L’audio est gardé, chiffré, et sera transcrit dès qu’un moteur arrivera.",
+      "Pas encore de transcription : le modèle de transcription n’est pas prêt sur cet ordinateur. L’audio est gardé, chiffré, et sera transcrit dès qu’il le sera.",
+    seeEngines: "Voir les moteurs",
     noTranscript: "La transcription n’est pas encore écrite.",
     transcribedUpTo: (done: string, total: string) => `Transcrit jusqu’à ${done} sur ${total}.`,
     silent: "Passage non transcrit",
@@ -122,7 +124,6 @@ export const fr = {
     microphoneDefault: "Micro par défaut du système",
     microphoneHelp: "Le micro n’est ouvert que pendant l’enregistrement, jamais en pause.",
     engines: "Moteurs",
-    enginesNone: "Aucun moteur de transcription ni de rédaction n’est installé pour l’instant.",
     enginesSpeech: "Transcription",
     enginesText: "Compte rendu",
     enginesLocal: "sur cet ordinateur",
@@ -137,6 +138,21 @@ export const fr = {
     eraseTitle: "Effacer toutes les réunions ?",
     eraseBody: "Tous les audios, transcriptions et comptes rendus seront supprimés de cet ordinateur, sans retour possible.",
     version: "Version",
+  },
+
+  // What the settings say of the model of transcription, one text for each reason the core gives.
+  model: {
+    missing:
+      "Le modèle de transcription n’est pas encore sur cet ordinateur. Les réunions s’enregistrent, et seront transcrites dès qu’il y sera.",
+    place: (file: string, size: string) => `Placez le fichier ${file} (${size}) dans ce dossier, puis réessayez :`,
+    unreadable: "Le fichier du modèle est abîmé, ou ce n’est pas un modèle Whisper. Remplacez-le, puis réessayez.",
+    failed: "Le modèle n’a pas pu être chargé, sans doute faute de mémoire. Fermez des applications, puis réessayez.",
+    crashed:
+      "Ce modèle a fermé Notitia plusieurs fois : il est mis de côté jusqu’à la prochaine mise à jour de l’application. Les réunions s’enregistrent toujours.",
+    unsupported:
+      "Le processeur de cet ordinateur n’a pas les instructions dont la transcription a besoin. Les réunions s’enregistrent, mais elles ne seront pas transcrites ici.",
+    none: "Aucun moteur de transcription n’est prêt pour l’instant.",
+    noWriter: "Aucun moteur de rédaction n’est installé pour l’instant : le compte rendu sera écrit dès qu’il y en aura un.",
   },
 
   open: {

@@ -44,6 +44,11 @@ export function duration(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
 }
 
+// "264 Mo": the size of a file, a megabyte being a million bytes, as the systems show it.
+export function size(bytes: number): string {
+  return new Intl.NumberFormat(t.locale, { style: "unit", unit: "megabyte", maximumFractionDigits: 0 }).format(bytes / 1_000_000);
+}
+
 // "01:02:03" or "02:03": a timer and a place in a transcript.
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

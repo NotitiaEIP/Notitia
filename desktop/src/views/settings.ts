@@ -1,8 +1,10 @@
 import type { App } from "../app";
 import { sheet } from "../dialog";
 import { h, replace } from "../dom";
+import { size } from "../format";
 import { icon } from "../icons";
 import { type Accent, type Sort, type Theme, accentColors, accents, sorts, themes } from "../prefs";
+import { canRetry, speechStatus } from "../state";
 import { type Language, languageNames, languages, t } from "../strings";
 import type { EngineName } from "../wire";
 import { linkDevicePanel } from "./linkDevice";
@@ -10,10 +12,8 @@ import { linkDevicePanel } from "./linkDevice";
 export type Tab = "general" | "recording" | "engines" | "privacy" | "devices";
 const tabs: Tab[] = ["general", "recording", "engines", "privacy", "devices"];
 
-function engineLines(label: string, engines: EngineName[]): HTMLElement[] {
-  return engines.map((engine) =>
-    h("li", {}, h("strong", {}, `${label} : ${engine.name}`), h("span", { class: engine.remote ? "tag warn" : "tag" }, engine.remote ? t.settingsView.enginesRemote : t.settingsView.enginesLocal)),
-  );
+function engineLine(engine: EngineName): HTMLElement {
+  return h("p", {}, h("strong", {}, engine.name), h("span", { class: engine.remote ? "tag warn" : "tag" }, engine.remote ? t.settingsView.enginesRemote : t.settingsView.enginesLocal));
 }
 
 function row(label: string, control: HTMLElement, help?: string): HTMLElement {
@@ -98,10 +98,41 @@ function recording(app: App): HTMLElement {
   );
 }
 
+// The engine that hears, or why the core uses none and what the user can do about it: the reason is the core's, the
+// window only words it.
+function transcription(app: App): HTMLElement {
+  const { engines: known, info } = app.store.state;
+  const status = speechStatus(known);
+  const title = h("h3", {}, t.settingsView.enginesSpeech);
+  if (status.kind === "ready") return h("div", { class: "engine-block" }, title, engineLine(status.engine));
+  // A reason a newer core gives, which this window does not know yet, is worded as no engine at all.
+  const said = status.kind === "none" ? t.model.none : (t.model[status.why] ?? t.model.none);
+  const where = status.kind === "refused" && status.why === "missing" ? info?.model : undefined;
+  const retry = h("button", { class: "button", type: "button" }, t.retry);
+  retry.addEventListener("click", () => {
+    retry.disabled = true;
+    // The core answers with the engines, which draw this panel again.
+    void app.retryModel().finally(() => (retry.disabled = false));
+  });
+  return h(
+    "div",
+    { class: "engine-block" },
+    title,
+    h("p", { class: !canRetry(status) && "warn-text" }, said),
+    where && h("p", {}, t.model.place(where.file, size(where.bytes))),
+    where && h("p", { class: "path" }, where.folder),
+    canRetry(status) && retry,
+  );
+}
+
 function engines(app: App): HTMLElement {
-  const { engines: known } = app.store.state;
-  const listed = [...engineLines(t.settingsView.enginesSpeech, known.speech), ...engineLines(t.settingsView.enginesText, known.text)];
-  return h("div", { class: "panel" }, listed.length > 0 ? h("ul", { class: "engines" }, ...listed) : h("p", { class: "muted" }, t.settingsView.enginesNone));
+  const [writer] = app.store.state.engines.text;
+  return h(
+    "div",
+    { class: "panel" },
+    transcription(app),
+    h("div", { class: "engine-block" }, h("h3", {}, t.settingsView.enginesText), writer ? engineLine(writer) : h("p", { class: "muted" }, t.model.noWriter)),
+  );
 }
 
 function privacy(app: App, close: () => void): HTMLElement {
@@ -148,7 +179,15 @@ export function openSettings(app: App, tab: Tab = "general"): void {
     h("div", { class: "settings-side" }, h("h2", { class: "sheet-title" }, t.settingsView.title), nav),
     h("div", { class: "settings-main" }, h("button", { class: "icon-button close", type: "button", "aria-label": t.close, onclick: () => opened.close() }, icon("close", 18)), body),
   );
-  const opened = sheet(t.settingsView.title, content, undefined, true);
+  // What the core says of its engines changes the panel that shows them, while the sheet is open.
+  const stop = app.store.subscribe((state, previous) => {
+    if (current !== "engines" || state.engines === previous.engines) return;
+    const focused = body.contains(document.activeElement);
+    draw();
+    // A keyboard user who pressed « Réessayer » keeps the focus on what took its place.
+    if (focused) (body.querySelector<HTMLElement>("button") ?? nav.querySelector<HTMLElement>(".selected"))?.focus();
+  });
+  const opened = sheet(t.settingsView.title, content, stop, true);
   draw();
 }
 

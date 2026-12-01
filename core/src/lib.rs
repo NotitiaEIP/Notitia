@@ -20,6 +20,8 @@ mod testing;
 // What an app calls: the phones through the bridge of ffi/, the computer directly. The modules stay open for the
 // measures of examples/, never for an app.
 pub use audio::AudioError;
+// The models every app offers by name, with the file each one is and its fingerprint.
+pub use engine::known;
 pub use engine::lent::{Lender, Offer};
 pub use library::LibraryError;
 pub use meeting::MeetingId;

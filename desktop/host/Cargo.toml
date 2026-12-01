@@ -5,8 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The core, called directly, without the bridge of the phones (docs/architecture/coeur-rust.md).
-notitia = { path = "../../core" }
+# The core, called directly, without the bridge of the phones (docs/architecture/coeur-rust.md), with Whisper in it: its
+# C++ needs CMake, a C++ compiler and `bash core/ggml/fetch.sh` run once (README.md).
+notitia = { path = "../../core", features = ["whisper"] }
 # The key is drawn and wiped as the core does it, with the same versions, so the tree holds them once.
 getrandom = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -212,6 +212,10 @@ export function createDemo(): Backend {
     tellOrganisation();
   }
 
+  function tellEngines() {
+    tell({ type: "engines", speech: [{ name: "démo", remote: false }], text: [{ name: "démo", remote: false }], embedding: [], refused: [] });
+  }
+
   function write(id: string) {
     const entry = stored.find((candidate) => candidate.meeting.id === id);
     if (!entry) return;
@@ -235,11 +239,16 @@ export function createDemo(): Backend {
 
     async open(onEvent): Promise<Info> {
       emit = onEvent;
-      tell({ type: "engines", speech: [{ name: "démo", remote: false }], text: [{ name: "démo", remote: false }], embedding: [] });
+      tellEngines();
       tell({ type: "listed", meetings: stored.map((entry) => entry.meeting) });
       tellOrganisation();
       tell({ type: "recorder", ...recorder });
-      return { version: "démo", directory: "(en mémoire)", key: "ready" };
+      return {
+        version: "démo",
+        directory: "(en mémoire)",
+        key: "ready",
+        model: { folder: "(en mémoire)/models", file: "ggml-small-q8_0.bin", bytes: 264_464_607 },
+      };
     },
 
     async organise(change: OrganisationChange): Promise<void> {
@@ -361,6 +370,10 @@ export function createDemo(): Backend {
 
     async microphones(): Promise<string[]> {
       return ["Microphone intégré (démo)", "Casque USB (démo)"];
+    },
+
+    async retryModel(): Promise<void> {
+      tellEngines();
     },
   };
 }

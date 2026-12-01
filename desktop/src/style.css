@@ -1052,10 +1052,12 @@ ol {
   font-size: 12px;
 }
 
-.engines {
+.engine-block {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  align-items: flex-start;
+  align-self: stretch;
+  gap: var(--space-s);
   font-size: 13px;
 }
 

@@ -31,6 +31,16 @@ describe("the examples of the core", () => {
     expect(state.keepAudio).toBe("month");
   });
 
+  it("tell why a model offered is not used, as the window keeps it", () => {
+    const [told] = fixture<{ events: CoreEvent[] }>("models").events;
+    expect(told && parseEvent(JSON.stringify(told))).toEqual(told);
+    const state = told ? reduce(initial, told) : initial;
+    expect(state.engines.refused).toEqual([
+      { name: "whisper-small-q5_1", why: "missing" },
+      { name: "qwen-1.5b", why: "unsupported" },
+    ]);
+  });
+
   it("show the minutes as the window reads them", () => {
     const events = fixture<CoreEvent[]>("events");
     const changed = events.find((event) => event.type === "changed");

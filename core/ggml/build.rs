@@ -14,7 +14,7 @@ fn main() {
     let os = target("OS");
     let whisper = Path::new("whisper.cpp");
     if !whisper.join("CMakeLists.txt").exists() {
-        panic!("core/ggml/whisper.cpp is empty: run ./notitia doctor, which fetches it");
+        panic!("core/ggml/whisper.cpp is empty: run `bash core/ggml/fetch.sh` from the repo, or ./notitia doctor");
     }
     for watched in [
         "build.rs",

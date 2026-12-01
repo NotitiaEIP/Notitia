@@ -95,6 +95,13 @@ async fn microphones(core: State<'_, Core>) -> Result<Vec<String>, String> {
     Ok(desktop(&core)?.microphones())
 }
 
+// Once the model is put in place by hand, or memory freed: the core looks at the models again.
+#[tauri::command]
+async fn model_retry(core: State<'_, Core>) -> Result<(), String> {
+    desktop(&core)?.retry();
+    Ok(())
+}
+
 pub fn run() {
     // First, so that a second launch ends before it opens anything.
     let built = tauri::Builder::default()
@@ -109,12 +116,15 @@ pub fn run() {
             core_sound,
             recording_start,
             recording_command,
-            microphones
+            microphones,
+            model_retry
         ]);
     let Ok(app) = built.build(tauri::generate_context!()) else {
         // The window cannot open: there is nothing left to show the reason in.
         return;
     };
+    #[cfg(unix)]
+    close_when_the_system_asks(app.handle());
     app.run(|app, event| {
         // The recorder writes what it heard when it is dropped: closing the app is not left to the process.
         if let RunEvent::Exit = event
@@ -124,6 +134,24 @@ pub fn run() {
             Desktop::close(opened);
         }
     });
+}
+
+// A logout or a shutdown ends the app with SIGTERM or SIGHUP, a terminal with SIGINT: the app then closes as its window
+// does, and the core stops its model rather than leave a call its guard would count as a crash at the next launch.
+// Windows says it with WM_ENDSESSION, which Tauri turns into RunEvent::Exit itself.
+#[cfg(unix)]
+fn close_when_the_system_asks(app: &AppHandle) {
+    use tokio::signal::unix::{SignalKind, signal};
+    for kind in [SignalKind::terminate(), SignalKind::hangup(), SignalKind::interrupt()] {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(mut asked) = signal(kind)
+                && asked.recv().await.is_some()
+            {
+                app.exit(0);
+            }
+        });
+    }
 }
 
 fn bring_to_front(app: &AppHandle) {
