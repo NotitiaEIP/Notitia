@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 28 novembre 2026, acceptée à la fusion de sa PR |
+| Modifiée | Le 1er décembre 2026 par T-116 (#305) : la clé d'un modèle garde le nom de son fichier, plus son dossier |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-83 (#248). Le moteur retenu est dans l'[ADR 0019](0019-whisper.md) |
@@ -27,7 +28,7 @@ Un modèle que le cœur fait tourner lui-même ne ressemble pas à un moteur pr�
    - **Refusée seule, et dite** : une entrée que cet appareil ne fait pas tourner. Ce n'est pas une faute : l'iPhone n'a pas whisper, un vieux téléphone n'a pas dotprod, et le texte attend T-105. Le reste de l'offre tient.
    - **Un chemin relatif ou introuvable** est `missing` à la vérification, jamais refusé à la lecture : « absolu » ne veut pas dire la même chose sous Windows, et le même témoin passe sur les trois systèmes.
 4. **Les refus sont dits avec les moteurs.** L'événement `engines` gagne `refused: [{"name","why"}]`, toujours écrit, où `why` vaut `unsupported`, `missing`, `unreadable`, `failed` ou `crashed`. Les trois premiers sont trouvés à l'offre, avant l'annonce : l'app connaît le refus dès son offre, pas à la première réunion. Un fichier qui passe `check` mais ne se charge pas est refusé au chargement, et l'annonce suit : `unreadable` si la bibliothèque ne le lit pas, `failed` si elle le lit sans pouvoir l'ouvrir, faute de mémoire le plus souvent. Les deux tiennent jusqu'à l'offre suivante, jamais une fenêtre : réessayer à chaque fenêtre relirait des centaines de mégaoctets pour rien. Un moteur refusé n'est plus choisi : le suivant de sa sorte prend le relais (la gateway en debug), ou il ne reste rien, et la carte dit « En attente d'un modèle ».
-5. **La clé d'un modèle** : le runtime, sa version, le build de l'app, le chemin, la taille et la date du fichier. Un fichier livré à nouveau, une bibliothèque ou une app mise à jour en donnent une autre, et effacent ce que la garde savait du précédent : un modèle refusé `crashed` est retenté après chaque mise à jour de l'app, la seule façon pour l'utilisateur de le récupérer sans réglage. Une clé lue dans un fichier `call` d'avant ce champ n'a pas de build, et ne ressemble à aucune nouvelle.
+5. **La clé d'un modèle** : le runtime, sa version, le build de l'app, le nom du fichier, sa taille et sa date. Un fichier livré à nouveau, une bibliothèque ou une app mise à jour en donnent une autre, et effacent ce que la garde savait du précédent : un modèle refusé `crashed` est retenté après chaque mise à jour de l'app, la seule façon pour l'utilisateur de le récupérer sans réglage. Le dossier n'en fait pas partie : une AppImage monte le modèle de son installateur dans un autre dossier à chaque lancement, et la garde y perdrait ce qu'elle sait, jusqu'à laisser un modèle fermer l'app à chaque ouverture. Une clé lue dans un fichier `call` d'avant le build ou le nom du fichier ne ressemble à aucune nouvelle.
 
 ### La mémoire
 

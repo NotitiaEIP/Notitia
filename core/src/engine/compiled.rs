@@ -103,7 +103,10 @@ pub struct Key {
     // Absent from a file written before it was part of the key: then like the key of no build that offers models now.
     #[serde(default)]
     build: String,
-    path: String,
+    // Its name, not its folder: an AppImage mounts the model the installer brought at another folder each launch, and
+    // the same file there is the same model. Absent from a file written before, as the build is.
+    #[serde(default)]
+    file: String,
     bytes: u64,
     modified_ns: u64,
 }
@@ -121,7 +124,7 @@ impl Key {
             runtime: runtime.name().into(),
             version: runtime.version().into(),
             build: build.into(),
-            path: path.to_str()?.into(),
+            file: path.file_name()?.to_str()?.into(),
             bytes: metadata.len(),
             modified_ns: u64::try_from(modified.as_nanos()).ok()?,
         })
@@ -481,6 +484,36 @@ mod tests {
         assert_eq!(updated.model().unwrap().refused(), None, "an app updated tries the same file again");
         assert!(compiled.speech("ear".into(), "llama", &good, "1").is_none(), "a runtime this core does not hold");
         assert_eq!(fake.loads.load(Ordering::SeqCst), 0, "nothing is read whole when offered");
+    }
+
+    #[test]
+    fn the_same_file_in_another_folder_is_the_same_model_and_another_name_is_not() {
+        let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let compiled = compiled(&Fake::new());
+        let key =
+            |path: &str| compiled.speech("ear".into(), "fake", path, "1").unwrap().model().unwrap().key().cloned();
+        let first = model_file(here.path(), "ear.bin");
+        // As an AppImage mounts it at each launch: the same bytes, written at the same time, in another folder.
+        let moved = model_file(there.path(), "ear.bin");
+        let renamed = model_file(there.path(), "other.bin");
+        let written = std::fs::metadata(&first).unwrap().modified().unwrap();
+        for copy in [&moved, &renamed] {
+            std::fs::File::options().write(true).open(copy).unwrap().set_modified(written).unwrap();
+        }
+        assert_eq!(key(&moved), key(&first));
+        assert_ne!(key(&renamed), key(&first));
+        compiled.crash(key(&first).unwrap());
+        let refused = compiled.speech("ear".into(), "fake", &moved, "1").unwrap().model().unwrap().refused();
+        assert_eq!(refused, Some(Refusal::Crashed), "what the guard knew follows the file");
+    }
+
+    #[test]
+    fn a_key_written_with_its_folder_still_reads_and_matches_no_new_one() {
+        let before = serde_json::json!({
+            "runtime": "fake", "version": "1", "build": "1", "path": "/models/ear.bin", "bytes": 5, "modifiedNs": 1,
+        });
+        let key: Key = serde_json::from_value(before).unwrap();
+        assert_eq!(key.file, "");
     }
 
     #[test]

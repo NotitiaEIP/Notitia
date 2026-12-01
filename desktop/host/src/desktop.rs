@@ -246,11 +246,18 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Desktop {
     // `root` holds everything the app keeps: the meetings of the core in `meetings/`, and the file of the organisation.
-    pub fn open(root: &Path, emit: Emit) -> Result<Self, Refusal> {
-        Self::open_with(root, &SystemVault, Box::new(SystemMic), emit)
+    // `bundled`: the folder of the models the installer brought.
+    pub fn open(root: &Path, bundled: Option<PathBuf>, emit: Emit) -> Result<Self, Refusal> {
+        Self::open_with(root, bundled, &SystemVault, Box::new(SystemMic), emit)
     }
 
-    pub fn open_with(root: &Path, vault: &dyn Vault, source: Box<dyn Source>, emit: Emit) -> Result<Self, Refusal> {
+    pub fn open_with(
+        root: &Path,
+        bundled: Option<PathBuf>,
+        vault: &dyn Vault,
+        source: Box<dyn Source>,
+        emit: Emit,
+    ) -> Result<Self, Refusal> {
         let directory = root.join("meetings");
         fs::create_dir_all(&directory).map_err(|_| Refusal::Unreadable)?;
         let lock = hold(root)?;
@@ -272,7 +279,7 @@ impl Desktop {
         // Without a key the core only reads: a change stays in memory, told as `unsaved`, and nothing is recorded
         // (docs/adr/0014-reunions-scellees.md, point 6).
         let session = Session::open(&directory, key, listener).map_err(Refusal::from)?;
-        let models = Models::new(root);
+        let models = Models::new(root, bundled);
         models.offer(&session);
         emit(held(&organisation).event());
         Ok(Self {
@@ -553,7 +560,7 @@ mod tests {
     }
 
     fn open_with_vault(folder: &Path, vault: &dyn Vault) -> Result<Desktop, Refusal> {
-        Desktop::open_with(folder, vault, Box::new(Fake(Arc::default())), Arc::new(|_| {}))
+        Desktop::open_with(folder, None, vault, Box::new(Fake(Arc::default())), Arc::new(|_| {}))
     }
 
     #[test]
@@ -593,7 +600,7 @@ mod tests {
         let told: Arc<Mutex<Vec<Value>>> = Arc::default();
         let into = told.clone();
         let emit: Emit = Arc::new(move |event| into.lock().unwrap().push(serde_json::from_str(&event).unwrap()));
-        let desktop = Desktop::open_with(folder.path(), vault, Box::new(Fake(mic.clone())), emit).unwrap();
+        let desktop = Desktop::open_with(folder.path(), None, vault, Box::new(Fake(mic.clone())), emit).unwrap();
         Opened { _folder: folder, desktop, told, mic }
     }
 

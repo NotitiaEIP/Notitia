@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 28 novembre 2026, acceptée à la fusion de sa PR |
+| Modifiée | Le 1er décembre 2026 par T-116 (#305) : les installateurs de l'ordinateur embarquent le modèle et ses licences, et l'app y lie la bibliothèque C de Visual C++ |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-83 (#248). Le contrat des modèles du cœur est dans l'[ADR 0018](0018-modeles-du-coeur.md). Ses mesures sont versées à T-06 (#23) |
@@ -34,7 +35,7 @@ L'ADR 0018 dit comment le cœur fait tourner un modèle. Reste à choisir lequel
    - **x86-64** : SSE4.2, AVX, AVX2, FMA, F16C, BMI2, et BMI1 et LZCNT que MSVC émet avec AVX2. AVX-512, AVX-VNNI et AMX sont coupés. Les PC depuis Haswell (2013) ;
    - un test refuse une instruction passée à CMake que `supported()` ne vérifie pas. Un processeur qui en manque refuse le modèle (`unsupported`, ADR 0018) au lieu de mourir sur une instruction inconnue.
 8. **Android : le NDK de `libs.versions.toml`, l'API 24 et libc++ en statique**, par le CMake et le Ninja du SDK, à la version que `libs.versions.toml` fixe (`android-cmake`). Sous Windows, CMake prendrait sinon Visual Studio, qui ne compile pas pour Android. Le niveau d'API vient de `minSdk`, par `cargo ndk -P`. ggml ne demande rien au-delà de l'API 24, et les bibliothèques restent alignées sur 16 Ko.
-9. **Windows : la bibliothèque C de Rust** (`MultiThreadedDLL`), pour qu'un seul tas serve aux deux. Windows sur ARM est hors périmètre.
+9. **Windows : la bibliothèque C de Rust**, pour qu'un seul tas serve aux deux : `MultiThreadedDLL`, ou `MultiThreaded` quand Rust la lie dans le programme (`crt-static`). L'app de l'ordinateur la lie ainsi (`desktop/.cargo/config.toml`), pour tourner sur un Windows où Visual C++ n'a jamais été installé, et la CI vérifie que son programme ne demande aucune de ses DLL. Windows sur ARM est hors périmètre.
 10. **Le sous-module est épinglé sur le commit de la version**, `core/ggml/whisper.cpp`, et n'est jamais récupéré en entier : `core/ggml/fetch.sh` n'en prend que ce que notre CMake compile (sources, en-têtes, CMake, licence), sans historique : 6,6 Mo en 7 s la première fois, rien ensuite. whisper.cpp porte un `AGENTS.md` et des fichiers de modèle de test, qui n'entrent jamais dans notre arbre (AGENTS.md). `./notitia` le récupère à chaque build, et ne fait rien s'il est là ; la CI aussi. Un test refuse une autre version que celle écrite dans `notitia-ggml`.
 11. **L'appel** : décodage glouton, sans contexte d'une fenêtre à l'autre, la langue donnée (`fr`), et la fin du texte précédent en invite (200 caractères, ADR 0012). Au plus « cœurs − 2 » fils, pour laisser l'enregistreur et l'écran respirer, et 4 au plus : sur le Pixel 10, 6 fils calculent 24 % plus lentement que 4.
 
@@ -43,12 +44,12 @@ L'ADR 0018 dit comment le cœur fait tourner un modèle. Reste à choisir lequel
 12. **Jamais dans le dépôt, jamais dans l'APK.**
     - **En développement**, sur Android : `adb push ggml-small-q8_0.bin /data/local/tmp/`, puis `adb shell run-as com.example.notitia sh -c 'mkdir -p files/models && cp /data/local/tmp/ggml-small-q8_0.bin files/models/'`. Le dossier `files/` est privé à l'app et hors de toute sauvegarde. L'app offre chaque modèle qu'elle connaît et qu'elle y trouve, le préféré d'abord (`CoreModels.android.kt`).
     - **En production**, sur Android : Play for On-device AI, qui pose le fichier et vérifie ce qu'il pose. Sur l'iPhone, Background Assets (AGENTS.md).
-    - **Sur l'ordinateur (T-109)** : l'app de Windows et de Linux offre chaque modèle connu qu'elle trouve dans le dossier `models/`, à côté des réunions et hors de tout profil itinérant (`%LOCALAPPDATA%\com.notitia.desktop\models`, `~/.local/share/com.notitia.desktop/models`), le préféré d'abord. Si elle n'en trouve aucun, elle offre le préféré quand même, pour que le cœur dise `missing` (ou `unsupported`) et que les réglages disent quoi faire (`desktop/host/src/models.rs`). Pas de téléchargement : l'app n'a aucun code réseau, et l'installateur embarquera le modèle, vérifié par son empreinte avant d'être empaqueté (T-116). Un dossier posé par l'administrateur (Intune) reste à faire.
+    - **Sur l'ordinateur** (T-109, T-116) : les installateurs de Windows et de Linux (NSIS, MSI, deb, rpm, AppImage) embarquent le modèle préféré à côté du programme. La CI le prend dans la release `models-v1` de ce dépôt, et refuse de l'empaqueter si sa taille ou son empreinte diffère de `known.rs` (`cargo run --example known -- check <fichier>`, dans `.github/workflows/desktop.yml`). L'app offre chaque modèle connu qu'elle trouve, le préféré d'abord : dans le dossier de l'installateur, sinon dans le dossier `models/` à côté des réunions et hors de tout profil itinérant (`%LOCALAPPDATA%\com.notitia.desktop\models`, `~/.local/share/com.notitia.desktop/models`), où on le pose à la main en développement. Si elle n'en trouve aucun, elle offre le préféré quand même, pour que le cœur dise `missing` (ou `unsupported`) et que les réglages disent quoi faire (`desktop/host/src/models.rs`). **Pas de téléchargement** : il ferait entrer dans l'app son premier code réseau, et un parc sans réseau s'installe avec le seul installateur. Un dossier posé par l'administrateur reste à faire (T-121, #323).
     - Les modèles mesurés viennent de `huggingface.co/ggerganov/whisper.cpp`. Leur liste, le préféré d'abord, avec leur taille et leur empreinte, vit dans le cœur (`core/src/engine/known.rs`), qui écrit leur entrée d'offre et vérifie un fichier en flux. Un test lancé à la main (`NOTITIA_MODELS=<dossier> cargo test known -- --ignored`) les relit sur les vrais fichiers :
       - `ggml-small-q8_0.bin`, 264 464 607 octets, SHA-256 `49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f` ;
       - `ggml-small-q5_1.bin`, 190 085 487 octets, SHA-256 `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb` ;
       - `ggml-large-v3-turbo-q5_0.bin`, 574 041 195 octets, SHA-256 `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2`.
-13. **Les licences** : whisper.cpp et ggml sont sous MIT (« The ggml authors »), les poids de Whisper sous MIT (OpenAI). Leurs avis doivent être livrés dans l'app : un écran des licences est proposé dans l'issue des réglages déjà prévue.
+13. **Les licences** : whisper.cpp et ggml sont sous MIT (« The ggml authors »), les poids de Whisper sous MIT (OpenAI). Leurs avis sont livrés avec l'app de l'ordinateur, dans son dossier `notices/` (T-116) ; un écran des licences est proposé dans l'issue des réglages déjà prévue.
 
 ## Options écartées
 
@@ -107,7 +108,7 @@ Une heure de ces phrases, par la vraie `Session`, s'entend en 34,2 min sur le Pi
 - 1,8 Mo de plus dans chaque bibliothèque Android, et du C++ à compiler : une minute de plus au premier build, CMake et un compilateur C++ sur la machine (`./notitia doctor` le dit).
 - Les jobs `core` de Windows et de macOS passent à 30 min, sans cache.
 - Android Studio seul ne récupère pas whisper.cpp : il le compile tel que la dernière commande `./notitia` l'a laissé. Après un déplacement de l'épingle, `./notitia` le remet à jour, et un test du cœur refuse une autre version.
-- Le modèle se livre à part : 264 Mo pour small q8_0.
+- Le modèle se livre à part sur le téléphone, et dans chaque installateur de l'ordinateur : 264 Mo pour small q8_0, avant compression.
 - Small se trompe d'un mot sur sept en français lu, plus en réunion.
 
 **Ce qui reste ouvert.**
@@ -116,6 +117,7 @@ Une heure de ces phrases, par la vraie `Session`, s'entend en 34,2 min sur le Pi
 - **small ou turbo sur le téléphone**, et le choix selon la mémoire de l'appareil : T-06.
 - **L'iPhone et le Mac** n'ont pas whisper dans leur build (`unsupported`) : Metal, et un Mac pour le tester.
 - **Le GPU** (Vulkan, Metal), et i8mm (15 % de plus sur le Pixel 10) ou AVX-512 choisis à l'exécution.
-- **La livraison par les stores**, et le modèle embarqué dans les installateurs de l'ordinateur (T-116).
-- **L'heure mesurée sous Windows** (T-109), en release et en mode avion, et la durée de la transcription d'une heure sur l'ordinateur, que la mesure sous Linux n'a pas relevée.
+- **La livraison par les stores** sur le téléphone.
+- **Un dossier de modèles posé par l'administrateur** sur l'ordinateur (T-121, #323), et **les PC sans AVX2** (T-119, #319).
+- **L'heure mesurée sous Windows** (T-118, #316), en release et en mode avion, l'installateur essayé sur un vrai PC Windows, et la durée de la transcription d'une heure sur l'ordinateur, que la mesure sous Linux n'a pas relevée.
 - **L'écran des licences**, dans l'issue des réglages.

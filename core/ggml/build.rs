@@ -108,8 +108,10 @@ fn main() {
             .define("ANDROID_STL", "c++_static");
     }
     if target("ENV") == "msvc" {
-        // The C runtime of Rust: two in one program would each keep their own heap.
-        cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+        // The C runtime of Rust: two in one program would each keep their own heap. Linked in, as the app of the
+        // computer asks (desktop/.cargo/config.toml), a Windows that never installed Visual C++ runs it all the same.
+        let linked_in = target("FEATURE").split(',').any(|feature| feature == "crt-static");
+        cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", if linked_in { "MultiThreaded" } else { "MultiThreadedDLL" });
     }
     let jobs = env::var("NUM_JOBS").ok().and_then(|jobs| jobs.parse::<usize>().ok()).unwrap_or(JOBS).min(JOBS);
     // SAFETY: a build script runs on one thread, and nothing reads the environment while it changes. The cmake crate
