@@ -6,6 +6,10 @@ COMMANDS = {
     "generate": "Fait écrire des exemples par le modèle professeur, relus sans leur plan par deux modèles",
     "label": "Fait écrire la référence des exemples venus d'ailleurs, sûre quand deux modèles s'accordent",
     "train": "Entraîne le module LoRA sur les fonctions de l'app, ou reprend un entraînement",
+    "evaluate": "Note des modèles sur les exemples gardés pour le test",
+    "board": "Affiche le classement, ou promeut un modèle champion d'une fonction",
+    "bulletin": "Dit si un modèle est prêt pour l'app, et pourquoi, face aux gros modèles",
+    "try": "Montre ce que des modèles répondent sur ton propre texte",
     "pack": "Met le dernier point de sauvegarde dans un .zip, pour le passer sans Hugging Face",
     "unpack": "Installe un .zip reçu d'un collègue, avant « run train --resume »",
 }

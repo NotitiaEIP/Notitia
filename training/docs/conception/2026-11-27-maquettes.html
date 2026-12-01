@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquettes de l'atelier</title>
+<style>
+  :root {
+    --background: #F3F2F7; --surface: #FFFFFF; --track: #EEEDF2; --divider: #E5E3EA; --outline: #8A8895;
+    --text: #121117; --secondary: #5E5C69; --tertiary: #6F6D7A;
+    --accent: #882DCD; --accent-content: #882DCD; --accent-soft: rgba(136, 45, 205, .10);
+    --red: #BF2D2A; --red-soft: rgba(191, 45, 42, .10); --green: #15724A; --green-soft: rgba(21, 114, 74, .08);
+    --amber: #A35200; --amber-soft: rgba(163, 82, 0, .10);
+    --font: "Schibsted Grotesk", system-ui, "Segoe UI", sans-serif; --mono: ui-monospace, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #0B0A0F; --surface: #16151C; --track: #1E1D25; --divider: #26252F; --outline: #6F6D7A;
+      --text: #F4F3F7; --secondary: #A3A1AD; --tertiary: #8C8A97;
+      --accent-content: #CB95F3; --accent-soft: rgba(136, 45, 205, .22);
+      --red: #FF5A52; --red-soft: rgba(255, 90, 82, .16); --green: #3DD68C; --green-soft: rgba(61, 214, 140, .14);
+      --amber: #FFB224; --amber-soft: rgba(255, 178, 36, .14);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--background); color: var(--text); font: 400 15px/22px var(--font); }
+  .intro { max-width: 1180px; margin: 0 auto; padding: 32px 24px 0; }
+  .intro h1 { margin: 0; font: 700 26px/32px var(--font); }
+  .intro p { margin: 6px 0 0; color: var(--secondary); }
+  .screen { max-width: 1180px; margin: 28px auto 48px; padding: 0 24px; }
+  .screen > .label-top { font: 600 12px/16px var(--font); color: var(--accent-content); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
+  .frame { border: 1px solid var(--divider); border-radius: 20px; background: var(--background); padding: 32px 36px 40px; box-shadow: 0 8px 30px rgba(0,0,0,.06); }
+  h2 { margin: 0; font: 700 30px/36px var(--font); letter-spacing: -.02em; }
+  h3 { margin: 0; font: 600 17px/24px var(--font); }
+  .sub { color: var(--secondary); margin-top: 4px; }
+  .tertiary { color: var(--tertiary); font-size: 13px; line-height: 18px; }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .spread { justify-content: space-between; }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+  .grid { display: grid; gap: 14px; }
+  .g2 { grid-template-columns: 1.5fr 1fr; } .g3 { grid-template-columns: repeat(3, 1fr); } .g4 { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--surface); border: 1px solid var(--divider); border-radius: 16px; padding: 20px; }
+  .badge { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 8px; background: var(--track); color: var(--secondary); font: 600 12px/16px var(--font); white-space: nowrap; }
+  .good { background: var(--green-soft); color: var(--green); } .bad { background: var(--red-soft); color: var(--red); }
+  .warn { background: var(--amber-soft); color: var(--amber); } .acc { background: var(--accent-soft); color: var(--accent-content); }
+  .button { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--accent-soft); color: var(--accent-content); font: 600 14px/18px var(--font); border: 0; }
+  .button.main { background: var(--accent); color: #fff; } .button.plain { background: none; } .button.danger { background: var(--red-soft); color: var(--red); }
+  .button[disabled] { opacity: .4; }
+  .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; } .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .big { font: 700 40px/44px var(--font); letter-spacing: -.03em; font-feature-settings: "tnum"; }
+  .big small { font: 600 15px/20px var(--font); color: var(--tertiary); letter-spacing: 0; }
+  .facts { display: flex; gap: 28px; flex-wrap: wrap; }
+  .facts b { display: block; font: 600 20px/26px var(--font); font-feature-settings: "tnum"; }
+  .facts span { font-size: 12px; color: var(--tertiary); }
+  .steps { display: flex; flex-direction: column; gap: 0; }
+  .step { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--divider); }
+  .step:first-child { border-top: 0; }
+  .dot { flex: none; width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; font: 600 12px var(--font); background: var(--track); color: var(--tertiary); }
+  .dot.done { background: var(--green-soft); color: var(--green); } .dot.now { background: var(--accent); color: #fff; }
+  .curve { width: 100%; height: 150px; }
+  .curve path.line { fill: none; stroke: var(--accent-content); stroke-width: 2.5; stroke-linejoin: round; }
+  .curve path.area { fill: var(--accent-soft); stroke: none; }
+  .curve line { stroke: var(--divider); }
+  .curve text { fill: var(--tertiary); font: 11px var(--font); }
+  pre { margin: 0; padding: 12px; border-radius: 12px; background: var(--track); font: 12px/19px var(--mono); color: var(--secondary); white-space: pre-wrap; }
+  .verdict { display: flex; gap: 16px; align-items: center; padding: 18px 22px; border-radius: 16px; background: var(--red-soft); }
+  .verdict strong { display: block; font: 700 20px/26px var(--font); color: var(--red); }
+  .verdict span { color: var(--text); }
+  .cmp { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .cmp div { display: grid; grid-template-columns: 120px 1fr 44px; gap: 10px; align-items: center; font-size: 13px; }
+  .cmp em { font-style: normal; text-align: right; font-feature-settings: "tnum"; color: var(--secondary); }
+  .cmp .me em { color: var(--text); font-weight: 700; }
+  .cmp .me .bar i { background: var(--accent); } .cmp .bar i { background: var(--outline); }
+  .test { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--divider); }
+  .test:first-of-type { border-top: 0; }
+  .ok { color: var(--green); font-weight: 700; } .ko { color: var(--red); font-weight: 700; }
+  .cat { display: grid; grid-template-columns: 180px 1fr 30px auto; gap: 12px; align-items: center; padding: 8px 0; }
+  .cat .bar i { background: var(--amber); }
+  .note { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 13px; color: var(--secondary); }
+  .caption { margin-top: 14px; padding: 14px 16px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 12px 12px 0; color: var(--secondary); font-size: 14px; }
+  .caption b { color: var(--text); }
+</style>
+</head>
+<body>
+
+<div class="intro">
+  <h1>Maquettes : de l'entraînement au bulletin</h1>
+  <p>Deux écrans de l'atelier, avec des chiffres d'exemple (le module « notitia-v1 » n'existe pas encore).</p>
+</div>
+
+<!-- ================= ÉCRAN 1 ================= -->
+<section class="screen">
+  <div class="label-top">Écran 1 · Entraîner, pendant l'entraînement</div>
+  <div class="frame stack">
+    <div class="row spread">
+      <div><h2>notitia-v1</h2><div class="sub">Compte rendu + Réponse avec sources · Qwen3-1.7B · L40S 48 Go</div></div>
+      <div class="row"><span class="badge acc">En cours</span><button class="button danger">Arrêter</button></div>
+    </div>
+
+    <div class="grid g2">
+      <div class="card stack">
+        <div class="row spread">
+          <div class="big">62 %<small> · étape 112 / 180</small></div>
+          <div class="tertiary" style="text-align:right">Encore ≈ 18 min<br>Fin vers 15 h 40</div>
+        </div>
+        <div class="bar"><i style="width:62%"></i></div>
+        <div>
+          <div class="row spread"><h3>Erreur d'entraînement</h3><span class="tertiary">plus bas = mieux</span></div>
+          <svg class="curve" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="L'erreur descend de 1,9 à 0,62">
+            <line x1="0" y1="140" x2="600" y2="140"/><line x1="0" y1="75" x2="600" y2="75"/><line x1="0" y1="10" x2="600" y2="10"/>
+            <path class="area" d="M0,14 C40,30 70,62 110,78 S200,98 250,104 S330,112 372,114 L372,140 L0,140 Z"/>
+            <path class="line" d="M0,14 C40,30 70,62 110,78 S200,98 250,104 S330,112 372,114"/>
+            <text x="4" y="24">1,9</text><text x="378" y="118">0,62</text>
+          </svg>
+        </div>
+        <div class="facts">
+          <div><b>31 / 48 Go</b><span>mémoire de la carte</span></div>
+          <div><b>2 / 2</b><span>passage sur les données</span></div>
+          <div><b>226</b><span>exemples appris</span></div>
+          <div><b>0,9 €</b><span>coût jusqu'ici</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Ce qui va se passer</h3>
+        <div class="steps" style="margin-top:8px">
+          <div class="step"><span class="dot done">✓</span><div><div>Préparer les données</div><div class="tertiary">226 exemples sûrs, 28 gardés pour le test</div></div></div>
+          <div class="step"><span class="dot now">2</span><div><div>Entraîner le module</div><div class="tertiary">sauvegarde toutes les 25 étapes</div></div></div>
+          <div class="step"><span class="dot">3</span><div><div>Le tester tout seul</div><div class="tertiary">notes et tests de comportement, contre la base et DeepSeek</div></div></div>
+          <div class="step"><span class="dot">4</span><div><div>Écrire son bulletin</div><div class="tertiary">prêt ou pas prêt, et pourquoi</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <details class="card"><summary style="cursor:pointer;font-weight:600">Journal</summary>
+      <pre style="margin-top:12px">étape 110 · erreur 0,64 · taux 1,1e-4
+étape 111 · erreur 0,63
+étape 112 · erreur 0,62 · sauvegarde dans 13 étapes</pre>
+    </details>
+    <div class="caption"><b>L'idée :</b> on lance une fois, et les étapes 3 et 4 s'enchaînent seules à la fin. Pas besoin de revenir cliquer sur « Noter ».</div>
+  </div>
+</section>
+
+<!-- ================= ÉCRAN 2 ================= -->
+<section class="screen">
+  <div class="label-top">Écran 2 · Bulletin du module, ouvert à la fin</div>
+  <div class="frame stack">
+    <div class="row spread">
+      <div><h2>Bulletin de notitia-v1</h2><div class="sub">Testé le 27/11 sur 28 exemples jamais vus · 1,7 Md de paramètres · ≈ 1,1 Go en 4 bits</div></div>
+      <div class="row"><button class="button" disabled>Promouvoir</button><button class="button">Exporter en PDF</button></div>
+    </div>
+
+    <div class="verdict">
+      <div>
+        <strong>Pas encore prêt</strong>
+        <span>Il invente encore une action dans 2 réunions sur 11, et une date pour « dès que possible ». C'est la règle n° 1 : rien d'inventé.</span>
+      </div>
+    </div>
+
+    <div class="grid g3">
+      <div class="card">
+        <h3>Compte rendu</h3>
+        <div class="cmp">
+          <div class="me"><span>notitia-v1</span><span class="bar"><i style="width:64%"></i></span><em>64</em></div>
+          <div><span>Qwen3 seul</span><span class="bar"><i style="width:39%"></i></span><em>39</em></div>
+          <div><span>DeepSeek</span><span class="bar"><i style="width:59%"></i></span><em>59</em></div>
+          <div><span>Mistral 24B</span><span class="bar"><i style="width:71%"></i></span><em>71</em></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Réponse avec sources</h3>
+        <div class="cmp">
+          <div class="me"><span>notitia-v1</span><span class="bar"><i style="width:91%"></i></span><em>91</em></div>
+          <div><span>Qwen3 seul</span><span class="bar"><i style="width:85%"></i></span><em>85</em></div>
+          <div><span>DeepSeek</span><span class="bar"><i style="width:85%"></i></span><em>85</em></div>
+          <div><span>Mistral 24B</span><span class="bar"><i style="width:98%"></i></span><em>98</em></div>
+        </div>
+      </div>
+      <div class="card stack" style="gap:10px">
+        <h3>Taille</h3>
+        <div class="facts">
+          <div><b>1,7 Md</b><span>paramètres</span></div>
+          <div><b>35 Mo</b><span>le module</span></div>
+          <div><b>≈ 1,1 Go</b><span>en 4 bits</span></div>
+        </div>
+        <div class="note">Mistral fait 24 Md : 14 fois plus gros, pour 7 points de plus.</div>
+      </div>
+    </div>
+
+    <div class="grid" style="grid-template-columns:1.2fr 1fr">
+      <div class="card">
+        <div class="row spread"><h3>Tests de comportement</h3><span class="badge warn">13 / 16 réussis</span></div>
+        <div style="margin-top:8px">
+          <div class="test"><span class="ko">✗</span><span>N'invente aucune action</span><span class="badge bad">critique</span><span class="tertiary">9 / 11</span></div>
+          <div class="test"><span class="ko">✗</span><span>« Dès que possible » ne donne pas de date</span><span class="badge bad">critique</span><span class="tertiary">4 / 6</span></div>
+          <div class="test"><span class="ok">✓</span><span>Un volontaire anonyme n'a pas de responsable</span><span class="badge bad">critique</span><span class="tertiary">9 / 9</span></div>
+          <div class="test"><span class="ok">✓</span><span>Se tait quand les passages ne répondent pas</span><span class="badge bad">critique</span><span class="tertiary">5 / 5</span></div>
+          <div class="test"><span class="ok">✓</span><span>Une idée refusée n'est pas une décision</span><span class="badge">normal</span><span class="tertiary">4 / 4</span></div>
+          <div class="test"><span class="ko">✗</span><span>« Jeudi prochain » donne la bonne date</span><span class="badge">normal</span><span class="tertiary">5 / 12</span></div>
+          <div class="test"><span class="ok">✓</span><span>Le résumé est en français</span><span class="badge">normal</span><span class="tertiary">11 / 11</span></div>
+          <div class="tertiary" style="margin-top:8px">… 9 autres réussis</div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Ses erreurs, par type</h3>
+        <div style="margin-top:8px">
+          <div class="cat"><span>Dates mal calculées</span><span class="bar"><i style="width:100%"></i></span><span class="tertiary">7</span><button class="button plain">Cibler</button></div>
+          <div class="cat"><span>Actions inventées</span><span class="bar"><i style="width:30%"></i></span><span class="tertiary">2</span><button class="button plain">Cibler</button></div>
+          <div class="cat"><span>Dates inventées</span><span class="bar"><i style="width:30%"></i></span><span class="tertiary">2</span><button class="button plain">Cibler</button></div>
+          <div class="cat"><span>Décisions oubliées</span><span class="bar"><i style="width:15%"></i></span><span class="tertiary">1</span><button class="button plain">Cibler</button></div>
+        </div>
+        <div class="note">« Cibler » fait écrire 50 réunions centrées sur ce type d'erreur, puis propose de réentraîner.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row spread"><h3>Ses 3 pires réponses</h3><span class="tertiary">attendu à gauche, écrit par le module à droite</span></div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px">
+        <pre>DECISION: Le budget du salon est fixé à 2 000 €.
+ACTION: Réserver le stand | Karim | 2026-11-20</pre>
+        <pre>DECISION: Le budget du salon est fixé à 2 000 €.
+ACTION: Réserver le stand | Karim | 2026-11-21
+<span style="color:var(--red)">ACTION: Contacter l'imprimeur | Sophie | -</span></pre>
+      </div>
+    </div>
+    <div class="caption"><b>L'idée :</b> le verdict d'abord, en une phrase. Ensuite, la comparaison avec la base et les gros modèles, la taille, les tests, et les erreurs avec un bouton pour les corriger.</div>
+  </div>
+</section>
+
+</body>
+</html>
