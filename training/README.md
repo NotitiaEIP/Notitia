@@ -25,12 +25,13 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 6. [Les gros modèles](#les-gros-modèles)
 7. [Les commandes](#les-commandes)
 8. [La recette](#la-recette)
-9. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
-10. [Ce qui va où](#ce-qui-va-où)
-11. [Ordres de grandeur](#ordres-de-grandeur)
-12. [Limites du prototype](#limites-du-prototype)
-13. [Ajouter un poste](#ajouter-un-poste)
-14. [Dépannage](#dépannage)
+9. [Passer un modèle à l'app](#passer-un-modèle-à-lapp)
+10. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
+11. [Ce qui va où](#ce-qui-va-où)
+12. [Ordres de grandeur](#ordres-de-grandeur)
+13. [Limites du prototype](#limites-du-prototype)
+14. [Ajouter un poste](#ajouter-un-poste)
+15. [Dépannage](#dépannage)
 
 ## Ce qui est en place
 
@@ -43,6 +44,7 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 - **Les erreurs par type**, chacune avec le ciblage qui prépare les exemples pour la corriger.
 - **Un bulletin** : « Prêt pour l'app » ou « Pas encore prêt », et pourquoi, face aux gros modèles ; avec la taille du modèle et ses pires réponses.
 - **Un champion par poste**, qui ne change que si un module le bat de façon sûre.
+- **Un dossier pour l'app** (`run package`) et un faux serveur pour le build de test (`run serve`).
 - **Les vraies réunions protégées** : elles restent sur la machine et ne partent jamais vers un gros modèle en ligne.
 
 ## Les postes
@@ -205,7 +207,7 @@ Deux gros modèles servent partout, sous les noms du kit :
 | `notitia-smart` | DeepSeek V4 Flash | Professeur : écrit les réunions et les questions ; relecteur ; modèle de repère |
 | `notitia-fast` | Mistral Small 3.2 24B | Relecteur ; modèle de repère |
 
-Avec `AI_API_KEY_TRAINING` dans `.env`, ils sont appelés chez **DeepInfra** (la correspondance est dans `TRAINING_MODELS`, `notitia_train/config.py`). Sans cette clé, le kit passe par la passerelle Notitia.
+Avec `AI_API_KEY_TRAINING` dans `.env`, ils sont appelés chez **DeepInfra** (la correspondance est dans `TRAINING_MODELS`, `notitia_train/config.py`). Sans cette clé, le kit passe par la passerelle Notitia. `run serve` parle toujours à la passerelle de l'app, comme l'app elle-même.
 
 Le kit attend quand la clé a trop servi dans la minute, et s'arrête proprement quand le crédit est épuisé. Un gros modèle qui ne répond pas pendant les notes est signalé (« Référence impossible »), sans faire perdre les notes des autres.
 
@@ -230,6 +232,8 @@ Toutes se lancent dans un terminal ouvert dans le dossier `training/` (`.\run` d
 | `run bulletin --model run` | Dit si le module est prêt pour l'app, et pourquoi ; écrit son bulletin dans `reports/` | Partout |
 | `run board` | Affiche le classement ; `--promote run` fait d'un module le champion, s'il bat l'actuel | Partout |
 | `run try <fichier.txt>` | Montre ce que les modèles répondent sur ton propre texte | PC avec RTX, ou sur le processeur |
+| `run package` | Range le module dans un dossier avec sa fiche de poste, pour l'app | Là où est le module |
+| `run serve` | Fait répondre le module à l'adresse qu'appelle le build de test de l'app | PC avec RTX |
 | `run pack` / `run unpack` | Passe un point de sauvegarde à un collègue par fichier, sans Hugging Face | Partout |
 
 Chaque commande accepte `--help`. Un modèle se nomme partout de la même façon : `base` (sans module), `run` (l'entraînement de la recette), `run:<nom>` (un autre), `adapter:<dossier>` ou `gateway:<nom>`.
@@ -248,6 +252,18 @@ Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--c
 | `[teacher]` | Le professeur et le relecteur |
 | `[evaluation]` | Les gros modèles de repère (`references`) |
 | `[evaluation.sizes]` | La taille des gros modèles, en milliards de paramètres, quand leur auteur la donne |
+
+## Passer un modèle à l'app
+
+`run package` range le module dans `outputs/packages/<nom>/` (et un `.zip` à envoyer) :
+
+- `module/` : les deux fichiers du module LoRA ;
+- `fiche.json` : le modèle de base et sa révision, les postes que le module tient, le prompt de chacun, ses notes, et pour chaque poste un **exemple de contrôle** : le prompt complet tel que le moteur doit le recevoir, et ce que le module y répond. Si le moteur de l'app répond autre chose, c'est que le branchement n'est pas le bon ;
+- `LISEZMOI.md` : les étapes pour le brancher.
+
+Les fichiers de modèle ne vont jamais dans le dépôt de l'app : ils se livrent par les stores.
+
+Pour essayer un module dans la vraie app avant cela, `run serve --host 0.0.0.0` le fait répondre comme la passerelle de test ; il suffit de donner son adresse à `notitia.gateway.url` dans `mobile/local.properties`. Deux limites : Android refuse le HTTP en clair par défaut (il faut un tunnel HTTPS, ou l'autoriser dans le manifeste de debug), et l'app attend 60 secondes au plus, ce qui demande un PC avec carte NVIDIA. Ce chemin n'a pas encore été essayé avec un téléphone.
 
 ## Reprendre l'entraînement d'un collègue
 
@@ -269,7 +285,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 | --- | --- | --- |
 | Code, recettes, exemples inventés et cas écrits à la main (`data/<poste>/*.jsonl`), champions | Le repo Notitia, dossier `training/` | Petits fichiers texte, identiques pour tous |
 | Points de sauvegarde et modules LoRA | Dépôt Hugging Face privé | Trop gros pour GitHub, faits pour reprendre un entraînement |
-| Notes détaillées (`outputs/evals/`), bulletins et rapports (`reports/`) | Ta machine | Se refabriquent à partir du reste |
+| Notes détaillées (`outputs/evals/`), bulletins et rapports (`reports/`), dossiers pour l'app | Ta machine | Se refabriquent à partir du reste |
 | Vraies réunions enregistrées | `data/private/`, **jamais dans Git, sur Hugging Face ni chez un gros modèle** | Données personnelles : stockage chez OVHcloud en France, avec l'accord des participants |
 | `.env` | Ta machine seulement | Contient tes clés |
 
@@ -289,6 +305,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 - Le contenu du résumé n'est pas noté, seulement sa langue : un résumé en anglais compte comme une faute de format. Les décisions, les actions, leurs responsables et leurs dates, eux, sont notés.
 - Certains tests de pièges n'ont encore que quelques cas : « peu de cas » le rappelle. `--for-test --focus pieges:<type>` en ajoute.
 - Qwen3-1.7B ne lit que du texte. Gemma 4 E2B et Qwen3.5 sont les candidats suivants : il suffit de changer le modèle de base dans la recette.
+- Pas encore de format GGUF : `run package --merged` s'arrête au modèle fusionné et donne les commandes llama.cpp. La taille « en 4 bits » du bulletin est une estimation.
 
 ## Ajouter un poste
 
