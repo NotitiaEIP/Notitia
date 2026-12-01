@@ -1,30 +1,42 @@
+import AppKit
 import NotitiaKit
 import SwiftUI
 
+/// Une note ouverte. Une réunion a deux onglets : « Note », modifiable, et « Transcription », verrouillée.
 struct NoteEditorView: View {
     @Bindable var model: NoteEditorModel
     @Environment(Workspace.self) private var workspace
     @Environment(RecordingController.self) private var recorder
     @FocusState private var isTitleFocused: Bool
 
+    private var isRecordingHere: Bool { recorder.isActive && recorder.noteID == model.note.uid }
+    private var showsTranscript: Bool { model.pane == .transcript && !model.transcriptBlocks.isEmpty }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    blockList
-                    // Zone cliquable sous le dernier bloc.
-                    Color.clear
-                        .frame(height: 220)
-                        .contentShape(Rectangle())
-                        .onTapGesture { if !model.isReadOnly { model.focusEnd() } }
+                    if showsTranscript {
+                        transcriptPane
+                    } else if isRecordingHere {
+                        liveLayout
+                    } else {
+                        blockList
+                        // Zone cliquable sous le dernier bloc.
+                        Color.clear
+                            .frame(height: 220)
+                            .contentShape(Rectangle())
+                            .onTapGesture { if !model.isReadOnly { model.focusEnd() } }
+                    }
                 }
-                .frame(maxWidth: Metrics.readableWidth, alignment: .leading)
+                .frame(maxWidth: isRecordingHere && !showsTranscript ? Metrics.liveWidth : Metrics.readableWidth, alignment: .leading)
                 .padding(.horizontal, Spacing.xxl)
                 .padding(.top, Spacing.xl)
                 .frame(maxWidth: .infinity)
             }
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .background(Color(nsColor: .textBackgroundColor))
             .onChange(of: model.scrollTarget) {
                 guard let target = model.scrollTarget else { return }
@@ -33,20 +45,25 @@ struct NoteEditorView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: Spacing.s) {
-                if let generation = model.generation {
-                    GenerationBar(model: model, generation: generation)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if recorder.isActive, recorder.noteID == model.note.uid {
-                    RecordingBar()
+            GlassEffectContainer(spacing: Spacing.s) {
+                VStack(spacing: Spacing.s) {
+                    if let generation = model.generation {
+                        GenerationBar(model: model, generation: generation)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if isRecordingHere {
+                        RecordingBar()
+                    } else if showsTranscript, let recording = model.note.recordings.max(by: { $0.createdAt < $1.createdAt }), recording.hasAudio {
+                        AudioPlayerBar(recording: recording)
+                    }
                 }
             }
-            .padding(.bottom, model.generation != nil || recorder.isActive ? Spacing.l : 0)
+            .padding(.bottom, model.generation != nil || isRecordingHere || showsTranscript ? Spacing.l : 0)
             .animation(.smooth, value: model.generation?.id)
         }
         .toolbar { EditorToolbar(model: model) }
         .onChange(of: model.titleFocusToken) { isTitleFocused = true }
+        .onChange(of: model.transcriptBlocks.isEmpty) { if model.transcriptBlocks.isEmpty { model.pane = .note } }
         .onAppear {
             if model.note.title.isEmpty, model.blocks.count == 1, model.blocks[0].text.isEmpty {
                 isTitleFocused = true
@@ -71,35 +88,55 @@ struct NoteEditorView: View {
                 get: { model.note.title },
                 set: { model.note.title = $0; model.titleChanged() }
             ), axis: .vertical)
-            .font(.system(size: 34, weight: .bold))
+            .font(.system(size: 30, weight: .bold))
             .textFieldStyle(.plain)
             .focused($isTitleFocused)
             .disabled(model.isReadOnly)
             .onSubmit { model.focusFirstBlock() }
 
-            HStack(spacing: Spacing.m) {
-                Text("Modifiée \(model.note.updatedAt.formatted(.relative(presentation: .named)))")
-                if !model.note.tags.isEmpty {
-                    HStack(spacing: Spacing.xs) {
-                        ForEach(model.note.tags.sorted { $0.name < $1.name }) { tag in
-                            TagChip(name: tag.name, color: tag.color)
-                        }
-                    }
+            Text(metadata)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: Spacing.xs) {
+                if model.note.hasRecording {
+                    InfoChip(text: String(localized: "Sur ce Mac"), systemImage: "lock")
+                    if let retention = audioRetentionText { InfoChip(text: retention) }
+                }
+                ForEach(model.note.tags.sorted { $0.name < $1.name }) { tag in
+                    TagChip(name: tag.name, color: tag.color)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .padding(.leading, Metrics.gutterWidth)
-        .padding(.bottom, Spacing.l)
+        .padding(.bottom, Spacing.xl)
     }
 
-    // MARK: Blocs
+    /// « 1 déc. 2026 à 14:02 · 47 min » pour une réunion, la date de modification sinon.
+    private var metadata: String {
+        let recordings = model.note.recordings
+        guard let first = recordings.min(by: { $0.createdAt < $1.createdAt }) else {
+            return String(localized: "Modifiée \(model.note.updatedAt.formatted(.relative(presentation: .named)))")
+        }
+        let total = recordings.reduce(0) { $0 + $1.duration }
+        return first.createdAt.formatted(date: .abbreviated, time: .shortened) + " · " + total.meetingDuration
+    }
+
+    /// « Audio gardé encore 12 jours », d'après la durée choisie dans les réglages.
+    private var audioRetentionText: String? {
+        guard let days = Preferences.retentionPolicy.audioRetentionDays,
+              let latest = model.note.recordings.filter(\.hasAudio).map(\.createdAt).max() else { return nil }
+        let elapsed = Calendar.current.dateComponents([.day], from: latest, to: .now).day ?? 0
+        let remaining = max(days - elapsed, 0)
+        return remaining == 1 ? String(localized: "Audio gardé encore 1 jour") : String(localized: "Audio gardé encore \(remaining) jours")
+    }
+
+    // MARK: Note
 
     private var blockList: some View {
         let selected = Set(model.selectedBlockIDs)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(model.blocks) { block in
+            ForEach(model.noteBlocks) { block in
                 BlockRowView(block: block, model: model, number: model.listNumbers[block.id], isSelected: selected.contains(block.id))
                     .id(block.id)
                     .zIndex(model.slashMenu?.blockID == block.id ? 1 : 0)
@@ -107,98 +144,243 @@ struct NoteEditorView: View {
         }
         .background(BlockSelectionResponder(model: model).frame(width: 0, height: 0))
     }
+
+    /// Pendant l'enregistrement : la transcription en direct à gauche, ses propres notes à droite.
+    private var liveLayout: some View {
+        HStack(alignment: .top, spacing: Spacing.xl) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Label("Transcription en direct, non modifiable", systemImage: "waveform")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(model.transcriptBlocks.filter { $0.recordingID == recorder.recordingID }) { block in
+                    TranscriptBlockView(block: block, model: model)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Text("Mes notes, modifiables")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, Metrics.gutterWidth)
+                blockList
+                    .frame(minHeight: 160, alignment: .top)
+            }
+            .padding(Spacing.l)
+            .background(Color.notitia.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.l))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.bottom, 120)
+    }
+
+    // MARK: Transcription
+
+    private var transcriptPane: some View {
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            Label("Transcription d'origine, non modifiable. Sélectionnez une phrase pour la copier, ou citez-la dans la note.",
+                  systemImage: "lock")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.m))
+            ForEach(model.transcriptBlocks) { block in
+                TranscriptBlockView(block: block, model: model)
+                    .id(block.id)
+            }
+        }
+        .padding(.leading, Metrics.gutterWidth)
+        .padding(.bottom, 120)
+    }
 }
 
 // MARK: - Barre d'outils
 
 struct EditorToolbar: ToolbarContent {
-    let model: NoteEditorModel
+    @Bindable var model: NoteEditorModel
     @Environment(Workspace.self) private var workspace
-    @Environment(RecordingController.self) private var recorder
+    @State private var isFormatPanelPresented = false
 
     var body: some ToolbarContent {
+        if !model.transcriptBlocks.isEmpty {
+            ToolbarItem(placement: .navigation) {
+                Picker("Contenu de la réunion", selection: $model.pane) {
+                    Text("Note").tag(NoteEditorModel.Pane.note)
+                    Label("Transcription", systemImage: "lock").tag(NoteEditorModel.Pane.transcript)
+                }
+                .pickerStyle(.segmented)
+                .labelStyle(.titleAndIcon)
+                .fixedSize()
+                .help("La note se modifie, la transcription d'origine reste verrouillée")
+            }
+        }
+
+        if !model.isReadOnly, model.pane == .note || model.transcriptBlocks.isEmpty {
+            ToolbarItemGroup(placement: .primaryAction) {
+                SummarizeMenu(model: model)
+
+                Button {
+                    isFormatPanelPresented.toggle()
+                } label: {
+                    Label("Mise en forme", systemImage: "textformat")
+                }
+                .help("Mise en forme : titres, gras, listes, surlignage")
+                .popover(isPresented: $isFormatPanelPresented, arrowEdge: .bottom) {
+                    FormatPanel(model: model)
+                }
+
+                Button {
+                    if model.activeBlock?.kind.hasText == true {
+                        model.convertActiveBlock(to: .todo)
+                    } else {
+                        model.insertBlock(.todo, after: model.noteBlocks.last?.id ?? model.blocks.last?.id ?? UUID())
+                    }
+                } label: {
+                    Label("Ajouter une action", systemImage: "checklist")
+                }
+                .help("Transformer la ligne en action à suivre (⇧⌘T)")
+            }
+        }
+
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+
         ToolbarItemGroup(placement: .primaryAction) {
-            if !model.isReadOnly {
-                Menu {
-                    ForEach(BlockKind.insertable.filter(\.hasText)) { kind in
-                        Button {
-                            model.convertActiveBlock(to: kind)
-                        } label: {
-                            Label(kind.displayName, systemImage: kind.symbolName)
-                        }
-                    }
-                } label: {
-                    Label("Type de bloc", systemImage: model.activeBlock?.kind.symbolName ?? "textformat")
-                }
-                .help("Type du bloc")
-                .disabled(model.activeBlock == nil)
-
-                ControlGroup {
-                    Button { TextCommand.send(.bold) } label: { Label("Gras", systemImage: "bold") }.help("Gras (⌘B)")
-                    Button { TextCommand.send(.italic) } label: { Label("Italique", systemImage: "italic") }.help("Italique (⌘I)")
-                    Button { TextCommand.send(.underline) } label: { Label("Souligné", systemImage: "underline") }.help("Souligné (⌘U)")
-                    Button { TextCommand.send(.strikethrough) } label: { Label("Barré", systemImage: "strikethrough") }.help("Barré (⇧⌘X)")
-                }
-
-                Menu {
-                    Section("Couleur du texte") {
-                        Button("Par défaut") { TextCommand.sendColor(nil) }
-                        ForEach(NoteColor.allCases) { color in
-                            Button { TextCommand.sendColor(color) } label: {
-                                Label { Text(color.displayName) } icon: { Image(systemName: "circle.fill").foregroundStyle(color.color) }
-                            }
-                        }
-                    }
-                    Section("Surlignage") {
-                        Button("Aucun") { TextCommand.sendHighlight(nil) }
-                        ForEach([NoteColor.yellow, .green, .blue, .pink, .purple, .orange]) { color in
-                            Button { TextCommand.sendHighlight(color) } label: {
-                                Label { Text(color.displayName) } icon: { Image(systemName: "highlighter").foregroundStyle(color.color) }
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("Code") { TextCommand.send(.code) }
-                    Button("Lien…") { TextCommand.sendLink() }
-                } label: {
-                    Label("Couleur et style", systemImage: "paintpalette")
-                }
-                .help("Couleur, surlignage, code et lien")
-            }
-
-            RecordButton()
-
             Button {
-                workspace.isInspectorPresented.toggle()
+                let markdown = MarkdownRenderer.render(title: model.note.displayTitle, document: NoteDocument(blocks: model.noteBlocks))
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(markdown, forType: .string)
             } label: {
-                Label("Inspecteur", systemImage: "sidebar.trailing")
+                Label("Copier le compte rendu", systemImage: "doc.on.doc")
             }
-            .help("Afficher l'inspecteur (⌥⌘I)")
+            .help("Copier la note en Markdown, pour la coller dans un mail")
+
+            Menu {
+                if !model.isReadOnly {
+                    Button(model.note.isPinned ? "Désépingler" : "Épingler") { model.note.isPinned.toggle() }
+                }
+                Button(workspace.isInspectorPresented ? "Masquer les informations" : "Afficher les informations") {
+                    workspace.isInspectorPresented.toggle()
+                }
+                if !model.isReadOnly {
+                    Divider()
+                    Button("Mettre à la corbeille", role: .destructive) { workspace.trash(model.note) }
+                }
+            } label: {
+                Label("Plus d'options", systemImage: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+            .help("Plus d'options")
         }
     }
 }
 
-struct RecordButton: View {
+/// Bouton « Résumer » : les mêmes actions que l'inspecteur, à portée de main.
+struct SummarizeMenu: View {
+    let model: NoteEditorModel
     @Environment(Workspace.self) private var workspace
-    @Environment(RecordingController.self) private var recorder
 
     var body: some View {
-        if recorder.isActive {
+        Menu {
             Button {
-                Task { await recorder.stop() }
+                model.run(.summary(focus: []))
             } label: {
-                Label("Arrêter", systemImage: "stop.circle.fill")
-                    .foregroundStyle(.red)
+                Label("Résumé, décisions et actions", systemImage: "text.badge.star")
             }
-            .help("Arrêter l'enregistrement (⇧⌘R)")
-        } else {
             Button {
-                workspace.beginRecording()
+                model.run(.keywords)
             } label: {
-                Label("Enregistrer", systemImage: "mic")
+                Label("Mots-clés", systemImage: "key")
             }
-            .help("Enregistrer et transcrire (⇧⌘R)")
-            .disabled(recorder.state == .finishing)
+            Button {
+                model.run(.mindMap(focus: []))
+            } label: {
+                Label("Carte mentale", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            Divider()
+            Button("Synthèse sur mes mots-clés…") { workspace.isInspectorPresented = true }
+        } label: {
+            Label("Résumer", systemImage: "sparkles")
+                .labelStyle(.titleAndIcon)
         }
+        .menuIndicator(.hidden)
+        .tint(.notitia)
+        .disabled(model.isGenerating)
+        .help("Résumer sur ce Mac : le résultat s'ajoute à la note et reste modifiable")
+    }
+}
+
+/// Panneau « Mise en forme » : type de bloc, style du texte, liste et surlignage.
+struct FormatPanel: View {
+    let model: NoteEditorModel
+
+    private let kinds: [(BlockKind, LocalizedStringKey)] = [
+        (.heading1, "Titre"), (.heading2, "Sous-titre"), (.paragraph, "Texte"), (.quote, "Citation"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.xs) {
+                ForEach(kinds, id: \.0) { item in
+                    Button {
+                        model.convertActiveBlock(to: item.0)
+                    } label: {
+                        Text(item.1)
+                            .font(item.0 == .heading1 ? .callout.bold() : item.0 == .quote ? .callout.italic() : .callout)
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(model.activeBlock?.kind == item.0 ? Color.notitia : nil)
+                }
+            }
+            .disabled(model.activeBlock?.kind.hasText != true)
+
+            HStack(spacing: Spacing.xs) {
+                styleButton("Gras (⌘B)", systemImage: "bold") { TextCommand.send(.bold) }
+                styleButton("Italique (⌘I)", systemImage: "italic") { TextCommand.send(.italic) }
+                styleButton("Souligné (⌘U)", systemImage: "underline") { TextCommand.send(.underline) }
+                styleButton("Barré (⇧⌘X)", systemImage: "strikethrough") { TextCommand.send(.strikethrough) }
+                styleButton("Liste à puces (⇧⌘8)", systemImage: "list.bullet") { model.convertActiveBlock(to: .bulleted) }
+                styleButton("Surligner", systemImage: "highlighter") { TextCommand.sendHighlight(.purple) }
+                styleButton("Lien (⇧⌘L)", systemImage: "link") { TextCommand.sendLink() }
+            }
+        }
+        .padding(Spacing.m)
+        .frame(width: 340)
+    }
+
+    private func styleButton(_ help: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .frame(maxWidth: .infinity, minHeight: 26)
+        }
+        .buttonStyle(.bordered)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Pastille d'information grise sous le titre (« Sur ce Mac »).
+struct InfoChip: View {
+    let text: String
+    var systemImage: String?
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            if let systemImage { Image(systemName: systemImage) }
+            Text(text)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, 3)
+        .background(.quaternary.opacity(0.6), in: Capsule())
+    }
+}
+
+extension TimeInterval {
+    /// « 47 min », « 1 h 05 ».
+    var meetingDuration: String {
+        Duration.seconds(self).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 }

@@ -7,9 +7,9 @@ import SwiftUI
 /// Élément sélectionné dans la barre latérale.
 enum SidebarItem: Hashable {
     case allNotes
-    case pinned
-    case recent
     case recordings
+    case actions
+    case ask
     case folder(UUID)
     case tag(UUID)
     case trash
@@ -29,6 +29,8 @@ final class Workspace {
     var folderEditor: FolderEditorRequest?
     var pendingConsent: PendingRecording?
     var alert: AlertMessage?
+    /// Conversations de « Demander à Notitia », gardées le temps de la session.
+    let ask = AskModel()
 
     /// Éditeur de la note ouverte.
     private(set) var editor: NoteEditorModel?
@@ -82,12 +84,38 @@ final class Workspace {
         let folder = currentFolder
         let note = store.createNote(in: folder, title: title, document: document)
         if case .tag(let uid) = sidebarSelection, let tag = tag(uid) { note.tags.append(tag) }
-        if sidebarSelection == .trash || sidebarSelection == .recordings { sidebarSelection = .allNotes }
+        if [.trash, .recordings, .actions, .ask].contains(sidebarSelection) { sidebarSelection = .allNotes }
         try? context.save()
         searchText = ""
         selectedNoteID = note.uid
         editor?.requestTitleFocus()
         return note
+    }
+
+    /// Ouvre une note depuis Actions ou Demander à Notitia, en gardant la colonne de gauche.
+    func open(noteID: UUID, scrollTo blockID: UUID? = nil) {
+        if sidebarSelection == .ask { sidebarSelection = .allNotes }
+        selectedNoteID = noteID
+        guard let editor, editor.note.uid == noteID else { return }
+        editor.pane = .note
+        if let blockID { editor.scrollTarget = blockID }
+    }
+
+    // MARK: Actions
+
+    /// Coche ou décoche une action. La note ouverte passe par son éditeur, pour garder ⌘Z.
+    func toggle(_ action: ActionItem) {
+        if let editor, editor.note.uid == action.noteID {
+            editor.toggleChecked(action.id)
+            editor.flush()
+            return
+        }
+        guard let note = note(action.noteID), !note.isTrashed else { return }
+        var document = note.document
+        document.blocks = ActionIndex.toggling(document.blocks, blockID: action.id)
+        note.document = document
+        note.updatedAt = .now
+        try? context.save()
     }
 
     func trash(_ note: Note) {

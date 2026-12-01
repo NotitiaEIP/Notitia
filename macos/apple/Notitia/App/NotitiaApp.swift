@@ -13,6 +13,7 @@ struct NotitiaApp: App {
                 .environment(services.recorder)
                 .environment(services.player)
                 .frame(minWidth: 900, minHeight: 560)
+                .tint(.notitia)
         }
         .modelContainer(services.container)
         .windowToolbarStyle(.unified)
@@ -22,6 +23,7 @@ struct NotitiaApp: App {
 
         Settings {
             SettingsView()
+                .tint(.notitia)
                 .environment(services)
                 .modelContainer(services.container)
         }

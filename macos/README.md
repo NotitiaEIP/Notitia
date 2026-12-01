@@ -7,6 +7,17 @@ L'app Mac de Notitia, en Swift/SwiftUI. Le projet et ses autres dossiers sont pr
 
 ## Fonctionnalités
 
+L'interface suit la maquette commune à toutes les apps Notitia : un seul accent violet, Liquid Glass pour ce qui
+flotte, et les rubriques **Notes**, **Réunions**, **Actions** et **Demander à Notitia** dans la barre latérale.
+
+- **Une réunion = une note à deux onglets** : « Note », modifiable, avec **Résumer** et **Mise en forme** dans la
+  barre d'outils, et « Transcription », verrouillée, avec la lecture de l'audio. Pendant l'enregistrement, la
+  transcription en direct s'affiche à côté de ses propres notes, et une barre en verre regroupe le minuteur, le
+  niveau du micro, Pause et Arrêter.
+- **Actions** : toutes les cases à cocher des notes (écrites ou venues d'un résumé), à faire puis faites, ou par
+  réunion. Les cocher ici coche la note ; choisir une action ouvre sa note sur la bonne ligne.
+- **Demander à Notitia** : une question en langage courant cherche dans toutes les notes et transcriptions, et
+  cite les passages qui en parlent, avec leur note. Les conversations sont gardées le temps de la session.
 - **Prise en main** : tutoriel en 7 pages au premier lancement, puis une note **« Aide »** épinglée qui montre
   chaque type de bloc, chaque style et tous les raccourcis. Les deux restent accessibles depuis le menu
   Aide (`⌘?` et « Revoir le tutoriel »).

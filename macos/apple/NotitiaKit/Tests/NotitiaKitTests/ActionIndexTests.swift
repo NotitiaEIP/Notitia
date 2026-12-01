@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import NotitiaKit
+
+@Suite("Actions et rubriques de la liste")
+struct ActionIndexTests {
+    private let noteID = UUID()
+
+    @Test func neGardeQueLesCasesACocher() {
+        let blocks = [
+            Block(kind: .heading3, text: "Actions"),
+            Block(kind: .todo, text: "Préparer la démo", isChecked: true),
+            Block(kind: .bulleted, text: "Une idée"),
+            Block(kind: .todo, text: "   "),
+        ]
+        let items = ActionIndex.items(in: blocks, noteID: noteID, noteTitle: "Sprint 4", noteDate: .now)
+        #expect(items.map(\.text) == ["Préparer la démo"])
+        #expect(items[0].isDone)
+        #expect(items[0].id == blocks[1].id)
+    }
+
+    @Test func retireLHorodatageDuResume() {
+        let block = Block(kind: .todo, text: RichText(runs: [
+            TextRun("Envoyer le compte rendu"),
+            TextRun(" "),
+            TextRun("00:17", style: TextStyle(link: "notitia://recording/x?t=17")),
+        ]))
+        let items = ActionIndex.items(in: [block], noteID: noteID, noteTitle: "", noteDate: .now)
+        #expect(items.first?.text == "Envoyer le compte rendu")
+    }
+
+    @Test func aFaireDAbordPuisLesPlusRecentes() {
+        let old = Date(timeIntervalSince1970: 0), recent = Date(timeIntervalSince1970: 1000)
+        let items = [
+            ActionItem(id: UUID(), noteID: noteID, noteTitle: "", noteDate: recent, text: "faite", isDone: true),
+            ActionItem(id: UUID(), noteID: noteID, noteTitle: "", noteDate: old, text: "ancienne", isDone: false),
+            ActionItem(id: UUID(), noteID: noteID, noteTitle: "", noteDate: recent, text: "récente", isDone: false),
+        ]
+        #expect(ActionIndex.sorted(items).map(\.text) == ["récente", "ancienne", "faite"])
+    }
+
+    @Test func cocherNeTouchePasLesAutresBlocs() {
+        let todo = Block(kind: .todo, text: "A")
+        let paragraph = Block(text: "B")
+        let result = ActionIndex.toggling([todo, paragraph], blockID: todo.id)
+        #expect(result[0].isChecked)
+        #expect(result[1] == paragraph)
+        #expect(ActionIndex.toggling(result, blockID: paragraph.id) == result)
+    }
+
+    @Test func rubriquesParDate() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Paris"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 10)))
+        func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: now)! }
+        #expect(NoteDateSection.section(for: day(0), now: now, calendar: calendar) == .today)
+        #expect(NoteDateSection.section(for: day(-1), now: now, calendar: calendar) == .yesterday)
+        #expect(NoteDateSection.section(for: day(-5), now: now, calendar: calendar) == .thisWeek)
+        let november = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        #expect(NoteDateSection.section(for: day(-20), now: now, calendar: calendar) == .month(november))
+
+        let groups = NoteDateSection.grouped([day(0), day(-1), day(0)], now: now, calendar: calendar) { $0 }
+        #expect(groups.map(\.section) == [.today, .yesterday])
+        #expect(groups[0].items.count == 2)
+    }
+}
+
+@Suite("Demander à Notitia")
+struct QuestionSearchTests {
+    @Test func gardeLesMotsQuiPortentLeSens() {
+        #expect(QuestionSearch.terms("Qu’a-t-on décidé pour la démo Greenlight ?") == ["decide", "demo", "greenlight"])
+        #expect(QuestionSearch.terms("et le la ?").isEmpty)
+    }
+
+    @Test func citeLaPhraseQuiRepondLeMieux() throws {
+        let body = "On commence par la batterie. La démo Greenlight reste fixée au 15 décembre. Nathan teste une heure."
+        let match = try #require(QuestionSearch.match(title: "Point sprint 4", body: body,
+                                                     terms: QuestionSearch.terms("date de la démo Greenlight")))
+        #expect(match.passage == "La démo Greenlight reste fixée au 15 décembre.")
+        #expect(match.score == 2)
+    }
+
+    @Test func leTitreCompteDouble() throws {
+        let match = try #require(QuestionSearch.match(title: "Démo", body: "Rien à voir.", terms: ["demo"]))
+        #expect(match.score == 2)
+        #expect(match.passage == "Rien à voir.")
+        #expect(QuestionSearch.match(title: "Autre", body: "Rien à voir.", terms: ["demo"]) == nil)
+    }
+}

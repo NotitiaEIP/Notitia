@@ -65,10 +65,20 @@ struct MainSplitView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
         } content: {
-            NoteListView()
-                .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
+            Group {
+                switch workspace.sidebarSelection {
+                case .actions: ActionsView()
+                case .ask: AskHistoryView()
+                default: NoteListView()
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 240, ideal: 320, max: 460)
         } detail: {
-            DetailView()
+            if workspace.sidebarSelection == .ask {
+                AskConversationView()
+            } else {
+                DetailView()
+            }
         }
         .searchable(text: $workspace.searchText, placement: .toolbar, prompt: Text("Rechercher dans les notes"))
         .searchFocused($isSearchFocused)
@@ -97,7 +107,7 @@ struct MainSplitView: View {
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
         .onChange(of: workspace.searchText) {
-            if !workspace.searchText.isEmpty, workspace.sidebarSelection == nil {
+            if !workspace.searchText.isEmpty, [nil, .actions, .ask].contains(workspace.sidebarSelection) {
                 workspace.sidebarSelection = .allNotes
             }
         }
@@ -116,9 +126,11 @@ struct DetailView: View {
             ContentUnavailableView {
                 Label("Aucune note sélectionnée", systemImage: "note.text")
             } description: {
-                Text("Choisissez une note dans la liste ou créez-en une.")
+                Text("Choisissez une note dans la liste, ou enregistrez une réunion.")
             } actions: {
-                Button("Nouvelle note") { workspace.createNote() }
+                Button("Enregistrer une réunion") { workspace.beginRecording(inNewNote: true) }
+                    .buttonStyle(.glassProminent)
+                Button("Nouvelle note écrite") { workspace.createNote() }
             }
         }
     }

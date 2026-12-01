@@ -16,17 +16,17 @@ struct SidebarView: View {
         let rootFolders = folders.filter { $0.parent == nil }
         List(selection: $workspace.sidebarSelection) {
             Section {
-                Label("Toutes les notes", systemImage: "note.text")
+                Label("Notes", systemImage: "note.text")
                     .badge(activeNotes.count)
                     .tag(SidebarItem.allNotes)
-                Label("Épinglées", systemImage: "pin")
-                    .badge(activeNotes.filter(\.isPinned).count)
-                    .tag(SidebarItem.pinned)
-                Label("Récentes", systemImage: "clock")
-                    .tag(SidebarItem.recent)
-                Label("Enregistrements", systemImage: "waveform")
+                Label("Réunions", systemImage: "waveform")
                     .badge(activeNotes.filter(\.hasRecording).count)
                     .tag(SidebarItem.recordings)
+                Label("Actions", systemImage: "checkmark.circle")
+                    .badge(openActionCount)
+                    .tag(SidebarItem.actions)
+                Label("Demander à Notitia", systemImage: "sparkle.magnifyingglass")
+                    .tag(SidebarItem.ask)
             }
 
             Section {
@@ -93,15 +93,31 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .top) {
+            SidebarRecordButton()
+                .padding(.horizontal, Spacing.m)
+                .padding(.bottom, Spacing.s)
+        }
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Button {
-                    workspace.requestNewFolder(parent: workspace.currentFolder)
-                } label: {
-                    Label("Nouveau dossier", systemImage: "folder.badge.plus")
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Label("Tout reste sur ce Mac", systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button {
+                        workspace.requestNewFolder(parent: workspace.currentFolder)
+                    } label: {
+                        Label("Nouveau dossier", systemImage: "folder.badge.plus")
+                    }
+                    .help("Nouveau dossier (⇧⌘N)")
+                    Spacer()
+                    SettingsLink {
+                        Label("Réglages", systemImage: "gearshape")
+                    }
+                    .help("Réglages (⌘,)")
                 }
                 .buttonStyle(.borderless)
-                Spacer()
+                .labelStyle(.iconOnly)
             }
             .padding(Spacing.m)
         }
@@ -114,6 +130,55 @@ struct SidebarView: View {
         } message: { folder in
             let count = folder.subtree.reduce(0) { $0 + $1.notes.filter { !$0.isTrashed }.count }
             Text("Ses sous-dossiers seront supprimés et ses \(count) note(s) placée(s) dans la corbeille.")
+        }
+    }
+}
+
+extension SidebarView {
+    /// Actions pas encore faites, dans toutes les notes (hors corbeille).
+    private var openActionCount: Int {
+        activeNotes.reduce(0) { count, note in
+            count + note.document.blocks.filter { $0.kind == .todo && !$0.isChecked && !$0.text.isEmpty }.count
+        }
+    }
+}
+
+/// En haut de la barre latérale : « Enregistrer une réunion », ou l'enregistrement en cours.
+struct SidebarRecordButton: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(RecordingController.self) private var recorder
+
+    var body: some View {
+        if recorder.isActive {
+            Button {
+                if let noteID = recorder.noteID { workspace.open(noteID: noteID) }
+            } label: {
+                HStack(spacing: Spacing.s) {
+                    Circle()
+                        .fill(recorder.state == .paused ? Color.orange : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(recorder.state == .paused ? "En pause" : "Enregistrement")
+                    Text(TranscriptSegment.formatTimestamp(recorder.elapsed)).monospacedDigit()
+                }
+                .font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .help("Revenir à la réunion en cours")
+        } else {
+            Button {
+                workspace.beginRecording(inNewNote: true)
+            } label: {
+                Label("Enregistrer une réunion", systemImage: "mic")
+                    .font(.callout.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .tint(.notitia)
+            .help("Enregistrer et transcrire une réunion (⇧⌘R)")
+            .disabled(recorder.state == .finishing)
         }
     }
 }

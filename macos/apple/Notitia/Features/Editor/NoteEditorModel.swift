@@ -53,6 +53,14 @@ final class NoteEditorModel {
     /// Bloc vers lequel faire défiler l'éditeur.
     var scrollTarget: UUID?
 
+    /// Onglet affiché : la note modifiable, ou la transcription d'origine, verrouillée.
+    enum Pane: Hashable { case note, transcript }
+    var pane = Pane.note
+
+    /// Blocs de transcription : ils vivent dans l'onglet Transcription, pas dans la note.
+    var transcriptBlocks: [Block] { blocks.filter { $0.kind == .transcript } }
+    var noteBlocks: [Block] { blocks.filter { $0.kind != .transcript } }
+
     /// Action IA en cours, affichée par la barre de génération et l'inspecteur.
     private(set) var generation: Generation?
     var isGenerating: Bool { generation != nil }
@@ -558,6 +566,7 @@ final class NoteEditorModel {
     /// Lien `notitia://recording/…` (horodatage d'une citation) : rejoue l'audio à cet instant.
     func open(_ link: TranscriptLink) {
         guard let recording = note.recordings.first(where: { $0.uid == link.recordingID }) else { return }
+        pane = .transcript
         scrollTarget = blocks.first { $0.recordingID == link.recordingID }?.id
         if recording.hasAudio { services.player.play(link.recordingID, from: link.time) }
     }
@@ -565,7 +574,10 @@ final class NoteEditorModel {
     /// Met en évidence la phrase source dans la transcription et y fait défiler l'éditeur.
     func revealSource(_ text: String?) {
         sourceHighlight = text
-        if text != nil { scrollTarget = transcriptBlockID }
+        if text != nil {
+            pane = .transcript
+            scrollTarget = transcriptBlockID
+        }
     }
 
     // MARK: Actions IA
