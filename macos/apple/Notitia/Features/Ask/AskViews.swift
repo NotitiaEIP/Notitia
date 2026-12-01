@@ -27,7 +27,7 @@ struct AskHistoryView: View {
                             Text(preview(of: conversation))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(2, reservesSpace: true)
                         }
                         .padding(.vertical, Spacing.s)
                         .padding(.horizontal, Spacing.xs)
@@ -127,37 +127,44 @@ struct AskConversationView: View {
                 Text("Posez une question sur vos réunions et vos notes. Notitia cite les passages qui en parlent, et tout se passe sur ce Mac.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 520)
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s), GridItem(.flexible(), spacing: Spacing.s)],
-                      spacing: Spacing.s) {
-                ForEach(suggestions, id: \.text) { suggestion in
-                    Button {
-                        send(suggestion.text)
-                    } label: {
-                        HStack(alignment: .top, spacing: Spacing.m) {
-                            Image(systemName: suggestion.symbol)
-                                .foregroundStyle(Color.notitia)
-                                .frame(width: 18)
-                            Text(suggestion.text)
-                                .foregroundStyle(.primary)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
+            // Grille fixe de 2 × 2 cartes, à hauteur fixe : une grille paresseuse à hauteur variable relançait
+            // la mise en page de la fenêtre en boucle (exception « Update Constraints in Window »).
+            Grid(horizontalSpacing: Spacing.s, verticalSpacing: Spacing.s) {
+                ForEach(0..<2, id: \.self) { row in
+                    GridRow {
+                        ForEach(suggestions[(row * 2)..<(row * 2 + 2)], id: \.text) { suggestion in
+                            suggestionCard(suggestion)
                         }
-                        .padding(Spacing.m)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
-                        .contentShape(RoundedRectangle(cornerRadius: Radius.l))
-                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: Radius.l))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(0.5)))
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.top, Spacing.s)
         }
-        .frame(maxWidth: 620)
-        .padding(.horizontal, Spacing.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func suggestionCard(_ suggestion: (text: String, symbol: String)) -> some View {
+        Button {
+            send(suggestion.text)
+        } label: {
+            HStack(spacing: Spacing.m) {
+                Image(systemName: suggestion.symbol)
+                    .foregroundStyle(Color.notitia)
+                    .frame(width: 18)
+                Text(suggestion.text)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Spacing.m)
+            .frame(width: 300, height: 52)
+            .contentShape(RoundedRectangle(cornerRadius: Radius.l))
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(0.5)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func exchangeView(_ exchange: AskExchange) -> some View {
