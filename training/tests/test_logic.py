@@ -9,7 +9,7 @@ from unittest import mock
 from notitia_train import generate, store
 from notitia_train import config
 from notitia_train.config import load_config, load_env
-from notitia_train.tasks import TASKS
+from notitia_train.tasks import TASKS, minutes
 
 CONFIG = load_config("configs/prototype.toml")
 
@@ -205,6 +205,63 @@ class GatewayTest(unittest.TestCase):
             with mock.patch.object(client, "_request", side_effect=[refusal(429)] * (gateway.THROTTLE_WAITS + 1)):
                 with self.assertRaises(gateway.GatewayError):
                     client.chat("notitia-smart", [])
+
+
+class ResumeTest(unittest.TestCase):
+    @staticmethod
+    def checkpoint(path, step):
+        path.mkdir(parents=True)
+        (path / "trainer_state.json").write_text(f'{{"global_step": {step}}}', encoding="utf-8")
+
+    def test_picks_most_advanced_checkpoint(self):
+        from notitia_train.hub import resume_point
+        with tempfile.TemporaryDirectory() as tmp:
+            self.checkpoint(Path(tmp, "checkpoints", "checkpoint-25"), 25)
+            self.checkpoint(Path(tmp, "checkpoints", "checkpoint-50"), 50)
+            self.checkpoint(Path(tmp, "hub", "last-checkpoint"), 75)
+            best = resume_point(Path(tmp, "checkpoints"), Path(tmp, "hub"), None, None)
+            self.assertEqual(best.name, "last-checkpoint")
+            self.assertIsNone(resume_point(Path(tmp, "nothing"), Path(tmp, "nowhere"), None, None))
+
+    def test_the_trained_module_is_the_finished_run_then_the_repo_then_a_checkpoint(self):
+        from notitia_train.hub import trained_adapter
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(trained_adapter(tmp, None))
+            for step in (25, 44):
+                self.checkpoint(Path(tmp, "checkpoints", f"checkpoint-{step}"), step)
+            self.assertEqual(Path(trained_adapter(tmp, None)).name, "checkpoint-44")
+            self.assertEqual(trained_adapter(tmp, "equipe/cr"), "equipe/cr")
+            Path(tmp, "final").mkdir()
+            self.assertEqual(Path(trained_adapter(tmp, "equipe/cr")).name, "final")
+
+
+class UnpackTest(unittest.TestCase):
+    def test_rejects_a_zip_that_writes_elsewhere(self):
+        import zipfile
+        from notitia_train import unpack
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp, "piege.zip")
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("checkpoint-5/../../evil.txt", "x")
+            with self.assertRaises(SystemExit):
+                unpack.main([str(archive)])
+            self.assertFalse(Path(tmp, "evil.txt").exists())
+
+
+class TrainingPairsTest(unittest.TestCase):
+    def test_a_pair_is_the_apps_prompt_then_the_reference(self):
+        from notitia_train.train import training_pairs
+
+        class FakeTokenizer:
+            def apply_chat_template(self, messages, tokenize, enable_thinking):
+                return "".join(f"<|{m['role']}|>{m['content']}<|end|>\n" for m in messages)
+
+        sample = store.examples("minutes", sample=True)[0]
+        pair = training_pairs(FakeTokenizer(), minutes, [sample])[0]
+        self.assertTrue(pair["prompt"].startswith("<|system|>" + minutes.SYSTEM))
+        self.assertTrue(pair["prompt"].endswith("<|assistant|>"))
+        self.assertIn("[00:03] Bon, on commence.", pair["prompt"])
+        self.assertEqual(pair["completion"], minutes.target_text(sample["target"]) + "<|end|>")
 
 
 if __name__ == "__main__":
