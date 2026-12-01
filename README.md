@@ -11,7 +11,7 @@ Notitia enregistre une réunion, la transcrit et en tire un compte rendu, sans q
 | [`docs/`](docs/README.md) | Toute la documentation : bien démarrer, le cadre, l'architecture, les décisions |
 | [`training/`](training/README.md) | L'atelier qui entraîne les modèles de l'app, en Python |
 
-Pour lancer l'app Android ou iPhone, une seule commande à la racine : `./notitia`.
+Pour lancer l'app Android ou iPhone, une seule commande à la racine : `./notitia`. Pour ouvrir l'atelier d'entraînement : `training/atelier.bat` sous Windows, `training/atelier.sh` sous Linux.
 
 Tu rejoins l'équipe ? Commence par [Bien démarrer](docs/demarrer.md).
 

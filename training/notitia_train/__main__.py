@@ -2,6 +2,7 @@ import importlib
 import sys
 
 COMMANDS = {
+    "studio": "Ouvre l'atelier dans le navigateur : données, entraînements, notes, essais",
     "check": "Vérifie l'installation : GPU, librairies, passerelle, prompts de l'app, données",
     "generate": "Fait écrire des exemples par le modèle professeur, relus sans leur plan par deux modèles",
     "label": "Fait écrire la référence des exemples venus d'ailleurs, sûre quand deux modèles s'accordent",
