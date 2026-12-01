@@ -20,16 +20,17 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @AppStorage(Preferences.Keys.noteSortOrder) private var sortOrder = NoteSortOrder.modified
+    @AppStorage(Preferences.Keys.appearance) private var appearance = AppAppearance.system
 
     var body: some View {
         Form {
+            Picker("Apparence", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appearance) { appearance.apply() }
             Picker("Trier les notes par", selection: $sortOrder) {
                 ForEach(NoteSortOrder.allCases) { Text($0.label).tag($0) }
-            }
-            LabeledContent("Apparence") {
-                Text("Suit le réglage du système (clair ou sombre), avec le violet de Notitia comme sur le téléphone.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
             }
             LabeledContent("Version") {
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")

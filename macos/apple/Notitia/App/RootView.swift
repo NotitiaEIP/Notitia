@@ -28,6 +28,7 @@ struct RootView: View {
         }
         .task {
             if workspace == nil { workspace = Workspace(services: services) }
+            AppAppearance.current.apply()
             #if DEBUG
             if let workspace, DebugSnapshots.isEnabled { Task { await DebugSnapshots.run(workspace) } }
             #endif
