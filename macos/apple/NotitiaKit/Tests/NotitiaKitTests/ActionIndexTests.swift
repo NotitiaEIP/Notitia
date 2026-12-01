@@ -60,10 +60,21 @@ struct ActionIndexTests {
     }
 
     @Test func echeanceEcriteDansLaLigne() throws {
-        let due = try #require(ActionParser.parse("Envoyer le devis avant le 10/12/2026").due)
-        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: due)
-        #expect(day.year == 2026)
-        #expect(ActionParser.parse("Préparer la démo").due == nil)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Paris"))
+        // Mardi 1er décembre 2026.
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 10)))
+        func due(_ text: String) -> DateComponents? {
+            ActionParser.parse(text, now: now, calendar: calendar).due.map { calendar.dateComponents([.year, .month, .day], from: $0) }
+        }
+        #expect(due("Envoyer le devis avant le 10/12/2026") == DateComponents(year: 2026, month: 12, day: 10))
+        #expect(due("Envoyer le devis avant le 10/12") == DateComponents(year: 2026, month: 12, day: 10))
+        #expect(due("Finir la transcription le 14 déc.") == DateComponents(year: 2026, month: 12, day: 14))
+        #expect(due("Préparer le scénario pour vendredi") == DateComponents(year: 2026, month: 12, day: 4))
+        #expect(due("Rappeler le cabinet demain") == DateComponents(year: 2026, month: 12, day: 2))
+        #expect(due("Relancer le jury le 25/11") == DateComponents(year: 2026, month: 11, day: 25), "une date récente est un retard")
+        #expect(due("Bilan le 15 janvier") == DateComponents(year: 2027, month: 1, day: 15))
+        #expect(due("Préparer la démo") == nil)
     }
 
     @Test func rubriquesParEcheance() throws {

@@ -59,7 +59,7 @@ public enum ActionParser {
     private static var prefixOwner: Regex<(Substring, Substring)> { /^\s*(\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)?)\s*:\s+/ }
     private static var mention: Regex<(Substring, Substring)> { /@(\p{L}[\p{L}'-]*)/ }
 
-    public static func parse(_ text: String) -> (text: String, owner: String?, due: Date?) {
+    public static func parse(_ text: String, now: Date = .now, calendar: Calendar = .current) -> (text: String, owner: String?, due: Date?) {
         var rest = text
         var owner: String?
         if let match = rest.firstMatch(of: mention) {
@@ -70,12 +70,47 @@ public enum ActionParser {
             rest.removeSubrange(match.range)
         }
         rest = rest.replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (rest, owner, dueDate(in: rest))
+        return (rest, owner, dueDate(in: rest, now: now, calendar: calendar))
     }
 
-    static func dueDate(in text: String) -> Date? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
-        return detector.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.date
+    private static let months = ["janv": 1, "fevr": 2, "mars": 3, "avr": 4, "mai": 5, "juin": 6, "juil": 7, "aout": 8,
+                                 "sept": 9, "oct": 10, "nov": 11, "dec": 12]
+    private static let weekdays = ["dimanche": 1, "lundi": 2, "mardi": 3, "mercredi": 4, "jeudi": 5, "vendredi": 6, "samedi": 7]
+
+    /// Dates écrites en français : « 10/12 », « 10/12/2026 », « 4 déc. », « vendredi », « demain ».
+    /// Sans année, c'est la prochaine fois que la date revient. Un détecteur du système dépendrait de la langue du Mac.
+    static func dueDate(in text: String, now: Date, calendar: Calendar) -> Date? {
+        let today = calendar.startOfDay(for: now)
+        let folded = NoteSearch.fold(text)
+
+        func upcoming(day: Int, month: Int, year: Int?) -> Date? {
+            if let year { return calendar.date(from: DateComponents(year: year, month: month, day: day)) }
+            let thisYear = calendar.component(.year, from: today)
+            guard let date = calendar.date(from: DateComponents(year: thisYear, month: month, day: day)) else { return nil }
+            // Une date passée de plus d'un mois vise l'an prochain ; plus récente, c'est un retard.
+            if let monthAgo = calendar.date(byAdding: .month, value: -1, to: today), date < monthAgo {
+                return calendar.date(byAdding: .year, value: 1, to: date)
+            }
+            return date
+        }
+
+        if let match = folded.firstMatch(of: /(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/),
+           let day = Int(match.1), let month = Int(match.2), (1...31).contains(day), (1...12).contains(month) {
+            let year = match.3.flatMap { Int($0) }.map { $0 < 100 ? 2000 + $0 : $0 }
+            return upcoming(day: day, month: month, year: year)
+        }
+        if let match = folded.firstMatch(of: /(\d{1,2})(?:er)? (janv|fevr|mars|avr|mai|juin|juil|aout|sept|oct|nov|dec)\p{L}*\.?(?: (\d{4}))?/),
+           let day = Int(match.1), let month = months[String(match.2)] {
+            return upcoming(day: day, month: month, year: match.3.flatMap { Int($0) })
+        }
+        let words = Set(folded.split { !$0.isLetter }.map(String.init))
+        if words.contains("demain") {
+            return calendar.date(byAdding: .day, value: 1, to: today)
+        }
+        if let weekday = weekdays.first(where: { words.contains($0.key) })?.value {
+            return calendar.nextDate(after: today, matching: DateComponents(weekday: weekday), matchingPolicy: .nextTime)
+        }
+        return nil
     }
 }
 
