@@ -10,18 +10,30 @@ struct AskHistoryView: View {
     var body: some View {
         @Bindable var ask = workspace.ask
         List(selection: $ask.selectedID) {
-            ForEach(ask.conversations) { conversation in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(conversation.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(preview(of: conversation))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+            ForEach(NoteDateSection.grouped(ask.conversations, date: \.createdAt)) { group in
+                Section(group.section.title) {
+                    ForEach(group.items) { conversation in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                                Text(conversation.title)
+                                    .font(.body.weight(.semibold))
+                                    .lineLimit(1)
+                                Spacer(minLength: Spacing.xs)
+                                Text(conversation.createdAt.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Text(preview(of: conversation))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        .padding(.vertical, Spacing.s)
+                        .padding(.horizontal, Spacing.xs)
+                        .tag(conversation.id)
+                    }
                 }
-                .padding(.vertical, Spacing.xs)
-                .tag(conversation.id)
             }
         }
         .listStyle(.inset)
@@ -44,11 +56,11 @@ struct AskHistoryView: View {
         }
     }
 
+    /// Début du premier passage cité, comme l'aperçu d'un message.
     private func preview(of conversation: AskConversation) -> String {
-        guard let last = conversation.exchanges.last else { return conversation.createdAt.formatted(date: .omitted, time: .shortened) }
-        return last.sources.isEmpty
-            ? String(localized: "Rien trouvé")
-            : last.sources.count == 1 ? String(localized: "1 source") : String(localized: "\(last.sources.count) sources")
+        guard let last = conversation.exchanges.last else { return String(localized: "Aucune question pour l'instant") }
+        guard let first = last.sources.first else { return String(localized: "Rien trouvé dans vos réunions") }
+        return "\(first.noteTitle) : \(first.passage)"
     }
 }
 
@@ -57,25 +69,35 @@ struct AskConversationView: View {
     @Environment(Workspace.self) private var workspace
     @FocusState private var isFieldFocused: Bool
 
-    private let suggestions: [String] = [
-        String(localized: "Qu'a-t-on décidé pour la démo ?"),
-        String(localized: "Qui doit envoyer le compte rendu ?"),
-        String(localized: "Quand a-t-on parlé du budget ?"),
-        String(localized: "Quelles questions restent ouvertes ?"),
+    private let suggestions: [(text: String, symbol: String)] = [
+        (String(localized: "Qu'a-t-on décidé pour la démo ?"), "checkmark.seal"),
+        (String(localized: "Qui doit envoyer le compte rendu ?"), "person"),
+        (String(localized: "Quand a-t-on parlé du budget ?"), "calendar"),
+        (String(localized: "Quelles questions restent ouvertes ?"), "questionmark.bubble"),
     ]
 
     var body: some View {
-        @Bindable var ask = workspace.ask
-        let exchanges = ask.selected?.exchanges ?? []
+        let exchanges = workspace.ask.selected?.exchanges ?? []
+        Group {
+            if exchanges.isEmpty {
+                emptyState
+            } else {
+                conversation(exchanges)
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .safeAreaInset(edge: .bottom) { inputBar }
+        .navigationTitle("Demander à Notitia")
+        .navigationSubtitle("Dans toutes les réunions et les notes")
+        .onAppear { isFieldFocused = true }
+    }
+
+    private func conversation(_ exchanges: [AskExchange]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.xl) {
-                    if exchanges.isEmpty {
-                        emptyState
-                    } else {
-                        ForEach(exchanges) { exchange in
-                            exchangeView(exchange).id(exchange.id)
-                        }
+                    ForEach(exchanges) { exchange in
+                        exchangeView(exchange).id(exchange.id)
                     }
                 }
                 .frame(maxWidth: Metrics.readableWidth, alignment: .leading)
@@ -89,29 +111,53 @@ struct AskConversationView: View {
                 if let id = exchanges.last?.id { withAnimation(.smooth) { proxy.scrollTo(id, anchor: .top) } }
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
-        .safeAreaInset(edge: .bottom) { inputBar }
-        .navigationTitle("Demander à Notitia")
-        .navigationSubtitle("Dans toutes les réunions et les notes")
-        .onAppear { isFieldFocused = true }
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
-            Text("Que voulez-vous retrouver ?")
-                .font(.system(size: 26, weight: .bold))
-            Text("Posez une question sur vos réunions et vos notes. Notitia cite les passages qui en parlent, et tout se passe sur ce Mac.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            FlowLayout(spacing: Spacing.s).callAsFunction {
-                ForEach(suggestions, id: \.self) { suggestion in
-                    Button(suggestion) { send(suggestion) }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
+        VStack(spacing: Spacing.l) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Color.notitia)
+                .frame(width: 64, height: 64)
+                .glassEffect(.regular.tint(Color.notitia.opacity(0.15)), in: Circle())
+                .accessibilityHidden(true)
+            VStack(spacing: Spacing.s) {
+                Text("Que voulez-vous retrouver ?")
+                    .font(.system(size: 26, weight: .bold))
+                Text("Posez une question sur vos réunions et vos notes. Notitia cite les passages qui en parlent, et tout se passe sur ce Mac.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s), GridItem(.flexible(), spacing: Spacing.s)],
+                      spacing: Spacing.s) {
+                ForEach(suggestions, id: \.text) { suggestion in
+                    Button {
+                        send(suggestion.text)
+                    } label: {
+                        HStack(alignment: .top, spacing: Spacing.m) {
+                            Image(systemName: suggestion.symbol)
+                                .foregroundStyle(Color.notitia)
+                                .frame(width: 18)
+                            Text(suggestion.text)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(Spacing.m)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
+                        .contentShape(RoundedRectangle(cornerRadius: Radius.l))
+                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: Radius.l))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(0.5)))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .padding(.top, Spacing.s)
         }
-        .padding(.top, Spacing.xxl)
+        .frame(maxWidth: 620)
+        .padding(.horizontal, Spacing.xxl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func exchangeView(_ exchange: AskExchange) -> some View {

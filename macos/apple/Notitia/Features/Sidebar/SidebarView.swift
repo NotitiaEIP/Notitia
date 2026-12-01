@@ -16,16 +16,16 @@ struct SidebarView: View {
         let rootFolders = folders.filter { $0.parent == nil }
         List(selection: $workspace.sidebarSelection) {
             Section {
-                Label("Notes", systemImage: "note.text")
+                SidebarLabel("Notes", systemImage: "note.text", item: .allNotes)
                     .badge(activeNotes.count)
                     .tag(SidebarItem.allNotes)
-                Label("Réunions", systemImage: "waveform")
+                SidebarLabel("Réunions", systemImage: "waveform", item: .recordings)
                     .badge(activeNotes.filter(\.hasRecording).count)
                     .tag(SidebarItem.recordings)
-                Label("Actions", systemImage: "checkmark.circle")
+                SidebarLabel("Actions", systemImage: "checkmark.circle", item: .actions)
                     .badge(openActionCount)
                     .tag(SidebarItem.actions)
-                Label("Demander à Notitia", systemImage: "sparkle.magnifyingglass")
+                SidebarLabel("Demander à Notitia", systemImage: "sparkles", item: .ask)
                     .tag(SidebarItem.ask)
             }
 
@@ -54,11 +54,7 @@ struct SidebarView: View {
             if !tags.isEmpty {
                 Section("Tags") {
                     ForEach(tags) { tag in
-                        Label {
-                            Text(tag.name)
-                        } icon: {
-                            Image(systemName: "number").foregroundStyle(tag.color.color)
-                        }
+                        SidebarLabel(tag.name, systemImage: "number", item: .tag(tag.uid))
                         .badge(tag.notes.filter { !$0.isTrashed }.count)
                         .tag(SidebarItem.tag(tag.uid))
                         .contextMenu {
@@ -77,7 +73,7 @@ struct SidebarView: View {
             }
 
             Section {
-                Label("Corbeille", systemImage: "trash")
+                SidebarLabel("Corbeille", systemImage: "trash", item: .trash)
                     .badge(trashedNotes.count)
                     .tag(SidebarItem.trash)
                     .dropDestination(for: String.self) { items, _ in
@@ -143,6 +139,31 @@ extension SidebarView {
     }
 }
 
+/// Ligne de la barre latérale : icône grise, violette quand la ligne est choisie (maquette commune).
+struct SidebarLabel: View {
+    let title: String
+    let systemImage: String
+    let item: SidebarItem
+    @Environment(Workspace.self) private var workspace
+
+    init(_ title: String, systemImage: String, item: SidebarItem) {
+        self.title = title
+        self.systemImage = systemImage
+        self.item = item
+    }
+
+    var body: some View {
+        let isSelected = workspace.sidebarSelection == item
+        Label {
+            Text(title)
+                .fontWeight(isSelected ? .semibold : .regular)
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(isSelected ? AnyShapeStyle(Color.notitia) : AnyShapeStyle(.secondary))
+        }
+    }
+}
+
 /// En haut de la barre latérale : « Enregistrer une réunion », ou l'enregistrement en cours.
 struct SidebarRecordButton: View {
     @Environment(Workspace.self) private var workspace
@@ -190,12 +211,7 @@ struct FolderRow: View {
     @State private var isTargeted = false
 
     var body: some View {
-        Label {
-            Text(folder.name)
-        } icon: {
-            Image(systemName: folder.symbolName)
-                .foregroundStyle(folder.color.color)
-        }
+        SidebarLabel(folder.name, systemImage: folder.symbolName, item: .folder(folder.uid))
         .badge(folder.notes.filter { !$0.isTrashed }.count)
         .draggable(DragPayload.folder(folder.uid)) {
             Label(folder.name, systemImage: folder.symbolName)
