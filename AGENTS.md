@@ -38,6 +38,7 @@ En cas de doute sur une de ces règles, arrête-toi et demande plutôt que devin
 - `macos/` : l'app Mac en Swift, avec son projet Xcode et le package `NotitiaKit` dans `macos/apple/`. Ses règles propres sont dans `macos/CLAUDE.md`.
 - `desktop/` : l'app de bureau pour Windows et Linux, une interface web dans Tauri posée directement sur le cœur (`host/` pour tout ce qui n'est pas une fenêtre, `src-tauri/` pour la fenêtre, `src/` pour l'interface). Sa doc est `desktop/README.md`.
 - `training/` : l'atelier qui entraîne les modèles de l'app, en Python, hors du build Gradle. Son `README.md` dit comment le lancer ; ses tests se lancent depuis `training/` : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .` (sous Linux : `.venv/bin/python`).
+- `website/` : le site public, des pages statiques en Astro à la charte de `DESIGN.md`, sans traceur ni rien chargé d'un autre site. Sa doc est `website/README.md`.
 
 Le code propre à une plateforme se cache derrière une interface déclarée dans `commonMain` :
 
@@ -65,6 +66,7 @@ Le cœur se branche de la même façon : `NotitiaCore`, dans `commonMain` (`brid
 - iOS : `./notitia ios` ouvre `mobile/iosApp/iosApp.xcodeproj` dans Xcode, sur un Mac. Sous Linux et Windows, le Kotlin d'iOS se compile (`cd mobile && ./gradlew :shared:compileKotlinIosSimulatorArm64`) mais l'app ne se construit pas : la CI la construit pour le simulateur sur un Mac de GitHub (job `ios`) dès qu'une PR touche `mobile/`.
 - Mac : ouvrir `macos/apple/Notitia.xcodeproj` dans Xcode, et tester `NotitiaKit` avec `cd macos/apple/NotitiaKit && swift test`, sur un Mac seulement. Le build Gradle ignore `macos/`, et la CI lance ces tests sur un Mac de GitHub (job `macos`) dès qu'une PR touche `macos/`.
 - Windows et Linux : `cd desktop && npm install && npm run tauri dev` lance l'app, `npm test` et `cargo test -p notitia-desktop-host` la testent (aucune fenêtre requise), `npm run tauri build` fabrique les installateurs du système où on le lance. La CI le fait sur Linux et Windows (workflow `desktop`) dès qu'une PR touche `desktop/` ou `core/`. Prérequis et pièges dans `desktop/README.md`.
+- Le site : `cd website && npm install && npm run dev` le lance sur http://localhost:4321, `npm run build` le construit. La CI le construit dès qu'une PR touche `website/`, et le publie sur GitHub Pages à chaque fusion sur `main` (workflow `website`).
 
 ## Conventions
 

@@ -10,6 +10,7 @@ Notitia enregistre une réunion, la transcrit et en tire un compte rendu, sans q
 | [`desktop/`](desktop/README.md) | L'app Windows et Linux, une interface web dans Tauri |
 | [`docs/`](docs/README.md) | Toute la documentation : bien démarrer, le cadre, l'architecture, les décisions |
 | [`training/`](training/README.md) | L'atelier qui entraîne les modèles de l'app, en Python |
+| [`website/`](website/README.md) | Le site public, en Astro |
 
 Pour lancer l'app Android ou iPhone, une seule commande à la racine : `./notitia`. Pour ouvrir l'atelier d'entraînement : `training/atelier.bat` sous Windows, `training/atelier.sh` sous Linux.
 

@@ -14,6 +14,7 @@
 **/ai/                           @Alexou52 @sadikamine1
 # After **/minutes/, so the workshop's own minutes folders stay with it.
 /training/                       @Alexou52 @AdamLbrz
+/website/                        @sadikamine1 @Alexou52
 
 /AGENTS.md                       @clembdn @nathanderenty
 /CLAUDE.md                       @clembdn @nathanderenty
