@@ -1732,7 +1732,13 @@ mod tests {
         let phone = phone.relaunched();
         assert_eq!(phone.list().len(), 2);
         for entry in fs::read_dir(phone.folder.path()).unwrap() {
-            let file = fs::read(entry.unwrap().path()).unwrap();
+            let path = entry.unwrap().path();
+            // Never written, and unreadable on Windows while a session holds it: its size says it holds no word.
+            if path.ends_with("lock") {
+                assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+                continue;
+            }
+            let file = fs::read(path).unwrap();
             for words in ["confidentielle", "Bonjour", "budget secret"] {
                 assert!(!file.windows(words.len()).any(|window| window == words.as_bytes()), "{words}");
             }
