@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,10 @@ const INDEX: &str = "index";
 const SETTINGS: &str = "settings";
 // The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
 const CALL: &str = "call";
+// Locked by the one session that keeps the meetings of the folder (Library::open_at), tried for half a second.
+const LOCK: &str = "lock";
+const HOLDING_TRIES: u32 = 50;
+const HOLDING_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 
 // The one place that touches the disk, one file per meeting: a damaged file loses one meeting and not all of them.
 // A meeting and the index are sealed here (src/library/sealed.rs), its audio by src/audio, which is handed the file.
@@ -50,6 +54,26 @@ impl Store {
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.create(&directory)?;
         Ok(Self { directory, key })
+    }
+
+    // The lock of the folder, held until the file is dropped: the system lets it go when the process ends, crashed or
+    // not. An error is the folder held by another session. A system that keeps no lock (a network share), or a folder
+    // where the file cannot be made, opens as before, unguarded: refusing would lock the user out of the meetings.
+    pub fn hold(&self) -> io::Result<Option<File>> {
+        let Ok(file) = owned().read(true).write(true).create(true).truncate(false).open(self.directory.join(LOCK))
+        else {
+            return Ok(None);
+        };
+        // A lock is the open file's: a program the app starts holds a copy of it from its fork to its exec, a few
+        // milliseconds during which a session closed a moment ago still seems to keep the folder.
+        for _ in 0..HOLDING_TRIES {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(HOLDING_PAUSE),
+                Err(TryLockError::Error(_)) => return Ok(None),
+            }
+        }
+        Err(io::ErrorKind::WouldBlock.into())
     }
 
     pub fn key(&self) -> Option<&Key> {

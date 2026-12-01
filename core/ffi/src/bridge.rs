@@ -54,7 +54,8 @@ impl From<LibraryError> for BridgeError {
     fn from(error: LibraryError) -> Self {
         match error {
             LibraryError::NotFound => BridgeError::NotFound,
-            LibraryError::Unreadable => BridgeError::Unreadable,
+            // A phone runs one process: a second session on its folder is a fault of the app, as an unreadable one.
+            LibraryError::Unreadable | LibraryError::Busy => BridgeError::Unreadable,
         }
     }
 }

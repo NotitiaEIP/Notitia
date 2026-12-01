@@ -51,6 +51,8 @@ pub enum LibraryError {
     NotFound,
     // The folder or the file of the meeting.
     Unreadable,
+    // Another session, in this process or another, keeps the meetings of this folder.
+    Busy,
 }
 
 impl fmt::Display for LibraryError {
@@ -58,6 +60,7 @@ impl fmt::Display for LibraryError {
         f.write_str(match self {
             LibraryError::NotFound => "no meeting has this identifier",
             LibraryError::Unreadable => "the meetings cannot be read",
+            LibraryError::Busy => "another session holds the meetings",
         })
     }
 }
@@ -100,6 +103,9 @@ struct Chosen {
 pub struct Library {
     // With the key of the app: without one, no meeting nor audio is written, and no audio is read.
     store: Store,
+    // Two sessions on one folder would each keep the meetings in memory and write over each other's files, and the
+    // guard of one would take the call of the other for a crash (docs/adr/0018-modeles-du-coeur.md, point 14).
+    _held: Option<std::fs::File>,
     device: String,
     listener: Arc<dyn Listener>,
     clock: Clock,
@@ -132,6 +138,8 @@ impl Library {
     ) -> Result<Self, LibraryError> {
         let read = |_: io::Error| LibraryError::Unreadable;
         let store = Store::open(directory, key).map_err(read)?;
+        // Before anything is written or a draft deleted: the drafts of another session are its writes under way.
+        let held = store.hold().map_err(|_| LibraryError::Busy)?;
         let device = store.device().map_err(read)?;
         let Loaded { meetings: stored, index, clear } = store.load(clock()).map_err(read)?;
         // A recording the app did not live to stop lasts as long as its audio. Only an audio whose size tells
@@ -175,6 +183,7 @@ impl Library {
         }
         let library = Self {
             store,
+            _held: held,
             device,
             listener,
             clock,
@@ -1214,7 +1223,8 @@ mod tests {
         let mut reader = phone.library.audio(&id("recorded-1")).unwrap();
         assert_eq!((reader.duration_ms(), reader.read(0, 1_400).unwrap()[0].len()), (1_400, 22_400));
         // The next launch keeps it, and deleting the meeting does not.
-        let phone = launch(phone.folder);
+        drop(reader);
+        let phone = phone.relaunched();
         assert_eq!(phone.library.audio(&id("recorded-1")).unwrap().duration_ms(), 1_400);
         phone.delete(&["recorded-1"]);
         assert!(!phone.path("recorded-1.audio").exists());
@@ -1238,11 +1248,87 @@ mod tests {
         let phone = phone(&[meeting("recorded-1")]);
         phone.library.record(&id("recorded-1"), 1).unwrap().finish().unwrap();
         let sealed = fs::read(phone.path("recorded-1.audio")).unwrap();
+        // Opened again without its key, as an app whose vault does not answer.
+        let Phone { folder, library, .. } = phone;
+        drop(library);
         let app = Arc::new(App::default());
-        let keyless = Library::open_at(phone.folder.path().into(), None, app, Box::new(|| NOW)).unwrap();
+        let keyless = Library::open_at(folder.path().into(), None, app, Box::new(|| NOW)).unwrap();
         assert_eq!(keyless.record(&id("recorded-1"), 1).err(), Some(AudioError::Locked));
         assert_eq!(keyless.audio(&id("recorded-1")).err(), Some(AudioError::Locked));
-        assert_eq!(fs::read(phone.path("recorded-1.audio")).unwrap(), sealed);
+        assert_eq!(fs::read(folder.path().join("recorded-1.audio")).unwrap(), sealed);
+    }
+
+    fn open_again(folder: &std::path::Path) -> Result<Library, LibraryError> {
+        Library::open_at(folder.into(), Some(key(1)), Arc::new(App::default()), Box::new(|| NOW))
+    }
+
+    #[test]
+    fn a_folder_kept_by_a_session_is_refused_to_another_until_it_closes() {
+        let phone = phone(&[meeting("recorded-1")]);
+        // A write of the first session under way: the second must neither delete it nor write anything.
+        fs::write(phone.path("recorded-1.notitia.tmp"), "half a meeting").unwrap();
+        fs::remove_file(phone.path("device")).unwrap();
+        assert_eq!(open_again(phone.folder.path()).err(), Some(LibraryError::Busy));
+        assert!(phone.path("recorded-1.notitia.tmp").exists());
+        assert!(!phone.path("device").exists());
+        let Phone { folder, library, .. } = phone;
+        drop(library);
+        assert_eq!(
+            open_again(folder.path()).unwrap().meeting(&id("recorded-1")).map(|kept| kept.id),
+            Ok(id("recorded-1"))
+        );
+    }
+
+    // Killed when dropped, even by a failed assertion: never left parked behind the tests.
+    struct Other(std::process::Child);
+
+    impl Drop for Other {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // Asked every 10 ms, for 30 s at most.
+    fn soon(test: impl Fn() -> bool) -> bool {
+        for _ in 0..3_000 {
+            if test() {
+                return true;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    // The test binary run again, as another app on the same folder: it keeps the folder until it is killed, with no
+    // chance to let it go, as a crash would.
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "the other app is another process")]
+    fn a_folder_kept_by_another_process_is_refused_until_that_process_dies() {
+        const AS_THE_OTHER: &str = "NOTITIA_KEEP_FOLDER";
+        if let Some(folder) = std::env::var_os(AS_THE_OTHER) {
+            let folder = PathBuf::from(folder);
+            let _library = open_again(&folder).unwrap();
+            fs::write(folder.join("kept"), "").unwrap();
+            loop {
+                thread::park();
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "library::tests::a_folder_kept_by_another_process_is_refused_until_that_process_dies"])
+            .args(["--test-threads", "1", "--nocapture"])
+            .env(AS_THE_OTHER, folder.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let other = Other(other);
+        assert!(soon(|| folder.path().join("kept").exists()), "the other process never opened the folder");
+        assert_eq!(open_again(folder.path()).err(), Some(LibraryError::Busy));
+        drop(other);
+        // Windows lets the locks of a dead process go a moment after it ends, not always by the time it is waited for.
+        assert!(soon(|| open_again(folder.path()).is_ok()), "the lock of a dead process is never let go");
     }
 
     #[test]
@@ -1646,7 +1732,13 @@ mod tests {
         let phone = phone.relaunched();
         assert_eq!(phone.list().len(), 2);
         for entry in fs::read_dir(phone.folder.path()).unwrap() {
-            let file = fs::read(entry.unwrap().path()).unwrap();
+            let path = entry.unwrap().path();
+            // Never written, and unreadable on Windows while a session holds it: its size says it holds no word.
+            if path.ends_with("lock") {
+                assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+                continue;
+            }
+            let file = fs::read(path).unwrap();
             for words in ["confidentielle", "Bonjour", "budget secret"] {
                 assert!(!file.windows(words.len()).any(|window| window == words.as_bytes()), "{words}");
             }

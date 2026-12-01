@@ -319,6 +319,16 @@ mod tests {
     }
 
     #[test]
+    fn a_second_session_on_the_same_folder_is_refused_until_the_first_closes() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, first) = opened(&folder);
+        let second = Session::open(folder.path(), Some(key(1)), Arc::new(App::default()));
+        assert_eq!(second.err().map(|error| error.to_string()), Some("another session holds the meetings".into()));
+        drop(first);
+        assert!(Session::open(folder.path(), Some(key(1)), Arc::new(App::default())).is_ok());
+    }
+
+    #[test]
     fn a_session_is_shared_by_the_threads_of_an_app() {
         fn shared<T: Send + Sync>() {}
         shared::<Session>();

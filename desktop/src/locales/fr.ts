@@ -142,6 +142,8 @@ export const fr = {
   open: {
     failedTitle: "Notitia ne peut pas ouvrir vos réunions",
     failedBody: "Le dossier des réunions est illisible. Vérifiez qu’il existe et que vous pouvez y écrire.",
+    busyTitle: "Notitia est déjà ouvert sur cet ordinateur",
+    busyBody: "Vos réunions sont ouvertes dans une autre fenêtre de Notitia. Fermez-la, puis relancez Notitia.",
     loading: "Ouverture de vos réunions…",
   },
 

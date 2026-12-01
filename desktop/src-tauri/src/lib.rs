@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use notitia_desktop_host::Desktop;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri_plugin_single_instance as single_instance;
 
 // The core, once the window has asked for it: the window listens first, then opens, so it misses no event.
 #[derive(Default)]
@@ -26,19 +27,26 @@ fn desktop(core: &State<'_, Core>) -> Result<Arc<Desktop>, String> {
 // answers with what the settings show. Every event of the core reaches the window as the text of a JSON object, on
 // the event `core`.
 #[tauri::command]
-async fn core_open(app: AppHandle, core: State<'_, Core>) -> Result<String, String> {
+async fn core_open(app: AppHandle) -> Result<String, String> {
     let root = app.path().app_local_data_dir().map_err(|_| "unreadable".to_owned())?;
     let emitter = app.clone();
     let emit = Arc::new(move |event: String| {
         let _ = emitter.emit("core", event);
     });
-    let mut held = locked(&core.0);
-    // A window that reloads opens again: the files are not held twice.
-    *held = None;
-    let opened = Desktop::open(&root, emit).map_err(|refusal| refusal.code().to_owned())?;
-    let info = opened.info().json();
-    *held = Some(Arc::new(opened));
-    Ok(info)
+    // A window that reloads opens again: the one before is closed first, or the folder would be held twice. Seconds at
+    // most, off the threads that serve the window.
+    let opening = tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let mut held = locked(&core.0);
+        if let Some(before) = held.take() {
+            Desktop::close(before);
+        }
+        let opened = Desktop::open(&root, emit).map_err(|refusal| refusal.code().to_owned())?;
+        let info = opened.info().json();
+        *held = Some(Arc::new(opened));
+        Ok(info)
+    });
+    opening.await.map_err(|_| "failed".to_owned())?
 }
 
 #[tauri::command]
@@ -88,17 +96,21 @@ async fn microphones(core: State<'_, Core>) -> Result<Vec<String>, String> {
 }
 
 pub fn run() {
-    let built = tauri::Builder::default().manage(Core::default()).invoke_handler(tauri::generate_handler![
-        core_open,
-        core_apply,
-        org_apply,
-        org_maintain,
-        core_meeting,
-        core_sound,
-        recording_start,
-        recording_command,
-        microphones
-    ]);
+    // First, so that a second launch ends before it opens anything.
+    let built = tauri::Builder::default()
+        .plugin(single_instance::init(|app, _, _| bring_to_front(app)))
+        .manage(Core::default())
+        .invoke_handler(tauri::generate_handler![
+            core_open,
+            core_apply,
+            org_apply,
+            org_maintain,
+            core_meeting,
+            core_sound,
+            recording_start,
+            recording_command,
+            microphones
+        ]);
     let Ok(app) = built.build(tauri::generate_context!()) else {
         // The window cannot open: there is nothing left to show the reason in.
         return;
@@ -107,8 +119,17 @@ pub fn run() {
         // The recorder writes what it heard when it is dropped: closing the app is not left to the process.
         if let RunEvent::Exit = event
             && let Some(core) = app.try_state::<Core>()
+            && let Some(opened) = locked(&core.0).take()
         {
-            *locked(&core.0) = None;
+            Desktop::close(opened);
         }
     });
+}
+
+fn bring_to_front(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }

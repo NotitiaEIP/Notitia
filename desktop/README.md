@@ -182,8 +182,9 @@ protocole existera, c'est `src/views/linkDevice.ts` qu'on branchera (le dessin d
 
 Ce que l'app tient par construction, en plus des règles du cœur :
 
-- **Aucune connexion.** La fenêtre n'a aucun plugin, aucune permission de fichier ni de commande système
-  (`capabilities/default.json`). Sa politique de contenu (`tauri.conf.json`) n'autorise que l'interface elle-même et le
+- **Aucune connexion.** La fenêtre n'a aucune permission de fichier ni de commande système
+  (`capabilities/default.json`). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
+  ouverte quand on relance Notitia. Sa politique de contenu (`tauri.conf.json`) n'autorise que l'interface elle-même et le
   canal interne de Tauri : pas de police, de script ni d'image venus d'Internet. Pas de télémétrie, pas de rapport
   d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener` et
   `UdpSocket`, et `deny.toml` refuse les clients HTTP et TLS (`reqwest`, `hyper`, `rustls`, `openssl`…) et les SDK de
@@ -242,4 +243,13 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 - **`alsa-sys` ne compile pas** : il manque `libasound2-dev` et `pkg-config`.
 - **Le port 1420 est pris** : Vite est réglé en `strictPort`, car `tauri.conf.json` y pointe. Libérer le port.
 - **Windows : le micro est muet** : Paramètres › Confidentialité › Microphone, autoriser les apps de bureau.
-- **Recharger la fenêtre en dev** rouvre le cœur : un enregistrement en cours est alors repris comme après un arrêt brutal, rien n'est perdu mais il faut le reprendre.
+- **Notitia lancé deux fois** ramène la première fenêtre au premier plan, sans rien ouvrir de plus. Deux Notitia ne
+  tiennent jamais le même dossier : le cœur verrouille `meetings/`, l'app tout le dossier (`lock`), et le système lâche
+  ces verrous à la fin du processus, même après un plantage. Si la première fenêtre ne peut pas être ramenée (pas de
+  bus D-Bus sous Linux), la deuxième dit « Notitia est déjà ouvert sur cet ordinateur ».
+- **`GLib-GIO-ERROR … does not contain a key named 'antialiasing'`, puis `Aborted`** : l'app est lancée depuis le
+  terminal de VS Code installé en snap, qui passe ses propres schémas GNOME (`GSETTINGS_SCHEMA_DIR`, `GTK_PATH`,
+  `XDG_DATA_DIRS`) à tout ce qu'il lance. Toute app GTK 3 y plante. La lancer depuis le Terminal du système.
+- **`npm run tauri dev` ramène l'app installée** au lieu de s'ouvrir : les deux ont le même identifiant et le même
+  dossier. Fermer l'app installée avant de développer.
+- **Recharger la fenêtre en dev** rouvre le cœur, une fois l'ancien fermé : un enregistrement en cours est alors repris comme après un arrêt brutal, rien n'est perdu mais il faut le reprendre.

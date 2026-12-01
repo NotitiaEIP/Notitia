@@ -143,6 +143,8 @@ export const en: Strings = {
   open: {
     failedTitle: "Notitia cannot open your meetings",
     failedBody: "The meetings folder cannot be read. Check that it exists and that you can write to it.",
+    busyTitle: "Notitia is already open on this computer",
+    busyBody: "Your meetings are open in another Notitia window. Close it, then start Notitia again.",
     loading: "Opening your meetings…",
   },
 
