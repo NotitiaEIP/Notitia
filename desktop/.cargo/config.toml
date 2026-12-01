@@ -1,0 +1,4 @@
+# The C runtime of Visual C++ linked into the program, the C++ of whisper.cpp with it (core/ggml/build.rs): a Windows
+# that never installed it runs the app all the same. CI checks that the program asks for none of its DLLs.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

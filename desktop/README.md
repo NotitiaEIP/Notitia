@@ -25,7 +25,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, micro, rappel RGPD, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
 | **QR code** pour lier un ordinateur à un téléphone | Écran et code d'**aperçu** seulement : le protocole n'est pas écrit, voir « Lier un appareil » |
-| **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. Le modèle se pose à la main dans le dossier `models/` (voir « Le modèle de transcription ») ; l'installateur l'embarquera (T-116). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
+| **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Le modèle de transcription »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
 | **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
 | Capter le son de la visio (haut-parleurs + micro, deux pistes) | Pas fait : prototype de la tâche T-05. L'enregistrement est à **une piste**, le micro |
@@ -132,12 +132,18 @@ Le vrai enregistrement n'existe que dans la fenêtre Tauri.
 
 ### Fabriquer ce que l'on télécharge
 
+Les installateurs embarquent le modèle de transcription, vérifié avant d'être empaqueté (voir « Le modèle de
+transcription »). Depuis ce dossier :
+
 ```bash
-npm run tauri build
+file=$(cargo run -q --release --manifest-path ../core/Cargo.toml --example known -- preferred)
+gh release download models-v1 --repo NotitiaEIP/notitia --pattern "$file" --dir src-tauri/models
+cargo run -q --release --manifest-path ../core/Cargo.toml --example known -- check "src-tauri/models/$file"
+npm run tauri build -- --config src-tauri/tauri.models.conf.json
 ```
 
-Il se lance **sur chaque système** (Tauri ne compile pas d'un système pour l'autre) et dépose dans
-`target/release/bundle/` :
+Sans `--config`, `npm run tauri build` fabrique un installateur sans modèle, qui le dit dans Réglages › Moteurs. Il se
+lance **sur chaque système** (Tauri ne compile pas d'un système pour l'autre) et dépose dans `target/release/bundle/` :
 
 | Système | Fichiers |
 | --- | --- |
@@ -155,13 +161,18 @@ décidé, voir « Ce qui reste à prouver » dans [Windows et Linux](../docs/arc
 Le cœur fait tourner Whisper lui-même (feature `whisper`, ADR 0018 et 0019). L'app lui **offre** le modèle à chaque
 lancement (`host/src/models.rs`) :
 
-- elle cherche chaque modèle que le cœur connaît (`core/src/engine/known.rs`, le préféré d'abord) dans le dossier
-  `models/`, à côté des réunions : `~/.local/share/com.notitia.desktop/models` sous Linux,
+- elle cherche chaque modèle que le cœur connaît (`core/src/engine/known.rs`, le préféré d'abord), d'abord dans le
+  dossier `models/` de l'installateur, à côté du programme (`/usr/lib/Notitia/models` pour le paquet Debian), puis
+  dans le dossier `models/` à côté des réunions : `~/.local/share/com.notitia.desktop/models` sous Linux,
   `%LOCALAPPDATA%\com.notitia.desktop\models` sous Windows. Ce dossier est local, hors de tout profil itinérant ;
 - si elle n'en trouve aucun, elle offre quand même le préféré : le cœur répond `missing`, ou `unsupported` sur un
   processeur sans AVX2, et Réglages › Moteurs dit quoi faire ;
 - l'offre porte le build de l'app (sa version et la date de son exécutable) : un modèle mis de côté pour avoir fermé
   l'app plusieurs fois (`crashed`) est retenté après une mise à jour.
+
+**Installée**, l'app a déjà son modèle : la CI le prend dans la release `models-v1` de ce dépôt et refuse de
+l'empaqueter si sa taille ou son empreinte n'est pas celle de `known.rs`. Les avis MIT de whisper.cpp et des poids de
+Whisper l'accompagnent, dans le dossier `notices/` de l'app.
 
 **En développement**, poser le modèle à la main, puis « Réessayer » dans Réglages › Moteurs. L'app crée le dossier à
 son premier lancement, réservé à son propriétaire :
@@ -172,7 +183,7 @@ cp ggml-small-q8_0.bin ~/.local/share/com.notitia.desktop/models/
 
 Le fichier vient de `huggingface.co/ggerganov/whisper.cpp`. Sa taille et son empreinte sont dans `known.rs` et dans
 l'ADR 0019 ; un fichier qui n'est pas un modèle Whisper est refusé (`unreadable`), jamais chargé. **L'app ne télécharge
-rien** : l'installateur embarquera le modèle (T-116). Fermer l'app pendant que Whisper transcrit arrête l'appel et ne
+rien** : le téléchargement y ferait entrer son premier code réseau. Fermer l'app pendant que Whisper transcrit arrête l'appel et ne
 compte aucune faute au modèle ; la fenêtre en cours est reprise au lancement suivant. Il en va de même quand le système
 la ferme : une déconnexion ou une extinction (`WM_ENDSESSION` sous Windows, `SIGTERM` ou `SIGHUP` sous Linux), ou
 `Ctrl+C` dans le terminal de `npm run tauri dev`. Seuls une coupure de courant ou un `kill -9` comptent comme un

@@ -29,6 +29,8 @@ fn desktop(core: &State<'_, Core>) -> Result<Arc<Desktop>, String> {
 #[tauri::command]
 async fn core_open(app: AppHandle) -> Result<String, String> {
     let root = app.path().app_local_data_dir().map_err(|_| "unreadable".to_owned())?;
+    // Where the installer put the model (src-tauri/tauri.models.conf.json). A build without it, `tauri dev` say, has none.
+    let bundled = app.path().resource_dir().ok().map(|resources| resources.join("models"));
     let emitter = app.clone();
     let emit = Arc::new(move |event: String| {
         let _ = emitter.emit("core", event);
@@ -41,7 +43,7 @@ async fn core_open(app: AppHandle) -> Result<String, String> {
         if let Some(before) = held.take() {
             Desktop::close(before);
         }
-        let opened = Desktop::open(&root, emit).map_err(|refusal| refusal.code().to_owned())?;
+        let opened = Desktop::open(&root, bundled, emit).map_err(|refusal| refusal.code().to_owned())?;
         let info = opened.info().json();
         *held = Some(Arc::new(opened));
         Ok(info)

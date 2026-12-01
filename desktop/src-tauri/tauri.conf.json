@@ -36,6 +36,10 @@
     "publisher": "Notitia",
     "shortDescription": "Enregistre, transcrit et résume vos réunions, sur cet ordinateur.",
     "longDescription": "Notitia enregistre une réunion, la transcrit et en tire un compte rendu : décisions, actions et responsables. Tout se passe sur cet ordinateur : rien n'est envoyé sur Internet.",
+    "resources": {
+      "../../core/ggml/whisper.cpp/LICENSE": "notices/whisper.cpp.txt",
+      "notices/openai-whisper.txt": "notices/openai-whisper.txt"
+    },
     "linux": {
       "deb": {
         "depends": ["libasound2t64 | libasound2"],

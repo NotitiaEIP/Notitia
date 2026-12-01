@@ -121,6 +121,19 @@ jobs:
       - name: Build the app
         run: npm run tauri -- build --no-bundle
 
+      # A Windows that never installed Visual C++ has none of its DLLs: the program asks for none, its runtime linked
+      # in (desktop/.cargo/config.toml).
+      - name: Check the program needs no Visual C++ runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin not found' }
+          $imports = & $dumpbin /nologo /dependents target\release\notitia-desktop.exe
+          $imports
+          if ($imports -match '(?i)\b(msvcp|vcruntime|concrt)\d+') { throw 'the program asks for the Visual C++ runtime' }
+
   # What main requires in place of the desktop jobs. Skipped, a matrix job reports `desktop (${{ matrix.os }})`: a
   # name no rule can require, since it would hold every pull request that leaves desktop/ and core/ untouched.
   # Passes when each system passed, or when none had to run.
@@ -176,8 +189,53 @@ jobs:
 
       - run: npm ci
 
+      # The model the installers bring, from the release of this repo, and refused unless it is byte for byte the one
+      # the core knows (core/src/engine/known.rs). Never committed (AGENTS.md).
+      - name: Fetch the model and check it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          known() { cargo run --quiet --locked --release --manifest-path ../core/Cargo.toml --example known -- "$@"; }
+          file=$(known preferred)
+          gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir src-tauri/models
+          known check "src-tauri/models/$file"
+
       - name: Build the installers
-        run: npm run tauri -- build
+        run: npm run tauri -- build --config src-tauri/tauri.models.conf.json
+
+      # Each installer brings the model at its size, and the notices of its licenses.
+      - name: Check the installers bring the model
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          file=$(ls src-tauri/models)
+          bytes=$(stat -c %s "src-tauri/models/$file")
+          for listing in "$(dpkg-deb -c target/release/bundle/deb/*.deb)" "$(rpm -qlvp target/release/bundle/rpm/*.rpm)"; do
+            grep -E "[[:space:]]$bytes[[:space:]].*/models/$file\$" <<< "$listing"
+            grep -E '/notices/whisper\.cpp\.txt$' <<< "$listing"
+            grep -E '/notices/openai-whisper\.txt$' <<< "$listing"
+          done
+          ls -l target/release/bundle/*/*
+
+      - name: Check the installers bring the model
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $model = Get-ChildItem src-tauri\models -File | Select-Object -First 1
+          $msi = Get-ChildItem target\release\bundle\msi\*.msi | Select-Object -First 1
+          $nsis = Get-ChildItem target\release\bundle\nsis\*.exe | Select-Object -First 1
+          Start-Process msiexec -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=$env:RUNNER_TEMP\msi" -Wait
+          Start-Process $nsis.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\nsis" -Wait
+          foreach ($root in "$env:RUNNER_TEMP\msi", "$env:RUNNER_TEMP\nsis") {
+            $found = Get-ChildItem $root -Recurse -File -Filter $model.Name | Where-Object Length -eq $model.Length
+            if (-not $found) { throw "no $($model.Name) of $($model.Length) bytes in $root" }
+            foreach ($notice in 'whisper.cpp.txt', 'openai-whisper.txt') {
+              if (-not (Get-ChildItem $root -Recurse -File -Filter $notice)) { throw "no $notice in $root" }
+            }
+            $found.FullName
+          }
+          Get-ChildItem target\release\bundle\msi, target\release\bundle\nsis | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
