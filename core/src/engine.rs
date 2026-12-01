@@ -6,6 +6,7 @@ use serde::{Serialize, Serializer};
 use crate::library::lock;
 
 pub mod compiled;
+pub mod known;
 pub mod lent;
 #[cfg(feature = "whisper")]
 pub mod whisper;
