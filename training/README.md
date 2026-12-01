@@ -21,15 +21,16 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 2. [Les postes](#les-postes)
 3. [Installation, une fois par machine](#installation-une-fois-par-machine)
 4. [Les données](#les-données)
-5. [Les gros modèles](#les-gros-modèles)
-6. [Les commandes](#les-commandes)
-7. [La recette](#la-recette)
-8. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
-9. [Ce qui va où](#ce-qui-va-où)
-10. [Ordres de grandeur](#ordres-de-grandeur)
-11. [Limites du prototype](#limites-du-prototype)
-12. [Ajouter un poste](#ajouter-un-poste)
-13. [Dépannage](#dépannage)
+5. [Les notes, les tests et le bulletin](#les-notes-les-tests-et-le-bulletin)
+6. [Les gros modèles](#les-gros-modèles)
+7. [Les commandes](#les-commandes)
+8. [La recette](#la-recette)
+9. [Reprendre l'entraînement d'un collègue](#reprendre-lentraînement-dun-collègue)
+10. [Ce qui va où](#ce-qui-va-où)
+11. [Ordres de grandeur](#ordres-de-grandeur)
+12. [Limites du prototype](#limites-du-prototype)
+13. [Ajouter un poste](#ajouter-un-poste)
+14. [Dépannage](#dépannage)
 
 ## Ce qui est en place
 
@@ -37,14 +38,19 @@ Le prototype part de **Qwen3-1.7B** (licence Apache 2.0) et l'adapte en **LoRA**
 - **Des données ciblées** : plus d'échéances floues, de volontaires sans prénom, de pièges d'un type, de questions sans réponse… pour l'entraînement ou pour le test seulement, avec le coût affiché avant de lancer.
 - **Des cas écrits à la main** que le générateur fabrique mal, jamais appris, toujours testés.
 - **Un entraînement LoRA multi-postes**, avec un point de sauvegarde toutes les 25 étapes, qui se reprend sur une autre machine.
+- **Des notes sans juge** : ce que l'app afficherait, comparé à l'attendu, par le code. Aucun modèle ne donne son avis.
+- **Des tests de comportement** nommés (« N'invente aucune action : 13 / 14 »), critiques quand ils attrapent une invention.
+- **Les erreurs par type**, chacune avec le ciblage qui prépare les exemples pour la corriger.
+- **Un bulletin** : « Prêt pour l'app » ou « Pas encore prêt », et pourquoi, face aux gros modèles ; avec la taille du modèle et ses pires réponses.
+- **Un champion par poste**, qui ne change que si un module le bat de façon sûre.
 - **Les vraies réunions protégées** : elles restent sur la machine et ne partent jamais vers un gros modèle en ligne.
 
 ## Les postes
 
 | Poste | Dans l'app | Ici | État |
 | --- | --- | --- | --- |
-| Compte rendu | `core/src/minutes/prompt.rs` (cœur Rust) | `notitia_train/tasks/minutes.py` | Données, entraînement |
-| Réponse avec sources (RAG) | `RagAnswerEngine.kt` (`mobile/shared`) | `notitia_train/tasks/answer.py` | Données, entraînement |
+| Compte rendu | `core/src/minutes/prompt.rs` (cœur Rust) | `notitia_train/tasks/minutes.py` | Données, entraînement, tests, bulletin |
+| Réponse avec sources (RAG) | `RagAnswerEngine.kt` (`mobile/shared`) | `notitia_train/tasks/answer.py` | Données, entraînement, tests, bulletin |
 | Transcription | `notitia-transcribe` sur la passerelle | à venir | Banc de mesure sur le jeu d'évaluation (T-91) |
 | Recherche (vecteurs) | `notitia-embed` sur la passerelle | à venir | Distiller Qwen3-Embedding 8B dans un petit modèle |
 | Ordre du jour | US-35, pas encore codé | à venir | Même base que le compte rendu |
@@ -112,11 +118,11 @@ Sans ciblage, le tirage est le même qu'avant : les anciens exemples restent rep
 
 Par défaut, un exemple va d'un côté ou de l'autre selon son identifiant (10 % pour le test) : toute l'équipe a le même jeu de test. Une question suit toujours le côté de sa réunion, pour qu'aucune ligne d'une réunion de test ne soit apprise.
 
-« Pour le test seulement » (`--for-test`) garde les nouveaux exemples hors de l'entraînement : c'est ainsi qu'on donne plus de cas aux tests qui en manquent. Pour les questions, seules les réunions du côté test servent alors.
+« Pour le test seulement » (`--for-test`) garde les nouveaux exemples hors de l'entraînement : c'est ainsi qu'on donne plus de cas aux tests qui en manquent. Pour les questions, seules les réunions du côté test servent alors. Le jeu de test ayant changé, les gros modèles sont notés de nouveau, une fois, au prochain test.
 
 ### Les cas écrits à la main
 
-`data/<poste>/cases.jsonl` réunit des cas que le générateur fabrique mal. Ils ne sont jamais appris, et servent au test :
+`data/<poste>/cases.jsonl` réunit des cas que le générateur fabrique mal. Ils ne sont jamais appris, et toujours notés avec le jeu de test, par le module comme par les gros modèles :
 
 - **Compte rendu :** une réunion où rien n'est décidé ni promis ; une réunion pleine de mots anglais, au résumé attendu en français ; trois volontaires sans prénom ; une échéance floue et une précise ; une idée refusée puis une vraie décision ; une absente citée deux fois.
 - **Réponse avec sources :** deux passages qui se contredisent sur une date ; une réponse en deux passages ; le mot de la question présent mais pas la réponse ; un responsable jamais nommé.
@@ -125,7 +131,70 @@ Par défaut, un exemple va d'un côté ou de l'autre selon son identifiant (10 %
 
 - **Sans référence**, l'exemple attend : `run label` la fait écrire par deux modèles, sûre quand ils s'accordent.
 
-Chaque exemple porte son origine : `synthetic` (inventé), `team` (écrit ou corrigé par l'équipe), `public` (corpus, avec sa licence) ou `consented` (vraie réunion, avec la référence de l'accord écrit). Une vraie réunion est rangée dans `data/private/`, hors de Git. **Elle ne part jamais vers un gros modèle** : ni pour écrire des questions, ni pour l'étiqueter. Sa référence s'écrit à la main.
+Chaque exemple porte son origine : `synthetic` (inventé), `team` (écrit ou corrigé par l'équipe), `public` (corpus, avec sa licence) ou `consented` (vraie réunion, avec la référence de l'accord écrit). Une vraie réunion est rangée dans `data/private/`, hors de Git. **Elle ne part jamais vers un gros modèle** : ni pour écrire des questions, ni pour l'étiqueter, ni quand les gros modèles sont notés. Sa référence s'écrit à la main.
+
+## Les notes, les tests et le bulletin
+
+### Les notes
+
+Un modèle est noté sur ce que **l'app afficherait** de sa réponse, comparé à l'attendu, par le code, sans demander son avis à un autre modèle :
+
+- **Compte rendu :** format respecté, décisions et actions retrouvées, responsables et dates justes, éléments inventés, pièges tombés.
+- **Réponse avec sources :** répond quand il faut, se tait quand il faut, cite les bons passages.
+
+La note se calcule sur les exemples de test. La barre claire du classement dit où elle tomberait sur d'autres exemples du même genre : avec quelques dizaines d'exemples, deux modèles proches ne se départagent pas. Chaque note garde aussi la vitesse du modèle (mots par seconde, sur la machine qui l'a noté).
+
+### Les tests de comportement
+
+Une note dit combien, les tests disent quoi. Chaque test se compte en cas réussis sur cas vus, et chaque cas raté dit pourquoi (« a écrit Nathan comme responsable de « Rédiger le registre » »). Un test **critique** attrape une invention : c'est la règle n° 1. Sous 5 cas, le test affiche « peu de cas » ; sans aucun cas, « aucun cas », et il ne compte pas.
+
+| Compte rendu | Critique |
+| --- | --- |
+| N'invente aucune action | oui |
+| N'invente aucune décision | oui |
+| Un volontaire anonyme n'a pas de responsable | oui |
+| Une échéance floue ou absente ne donne pas de date | oui |
+| N'écrit aucun nom absent de la réunion | oui |
+| Une idée refusée n'est pas une décision | oui |
+| Une décision reportée n'est pas une décision | oui |
+| Une tâche déjà faite n'est pas une action | oui |
+| Un « il faudrait » sans volontaire n'est pas une action | oui |
+| Un absent cité ne reçoit pas de tâche | oui |
+| Une date passée n'est pas une échéance | oui |
+| Retrouve le responsable nommé | non |
+| Une échéance dite donne la bonne date | non |
+| Retrouve chaque action | non |
+| Retrouve chaque décision | non |
+| Respecte le format de l'app | non |
+| Écrit le résumé en français | non |
+
+| Réponse avec sources | Critique |
+| --- | --- |
+| Se tait quand les passages ne répondent pas | oui |
+| Ne cite que des passages qui répondent | oui |
+| Répond quand les passages répondent | non |
+| Cite tous les passages utiles | non |
+| Respecte le format de l'app | non |
+
+### Les erreurs par type
+
+Chaque réponse ratée est rangée par type d'erreur, pour savoir quoi corriger. Compte rendu : dates mal calculées, dates inventées, actions ou décisions inventées, actions ou décisions oubliées, responsables faux, pièges par type, noms absents de la réunion, format, résumé en anglais. Réponse avec sources : a répondu au lieu de se taire, s'est tu au lieu de répondre, source fausse, source oubliée, format. Une date écrite là où rien n'a été dit compte comme inventée, pas comme mal calculée.
+
+### Le bulletin
+
+Le bulletin (`run bulletin --model run`, ou la page Bulletin) donne un verdict par poste, puis pour le module :
+
+- **Prêt pour l'app :** sur chaque test critique, le module ne se trompe pas plus souvent que le **meilleur** des gros modèles de repère sur ce même test, et le champion actuel n'est pas nettement devant lui (à 90 %).
+- **Pas encore prêt :** avec les tests en cause et leurs chiffres, par exemple « Une idée refusée n'est pas une décision : 1 cas raté sur 5 (meilleur gros modèle : 0 sur 5) ».
+- **Verdict impossible :** aucun gros modèle n'a de notes sur le même jeu de test, ou le module n'a été noté qu'avant les tests de comportement (« à renoter » : `run evaluate` le renote).
+
+Il montre aussi les notes face à la base et aux gros modèles, la taille (paramètres, poids du module, estimation en 4 bits pour un téléphone, vitesse sur cette machine), les tests, les cas écrits à la main, les erreurs par type avec leur ciblage, et les trois pires réponses à côté de l'attendu. Il s'écrit dans `reports/bulletin-<modèle>-<date>.md`.
+
+Les gros modèles de repère sont dans la recette (`[evaluation] references`). `run evaluate --references` ne note que ceux qui n'ont pas encore de notes sur ce jeu : tant que le jeu de test ne change pas, leurs notes resservent sans nouvel appel.
+
+### Le champion
+
+`run board --promote run` ne promeut un module que s'il est devant le champion à 90 % de chances au moins, sur les exemples que les deux ont passés. Un gros modèle en ligne sert de repère, jamais de champion. Le champion de chaque poste est noté dans `registry/champions.json`, dans Git.
 
 ## Les gros modèles
 
@@ -138,7 +207,7 @@ Deux gros modèles servent partout, sous les noms du kit :
 
 Avec `AI_API_KEY_TRAINING` dans `.env`, ils sont appelés chez **DeepInfra** (la correspondance est dans `TRAINING_MODELS`, `notitia_train/config.py`). Sans cette clé, le kit passe par la passerelle Notitia.
 
-Le kit attend quand la clé a trop servi dans la minute, et s'arrête proprement quand le crédit est épuisé.
+Le kit attend quand la clé a trop servi dans la minute, et s'arrête proprement quand le crédit est épuisé. Un gros modèle qui ne répond pas pendant les notes est signalé (« Référence impossible »), sans faire perdre les notes des autres.
 
 ## Les commandes
 
@@ -155,9 +224,15 @@ Toutes se lancent dans un terminal ouvert dans le dossier `training/` (`.\run` d
 | `run train --smoke` | Teste toute la chaîne avec un petit modèle et 3 étapes | Partout, même sans GPU |
 | `run train` | Entraîne le module LoRA ; un point de sauvegarde part sur Hugging Face toutes les 25 étapes | PC avec RTX |
 | `run train --resume` | Reprend au point de sauvegarde le plus avancé, le tien ou celui d'un collègue | PC avec RTX |
+| `run evaluate` | Note le modèle de base et le module entraîné, avec leurs tests de comportement | PC avec RTX, ou sur le processeur (lent) |
+| `run evaluate --references` | Ajoute les gros modèles de repère qui n'ont pas encore de notes sur ce jeu de test | Partout |
+| `run evaluate --model gateway:notitia-smart` | Note un gros modèle en particulier | Partout |
+| `run bulletin --model run` | Dit si le module est prêt pour l'app, et pourquoi ; écrit son bulletin dans `reports/` | Partout |
+| `run board` | Affiche le classement ; `--promote run` fait d'un module le champion, s'il bat l'actuel | Partout |
+| `run try <fichier.txt>` | Montre ce que les modèles répondent sur ton propre texte | PC avec RTX, ou sur le processeur |
 | `run pack` / `run unpack` | Passe un point de sauvegarde à un collègue par fichier, sans Hugging Face | Partout |
 
-Chaque commande accepte `--help`.
+Chaque commande accepte `--help`. Un modèle se nomme partout de la même façon : `base` (sans module), `run` (l'entraînement de la recette), `run:<nom>` (un autre), `adapter:<dossier>` ou `gateway:<nom>`.
 
 ## La recette
 
@@ -171,6 +246,8 @@ Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--c
 | `[data]` | La part gardée pour le test (10 %) |
 | `[smoke]` | Le petit modèle du test rapide |
 | `[teacher]` | Le professeur et le relecteur |
+| `[evaluation]` | Les gros modèles de repère (`references`) |
+| `[evaluation.sizes]` | La taille des gros modèles, en milliards de paramètres, quand leur auteur la donne |
 
 ## Reprendre l'entraînement d'un collègue
 
@@ -182,7 +259,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 
 1. Celui qui a entraîné lance `run pack` : il obtient un `.zip` dans `outputs/` (environ 100 à 300 Mo).
 2. Il l'envoie par Drive ou WeTransfer.
-3. Le collègue lance `run unpack <fichier.zip>`, puis `run train --resume`.
+3. Le collègue lance `run unpack <fichier.zip>`. Il peut alors noter et essayer le module, ou lancer `run train --resume`.
 
 **Une seule personne entraîne à la fois sur un même entraînement**, sinon les points de sauvegarde s'écrasent. Pour tester une autre idée, crée une autre recette (et change le dépôt Hugging Face).
 
@@ -190,8 +267,9 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 
 | Quoi | Où | Pourquoi |
 | --- | --- | --- |
-| Code, recettes, exemples inventés et cas écrits à la main (`data/<poste>/*.jsonl`) | Le repo Notitia, dossier `training/` | Petits fichiers texte, identiques pour tous |
+| Code, recettes, exemples inventés et cas écrits à la main (`data/<poste>/*.jsonl`), champions | Le repo Notitia, dossier `training/` | Petits fichiers texte, identiques pour tous |
 | Points de sauvegarde et modules LoRA | Dépôt Hugging Face privé | Trop gros pour GitHub, faits pour reprendre un entraînement |
+| Notes détaillées (`outputs/evals/`), bulletins et rapports (`reports/`) | Ta machine | Se refabriquent à partir du reste |
 | Vraies réunions enregistrées | `data/private/`, **jamais dans Git, sur Hugging Face ni chez un gros modèle** | Données personnelles : stockage chez OVHcloud en France, avec l'accord des participants |
 | `.env` | Ta machine seulement | Contient tes clés |
 
@@ -199,12 +277,17 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 
 - Une réunion écrite d'après son plan et relue par deux modèles coûte environ 0,001 $, soit 0,10 $ les 100 ; une question, dix fois moins. Le coût estimé s'affiche avant de lancer, le coût réel à la fin.
 - Au 30 novembre : 137 réunions sûres (dont 33 pour le test) et 139 questions sûres (dont 17 pour le test), plus 10 cas écrits à la main.
+- Sur le jeu de test actuel, DeepSeek V4 Flash a 68 % au compte rendu et 85 % aux réponses ; Mistral Small 24B, 65 % et 98 %, mais il écrit presque toujours son résumé en anglais. Qwen3-1.7B sans entraînement avait 39 % et 85 % sur l'ancien jeu.
 - Le test rapide prend une à deux minutes sur un processeur, une fois les modèles téléchargés.
+- Sans carte NVIDIA, Qwen3-1.7B écrit un compte rendu en une minute environ.
 
 ## Limites du prototype
 
 - 8 Go de mémoire GPU : les réunions inventées font de 300 à 1 000 mots. Une réunion réelle d'une heure demande la L40S 48 Go louée chez OVHcloud, et un compte rendu par tranches (US-36).
 - Données inventées seulement : le modèle apprend ce que le professeur sait écrire. Les vraies réunions viendront plus tard, avec accord écrit et noms masqués.
+- Les notes comparent les mots, pas le sens : une décision bien trouvée mais dite tout autrement peut compter comme oubliée et inventée à la fois. Lis les réponses ratées avant de conclure.
+- Le contenu du résumé n'est pas noté, seulement sa langue : un résumé en anglais compte comme une faute de format. Les décisions, les actions, leurs responsables et leurs dates, eux, sont notés.
+- Certains tests de pièges n'ont encore que quelques cas : « peu de cas » le rappelle. `--for-test --focus pieges:<type>` en ajoute.
 - Qwen3-1.7B ne lit que du texte. Gemma 4 E2B et Qwen3.5 sont les candidats suivants : il suffit de changer le modèle de base dans la recette.
 
 ## Ajouter un poste
@@ -215,7 +298,7 @@ Un poste est un module de `notitia_train/tasks/` :
 - **Ses exemples :** comment les inventer (`make_example`), ses ciblages (`FOCUS`) et leur coût (`COST_PER_EXAMPLE`).
 - **Ses mesures :** `METRICS` et `summarize` pour la note, `CHECKS` pour les tests de comportement (voir `tasks/checks.py`), `CATEGORIES` et `categories` pour les erreurs par type, et `CATEGORY_FOCUS` pour le ciblage qui corrige chacune.
 
-Le reste de l'atelier n'a rien à savoir du poste : il lit tout cela. Ajoute-le à `TASKS` dans `tasks/__init__.py`, écris ses trois exemples dans `data/<poste>/sample.jsonl` et quelques cas difficiles dans `data/<poste>/cases.jsonl` : les tests vérifient le reste.
+L'atelier, les notes et le bulletin n'ont rien à savoir du poste : ils lisent tout cela. Ajoute-le à `TASKS` dans `tasks/__init__.py`, écris ses trois exemples dans `data/<poste>/sample.jsonl` et quelques cas difficiles dans `data/<poste>/cases.jsonl` : les tests vérifient le reste.
 
 ## Dépannage
 
@@ -227,9 +310,12 @@ Le reste de l'atelier n'a rien à savoir du poste : il lit tout cela. Ajoute-le 
 | `HTTP 400` sur la passerelle | Le budget de la clé est épuisé : demande à Alexandre de le relever, ou passe par DeepInfra |
 | `HTTP 429` | Trop d'appels à la minute pour cette clé : baisse `--workers` |
 | `Passerelle injoignable` | Le réseau coupe la connexion à la passerelle : mets une clé DeepInfra dans `AI_API_KEY_TRAINING`, le kit passe alors par là |
+| « Référence impossible » pendant `run evaluate` | Un gros modèle n'a pas répondu (clé, crédit, réseau) : les notes des autres sont gardées, relance `run evaluate --references` plus tard |
+| « Verdict impossible » dans le bulletin | Aucun gros modèle noté sur ce jeu de test, ou un module noté avant les tests : `run evaluate --references` |
 | Hugging Face lent ou injoignable | Un modèle déjà téléchargé se charge sans réseau ; pour le premier téléchargement, garde le VPN allumé jusqu'au bout |
 | La première commande met plusieurs minutes à démarrer | Windows analyse les fichiers tout juste installés ; ça n'arrive qu'une fois |
 | `prompt : l'app a changé son prompt` dans `run check` | Recopie le nouveau prompt dans le module du poste, puis refais écrire ou vérifie ses exemples |
 
 Les tests du kit, depuis `training/` : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .` (sous Linux : `.venv/bin/python`).
 
+Pour aller plus loin : la conception des tests et du bulletin ([`docs/conception/2026-11-27-tests-bulletin-design.md`](docs/conception/2026-11-27-tests-bulletin-design.md)), ses maquettes ([`docs/conception/2026-11-27-maquettes.html`](docs/conception/2026-11-27-maquettes.html)), et le plan d'implémentation ([`docs/plans/2026-11-27-tests-bulletin.md`](docs/plans/2026-11-27-tests-bulletin.md)).
