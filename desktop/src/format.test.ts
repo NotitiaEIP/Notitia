@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, dayKey, dayLabel, dueLabel, duration, isLate } from "./format";
+import { clock, dayKey, dayLabel, dueLabel, duration, isLate, size } from "./format";
 
 describe("what the user reads", () => {
   it("writes a timer", () => {
@@ -14,6 +14,12 @@ describe("what the user reads", () => {
     expect(duration(45_000)).toBe("45 s");
     expect(duration(12 * 60_000)).toBe("12 min");
     expect(duration(65 * 60_000)).toBe("1 h 05");
+  });
+
+  it("writes the size of a file in megabytes", () => {
+    // The space before the unit is a no-break one.
+    expect(size(264_464_607).replace(/\s/g, " ")).toBe("264 Mo");
+    expect(size(574_041_195).replace(/\s/g, " ")).toBe("574 Mo");
   });
 
   it("names a day as the user would", () => {

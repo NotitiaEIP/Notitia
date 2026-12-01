@@ -43,7 +43,7 @@ L'ADR 0018 dit comment le cœur fait tourner un modèle. Reste à choisir lequel
 12. **Jamais dans le dépôt, jamais dans l'APK.**
     - **En développement**, sur Android : `adb push ggml-small-q8_0.bin /data/local/tmp/`, puis `adb shell run-as com.example.notitia sh -c 'mkdir -p files/models && cp /data/local/tmp/ggml-small-q8_0.bin files/models/'`. Le dossier `files/` est privé à l'app et hors de toute sauvegarde. L'app offre chaque modèle qu'elle connaît et qu'elle y trouve, le préféré d'abord (`CoreModels.android.kt`).
     - **En production**, sur Android : Play for On-device AI, qui pose le fichier et vérifie ce qu'il pose. Sur l'iPhone, Background Assets (AGENTS.md).
-    - **Sur l'ordinateur (T-48)** : un téléchargement dont l'empreinte SHA-256 est écrite dans l'app, ou un chemin posé par l'administrateur (Intune), pour un parc sans accès à Internet.
+    - **Sur l'ordinateur (T-109)** : l'app de Windows et de Linux offre chaque modèle connu qu'elle trouve dans le dossier `models/`, à côté des réunions et hors de tout profil itinérant (`%LOCALAPPDATA%\com.notitia.desktop\models`, `~/.local/share/com.notitia.desktop/models`), le préféré d'abord. Si elle n'en trouve aucun, elle offre le préféré quand même, pour que le cœur dise `missing` (ou `unsupported`) et que les réglages disent quoi faire (`desktop/host/src/models.rs`). Pas de téléchargement : l'app n'a aucun code réseau, et l'installateur embarquera le modèle, vérifié par son empreinte avant d'être empaqueté (T-116). Un dossier posé par l'administrateur (Intune) reste à faire.
     - Les modèles mesurés viennent de `huggingface.co/ggerganov/whisper.cpp`. Leur liste, le préféré d'abord, avec leur taille et leur empreinte, vit dans le cœur (`core/src/engine/known.rs`), qui écrit leur entrée d'offre et vérifie un fichier en flux. Un test lancé à la main (`NOTITIA_MODELS=<dossier> cargo test known -- --ignored`) les relit sur les vrais fichiers :
       - `ggml-small-q8_0.bin`, 264 464 607 octets, SHA-256 `49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f` ;
       - `ggml-small-q5_1.bin`, 190 085 487 octets, SHA-256 `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb` ;
@@ -92,6 +92,8 @@ Sur les 100 phrases, small q8_0 se trompe de 14,7 % à 0,67 s par seconde de par
 
 Une heure de ces phrases, par la vraie `Session`, s'entend en 34,2 min sur le Pixel 10 : 292 fenêtres, 7,0 s chacune en moyenne et 22,4 s pour la plus lente, 15,2 % d'erreur sur 7 991 mots, 502 Mo au plus. La peau du téléphone passe de 31 à 39 °C. Fermée à la 146ᵉ fenêtre, la session rend la main en 0,24 s ; relancée, elle relit le modèle et entend la fenêtre suivante 5,8 s après. i8mm ne fait gagner que 15 % : pas assez pour un binaire par famille de processeurs (voir « Options écartées »).
 
+**Sur l'ordinateur, sous Linux** (T-109), mesuré le 1er décembre 2026 sur le même portable (Ubuntu 26.04, 4 fils) : l'app de bureau en release, réseau coupé, small q8_0. Une heure de phrases de FLEURS, chacune ramenée au niveau d'une voix proche et suivie de 0,8 s de pause, est jouée dans un micro virtuel de PipeWire, puis 23 min de silence : 1 h 23 enregistrées. Le texte arrive pendant l'enregistrement, et la transcription est complète à l'arrêt, quand le fichier de la réunion est écrit une dernière fois. Le processus de l'app (fenêtre GTK, cœur et modèle) tient 820 Mo au plus, et redescend à 227 Mo une fois le modèle lâché. Fermée pendant un appel, par sa fenêtre ou par `SIGTERM`, l'app ne laisse aucun fichier `call` ; tuée par `kill -9`, elle en laisse un, et reprend le passage au lancement suivant.
+
 **La bibliothèque Android** (arm64, sans ses symboles) passe de 2,36 Mo à 4,18 Mo. Elle ne demande rien au-delà de l'API 24 (seul `getrandom`, déjà là, est lié faiblement) et reste alignée sur 16 Ko.
 
 ## Conséquences
@@ -114,5 +116,6 @@ Une heure de ces phrases, par la vraie `Session`, s'entend en 34,2 min sur le Pi
 - **small ou turbo sur le téléphone**, et le choix selon la mémoire de l'appareil : T-06.
 - **L'iPhone et le Mac** n'ont pas whisper dans leur build (`unsupported`) : Metal, et un Mac pour le tester.
 - **Le GPU** (Vulkan, Metal), et i8mm (15 % de plus sur le Pixel 10) ou AVX-512 choisis à l'exécution.
-- **La livraison par les stores**, et le téléchargement de l'ordinateur (T-48).
+- **La livraison par les stores**, et le modèle embarqué dans les installateurs de l'ordinateur (T-116).
+- **L'heure mesurée sous Windows** (T-109), en release et en mode avion, et la durée de la transcription d'une heure sur l'ordinateur, que la mesure sous Linux n'a pas relevée.
 - **L'écran des licences**, dans l'issue des réglages.

@@ -25,6 +25,8 @@ export interface Backend {
   startRecording(offsetMinutes: number, device?: string): Promise<void>;
   recording(command: RecordingCommand): Promise<void>;
   microphones(): Promise<string[]>;
+  // Looks at the models again, once one is put in place by hand or memory freed: the core answers with `engines`.
+  retryModel(): Promise<void>;
 }
 
 export const SOUND_RATE = 16_000;

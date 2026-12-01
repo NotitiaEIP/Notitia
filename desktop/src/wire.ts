@@ -70,10 +70,20 @@ export interface EngineName {
   remote: boolean;
 }
 
+// Why the core does not use a model it was offered (core/src/engine/compiled.rs).
+export type Refusal = "unsupported" | "missing" | "unreadable" | "failed" | "crashed";
+
+export interface Refused {
+  name: string;
+  why: Refusal;
+}
+
+// Each kind, the chosen engine first, then the models offered and not used, in the order offered.
 export interface Engines {
   speech: EngineName[];
   text: EngineName[];
   embedding: EngineName[];
+  refused: Refused[];
 }
 
 export interface Folder {
@@ -141,6 +151,8 @@ export interface Info {
   directory: string;
   // "ready", or "vault" when the vault of the system does not answer: nothing is recorded or saved.
   key: "ready" | "vault";
+  // The model to put in place by hand, and where: the settings show it while the core says it is missing.
+  model: { folder: string; file: string; bytes: number } | null;
 }
 
 export function parseEvent(text: string): CoreEvent | undefined {

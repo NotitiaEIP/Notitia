@@ -6,10 +6,12 @@ use std::thread;
 use std::time::Duration;
 
 use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Session};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::keystore::{self, NoKey, SystemVault, Vault};
 use crate::mic::{self, Cut, Mic, Sink};
+use crate::models::{Models, Wanted};
 use crate::organisation::{self, OrganisationError, Store};
 
 // What the window gets from the core, one line of JSON at a time, as the phones get it (docs/adr/0004-pont-json.md).
@@ -105,16 +107,19 @@ impl From<AudioError> for Refusal {
 }
 
 // What the settings show of the installation.
+#[derive(Serialize)]
 pub struct Info {
     pub version: &'static str,
     pub directory: String,
     // "ready", or "vault" when the vault of the system does not answer.
     pub key: &'static str,
+    // The model the settings ask for while the core tells it missing: which file, and where it goes.
+    pub model: Option<Wanted>,
 }
 
 impl Info {
     pub fn json(&self) -> String {
-        json!({"version": self.version, "directory": self.directory, "key": self.key}).to_string()
+        serde_json::to_string(self).unwrap_or_default()
     }
 }
 
@@ -204,6 +209,7 @@ pub struct Desktop {
     said: Arc<Said>,
     organisation: Arc<Mutex<Store>>,
     session: Arc<Session>,
+    models: Models,
     directory: PathBuf,
     key: Result<(), NoKey>,
     // Last, so let go once everything above is closed.
@@ -266,6 +272,8 @@ impl Desktop {
         // Without a key the core only reads: a change stays in memory, told as `unsaved`, and nothing is recorded
         // (docs/adr/0014-reunions-scellees.md, point 6).
         let session = Session::open(&directory, key, listener).map_err(Refusal::from)?;
+        let models = Models::new(root);
+        models.offer(&session);
         emit(held(&organisation).event());
         Ok(Self {
             emit,
@@ -275,6 +283,7 @@ impl Desktop {
             said,
             organisation,
             session: Arc::new(session),
+            models,
             directory: root.to_path_buf(),
             key: status,
             _held: lock,
@@ -298,7 +307,14 @@ impl Desktop {
             version: env!("CARGO_PKG_VERSION"),
             directory: self.directory.display().to_string(),
             key: self.key.err().map_or("ready", NoKey::code),
+            model: self.models.wanted(),
         }
+    }
+
+    // The models offered again: once a file is put in place by hand, or after one failed to load for lack of memory.
+    // One that took the app down stays refused until the app or its file changes (docs/adr/0018-modeles-du-coeur.md).
+    pub fn retry(&self) {
+        self.models.offer(&self.session);
     }
 
     // A change to the meetings: a title, an action, a deletion. The recorder has its own calls, below.
@@ -746,6 +762,72 @@ mod tests {
             let told = self.told.lock().unwrap();
             told.iter().rev().find(|event| event["type"] == "organisation").cloned().unwrap_or(Value::Null)
         }
+    }
+
+    impl Opened {
+        fn engines(&self) -> Value {
+            self.desktop.settled();
+            let told = self.told.lock().unwrap();
+            told.iter().rev().find(|event| event["type"] == "engines").cloned().unwrap_or(Value::Null)
+        }
+
+        fn models(&self) -> PathBuf {
+            self._folder.path().join("models")
+        }
+    }
+
+    #[test]
+    fn the_preferred_model_is_offered_even_absent_and_the_settings_say_where_it_goes() {
+        let app = opened();
+        let engines = app.engines();
+        assert_eq!(engines["speech"], json!([]));
+        assert_eq!(engines["refused"], json!([{"name": "whisper-small-q8_0", "why": "missing"}]));
+        let info: Value = serde_json::from_str(&app.desktop.info().json()).unwrap();
+        let wanted =
+            json!({"folder": app.models().display().to_string(), "file": "ggml-small-q8_0.bin", "bytes": 264_464_607});
+        assert_eq!(info["model"], wanted);
+        assert!(app.models().is_dir());
+    }
+
+    #[test]
+    fn a_file_put_in_place_is_looked_at_once_asked_and_one_that_is_no_model_is_refused() {
+        let app = opened();
+        fs::write(app.models().join("ggml-small-q8_0.bin"), b"not a model").unwrap();
+        assert_eq!(app.engines()["refused"][0]["why"], "missing", "looked at once asked, not before");
+        app.desktop.retry();
+        assert_eq!(app.engines()["refused"], json!([{"name": "whisper-small-q8_0", "why": "unreadable"}]));
+    }
+
+    #[test]
+    fn only_the_models_found_are_offered_the_preferred_first() {
+        let app = opened();
+        for file in ["ggml-large-v3-turbo-q5_0.bin", "ggml-small-q5_1.bin", "ggml-unknown.bin"] {
+            fs::write(app.models().join(file), b"not a model").unwrap();
+        }
+        app.desktop.retry();
+        let refused = json!([
+            {"name": "whisper-small-q5_1", "why": "unreadable"},
+            {"name": "whisper-large-v3-turbo-q5_0", "why": "unreadable"},
+        ]);
+        assert_eq!(app.engines()["refused"], refused);
+    }
+
+    // NOTITIA_MODELS=~/.cache/notitia-bench/models cargo test -p notitia-desktop-host -- --ignored: the file is only
+    // glanced at, never loaded.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the real model, outside the repo"]
+    fn the_real_model_put_in_place_is_the_one_that_hears() {
+        let folder = std::env::var_os("NOTITIA_MODELS").expect("NOTITIA_MODELS names the folder of the models");
+        let app = opened();
+        let file = "ggml-small-q8_0.bin";
+        std::os::unix::fs::symlink(Path::new(&folder).join(file), app.models().join(file)).unwrap();
+        app.desktop.retry();
+        let engines = app.engines();
+        assert_eq!(
+            (&engines["speech"], &engines["refused"]),
+            (&json!([{"name": "whisper-small-q8_0", "remote": false}]), &json!([]))
+        );
     }
 
     #[test]

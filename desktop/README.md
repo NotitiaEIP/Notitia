@@ -25,7 +25,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, micro, rappel RGPD, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
 | **QR code** pour lier un ordinateur à un téléphone | Écran et code d'**aperçu** seulement : le protocole n'est pas écrit, voir « Lier un appareil » |
-| **Transcription et compte rendu** | **En attente d'un moteur.** Le cœur transcrit et rédige par les moteurs que l'app lui prête (`Offer`, [ADR 0010](../docs/adr/0010-moteurs.md)). L'app n'en prête aucun pour l'instant (le choix est l'objet de la fiche T-06). L'interface le dit, elle ne l'invente pas |
+| **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. Le modèle se pose à la main dans le dossier `models/` (voir « Le modèle de transcription ») ; l'installateur l'embarquera (T-116). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
+| **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
 | Capter le son de la visio (haut-parleurs + micro, deux pistes) | Pas fait : prototype de la tâche T-05. L'enregistrement est à **une piste**, le micro |
 | Suppression de l'audio au bout de 30 jours (règle 5) | Fait par le cœur ([ADR 0015](../docs/adr/0015-audio-30-jours.md)) : l'app lui demande `tidy` au lancement puis toutes les heures. Une réunion dont l'audio est parti le dit à la place du lecteur |
@@ -50,7 +51,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
   l'appelle **sans pont** : `Session`, `Request`, `Event` et `Listener`, exactement ce que `core/src/lib.rs` ouvre aux apps.
 - **`host/`** (`notitia-desktop-host`) est tout ce qui n'est pas une fenêtre : il ouvre la `Session`, tient la clé,
   écoute le micro et relaie les événements. Il se teste partout, sans GTK ni WebView : `cargo test -p notitia-desktop-host`.
-- **`src-tauri/`** n'est que la fenêtre : neuf commandes qui appellent `host/`, et l'événement `core`.
+- **`src-tauri/`** n'est que la fenêtre : dix commandes qui appellent `host/`, et l'événement `core`.
 - **`src/`** est l'interface. Elle **ne garde aucune copie qu'elle modifierait elle-même** : une demande part, un
   événement revient, et l'écran se redessine (`src/state.ts`, `reduce`). C'est la règle 1 de l'ADR 0004.
 
@@ -59,6 +60,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Pour… | Voir |
 | --- | --- |
 | Ouvrir le cœur, relayer ses événements, les demandes | `host/src/desktop.rs` |
+| Le modèle de transcription offert au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
 | Les commandes Tauri | `src-tauri/src/lib.rs` |
@@ -77,7 +79,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 
 | Commande | Fait |
 | --- | --- |
-| `core_open` | Ouvre les réunions, dans le dossier de données local. Répond avec le dossier, la version, l'état de la clé. Les événements arrivent ensuite |
+| `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur le modèle de transcription. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
 | `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`. Les demandes de l'enregistreur sont **refusées** ici |
 | `core_meeting(id)` | Une réunion entière, avec ses lignes de transcription |
 | `org_apply(change)` | Une modification du classement : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `deleteForever`, `emptyTrash`, `createFolder`, `renameFolder`, `deleteFolder`, `summary`, `decisions`, `line`. Les types sont dans `src/wire.ts` |
@@ -86,6 +88,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `recording_start(offsetMinutes, device)` | Démarre : le fuseau est donné par l'app, le cœur ne le demande jamais au système |
 | `recording_command(command)` | `pause`, `resume`, `stop` ou `dismiss` |
 | `microphones` | Les noms des micros que le système montre |
+| `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
 `engines`, `settings`) et celui de l'app, `organisation` : tout le classement, après chaque changement. Un type que la
@@ -102,10 +105,13 @@ puis le type dans `src/wire.ts`. `core_apply` n'a pas à changer.
 | --- | --- | --- |
 | Rust | `rustup` : la version est fixée par `rust-toolchain.toml`, installée au premier `cargo` | `rustup`, avec les outils de build C++ de Visual Studio |
 | Node | 24 ou plus, avec npm | idem |
-| Bibliothèques | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev pkg-config build-essential` | WebView2 (déjà dans Windows 10 et 11) |
+| Bibliothèques | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev pkg-config build-essential cmake` | WebView2 (déjà dans Windows 10 et 11) |
+| whisper.cpp | Une fois, depuis la racine du dépôt : `bash core/ggml/fetch.sh` (`./notitia` le fait aussi). Il compile avec CMake et le compilateur C++ | Idem, depuis Git Bash. CMake vient avec les outils C++ de Visual Studio |
 | Pour garder la clé | Un service de secrets lancé et déverrouillé : GNOME Keyring, KWallet ou KeePassXC | Le Gestionnaire d'identifiants, déjà là |
 
-Sous Fedora : `webkit2gtk4.1-devel gtk3-devel alsa-lib-devel libxdo-devel libappindicator-gtk3-devel librsvg2-devel`.
+Sous Fedora : `webkit2gtk4.1-devel gtk3-devel alsa-lib-devel libxdo-devel libappindicator-gtk3-devel librsvg2-devel cmake gcc-c++`.
+
+Le premier build compile whisper.cpp, en C++ : quelques minutes, sur quatre tâches au plus pour ne pas remplir la mémoire.
 
 ### Les commandes
 
@@ -143,6 +149,34 @@ qui touche `desktop/` ou `core/`, et fabrique les installateurs quand on pousse 
 main, depuis l'onglet Actions). Les fichiers restent une semaine dans le run : rien n'est publié depuis la CI, la mise
 en ligne sur notitia.fr reste un geste du développeur. Le canal de distribution (store ou téléchargement) n'est pas
 décidé, voir « Ce qui reste à prouver » dans [Windows et Linux](../docs/architecture/windows-linux.md).
+
+## Le modèle de transcription
+
+Le cœur fait tourner Whisper lui-même (feature `whisper`, ADR 0018 et 0019). L'app lui **offre** le modèle à chaque
+lancement (`host/src/models.rs`) :
+
+- elle cherche chaque modèle que le cœur connaît (`core/src/engine/known.rs`, le préféré d'abord) dans le dossier
+  `models/`, à côté des réunions : `~/.local/share/com.notitia.desktop/models` sous Linux,
+  `%LOCALAPPDATA%\com.notitia.desktop\models` sous Windows. Ce dossier est local, hors de tout profil itinérant ;
+- si elle n'en trouve aucun, elle offre quand même le préféré : le cœur répond `missing`, ou `unsupported` sur un
+  processeur sans AVX2, et Réglages › Moteurs dit quoi faire ;
+- l'offre porte le build de l'app (sa version et la date de son exécutable) : un modèle mis de côté pour avoir fermé
+  l'app plusieurs fois (`crashed`) est retenté après une mise à jour.
+
+**En développement**, poser le modèle à la main, puis « Réessayer » dans Réglages › Moteurs. L'app crée le dossier à
+son premier lancement, réservé à son propriétaire :
+
+```bash
+cp ggml-small-q8_0.bin ~/.local/share/com.notitia.desktop/models/
+```
+
+Le fichier vient de `huggingface.co/ggerganov/whisper.cpp`. Sa taille et son empreinte sont dans `known.rs` et dans
+l'ADR 0019 ; un fichier qui n'est pas un modèle Whisper est refusé (`unreadable`), jamais chargé. **L'app ne télécharge
+rien** : l'installateur embarquera le modèle (T-116). Fermer l'app pendant que Whisper transcrit arrête l'appel et ne
+compte aucune faute au modèle ; la fenêtre en cours est reprise au lancement suivant. Il en va de même quand le système
+la ferme : une déconnexion ou une extinction (`WM_ENDSESSION` sous Windows, `SIGTERM` ou `SIGHUP` sous Linux), ou
+`Ctrl+C` dans le terminal de `npm run tauri dev`. Seuls une coupure de courant ou un `kill -9` comptent comme un
+plantage.
 
 ## L'organisation : dossiers, tags, épingles, corbeille, retouches
 
@@ -241,6 +275,9 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 - **`Package webkit2gtk-4.1 was not found`** : il manque `libwebkit2gtk-4.1-dev` (et pas `-4.0`, que Tauri 2 n'utilise plus).
 - **Linux, « le trousseau ne répond pas »** : lancer un service de secrets (`gnome-keyring-daemon --start`, ou ouvrir KeePassXC avec l'intégration Secret Service).
 - **`alsa-sys` ne compile pas** : il manque `libasound2-dev` et `pkg-config`.
+- **`core/ggml/whisper.cpp is empty`** : le sous-module n'est pas récupéré. Lancer `bash core/ggml/fetch.sh` depuis la
+  racine du dépôt (Git Bash sous Windows).
+- **`is cmake not installed?`** pendant la compilation de `notitia-ggml` : installer CMake (`sudo apt install cmake`).
 - **Le port 1420 est pris** : Vite est réglé en `strictPort`, car `tauri.conf.json` y pointe. Libérer le port.
 - **Windows : le micro est muet** : Paramètres › Confidentialité › Microphone, autoriser les apps de bureau.
 - **Notitia lancé deux fois** ramène la première fenêtre au premier plan, sans rien ouvrir de plus. Deux Notitia ne

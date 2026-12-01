@@ -53,14 +53,16 @@ export const en: Strings = {
     audioAbsent: "This meeting has no audio any more.",
     audioErased: (day: string) => `Audio erased on ${day}. The transcript and the minutes stay.`,
     writing: "The minutes are not written yet.",
+    writingAfterTranscript: "The minutes will be written once the meeting is transcribed.",
     writingNoEngine:
-      "The minutes will be written as soon as a writing engine is available on this computer. None is installed yet.",
+      "The transcript is made on this computer. The summary, the decisions and the actions will come with a later version.",
     writingEngine: "The minutes are being written on this computer.",
     failed: "The minutes could not be written.",
     unavailable: "This meeting has no minutes.",
     rewrite: "Write the minutes",
     noTranscriptNoEngine:
-      "No transcript: no transcription engine is installed on this computer yet. The audio is kept, encrypted, and will be transcribed as soon as an engine arrives.",
+      "No transcript yet: the transcription model is not ready on this computer. The audio is kept, encrypted, and will be transcribed as soon as it is.",
+    seeEngines: "See the engines",
     noTranscript: "The transcript is not written yet.",
     transcribedUpTo: (done: string, total: string) => `Transcribed up to ${done} of ${total}.`,
     silent: "Passage not transcribed",
@@ -123,7 +125,6 @@ export const en: Strings = {
     microphoneDefault: "System default microphone",
     microphoneHelp: "The microphone is only open while recording, never while paused.",
     engines: "Engines",
-    enginesNone: "No transcription or writing engine is installed yet.",
     enginesSpeech: "Transcription",
     enginesText: "Minutes",
     enginesLocal: "on this computer",
@@ -138,6 +139,19 @@ export const en: Strings = {
     eraseTitle: "Erase all meetings?",
     eraseBody: "All audio, transcripts and minutes will be deleted from this computer, with no way back.",
     version: "Version",
+  },
+
+  model: {
+    missing: "The transcription model is not on this computer yet. Meetings are recorded, and will be transcribed as soon as it is.",
+    place: (file: string, size: string) => `Put the file ${file} (${size}) in this folder, then try again:`,
+    unreadable: "The model file is damaged, or it is not a Whisper model. Replace it, then try again.",
+    failed: "The model could not be loaded, most likely for lack of memory. Close some applications, then try again.",
+    crashed:
+      "This model closed Notitia several times: it is set aside until the next update of the app. Meetings are still recorded.",
+    unsupported:
+      "The processor of this computer lacks the instructions transcription needs. Meetings are recorded, but they will not be transcribed here.",
+    none: "No transcription engine is ready yet.",
+    noWriter: "No writing engine is installed yet: the minutes will be written as soon as there is one.",
   },
 
   open: {

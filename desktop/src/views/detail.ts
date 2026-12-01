@@ -3,10 +3,11 @@ import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
 import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
-import { isRecording, titleOf } from "../state";
+import { type Owed, isRecording, owedMinutes, speechStatus, titleOf } from "../state";
 import { t } from "../strings";
 import type { Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
+import { openSettings } from "./settings";
 
 // One colour per voice in a meeting, next to the name (the colour carries a meaning, never decoration).
 const voices = ["blue", "orange", "green", "pink", "teal", "yellow", "red"] as const;
@@ -53,6 +54,8 @@ export function detailPane(app: App): HTMLElement {
   let pending = false;
   // Whether the minutes and the transcript are being retyped: for the meeting shown, never kept for another.
   let editing: string | undefined;
+
+  const seeEngines = () => h("button", { class: "link", type: "button", onclick: () => openSettings(app, "engines") }, t.detail.seeEngines);
 
   const render = () => {
     release?.();
@@ -215,16 +218,19 @@ export function detailPane(app: App): HTMLElement {
         ),
       );
     } else {
-      const noWriter = state.engines.text.length === 0;
-      const message =
-        minutes.type === "writing" ? (noWriter ? t.detail.writingNoEngine : t.detail.writingEngine) : minutes.type === "failed" ? t.detail.failed : t.detail.unavailable;
+      const owed = owedMinutes(meeting, state.engines);
+      const waiting: Record<Owed, string> = { transcript: t.detail.writingAfterTranscript, writer: t.detail.writingNoEngine, writing: t.detail.writingEngine };
+      const message = minutes.type === "writing" ? waiting[owed] : minutes.type === "failed" ? t.detail.failed : t.detail.unavailable;
       const again = minutes.type !== "writing" && !live && !trashed;
+      // The transcript comes first: while no model hears it, the way to the engines is shown where the user looks.
+      const noEar = minutes.type === "writing" && !live && owed === "transcript" && speechStatus(state.engines).kind !== "ready";
       sections.push(
         h(
           "section",
           { class: "block notice" },
           h("h2", {}, t.detail.summary),
           h("p", { class: "muted" }, live ? t.detail.writing : message),
+          noEar && seeEngines(),
           again &&
             h(
               "button",
@@ -277,7 +283,14 @@ export function detailPane(app: App): HTMLElement {
           ? false
           : lines.length > 0
             ? transcriptList(lines)
-            : h("p", { class: "muted" }, state.engines.speech.length === 0 ? t.detail.noTranscriptNoEngine : t.detail.noTranscript),
+            : state.engines.speech.length === 0
+              ? h(
+                  "div",
+                  {},
+                  h("p", { class: "muted" }, t.detail.noTranscriptNoEngine),
+                  seeEngines(),
+                )
+              : h("p", { class: "muted" }, t.detail.noTranscript),
         behind && lines !== undefined && lines.length > 0 && h("p", { class: "muted" }, t.detail.transcribedUpTo(clock(meeting.transcribedMs ?? 0), clock(meeting.durationMs))),
       ),
     );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { allActions, initial, matches, openActions, reduce } from "./state";
-import type { CoreEvent, Meeting } from "./wire";
+import { allActions, canRetry, initial, matches, openActions, owedMinutes, reduce, speechStatus } from "./state";
+import type { CoreEvent, Engines, Meeting, Refusal } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
   return {
@@ -46,8 +46,9 @@ describe("the events of the core, applied", () => {
   });
 
   it("keeps the engines the core names", () => {
-    const after = reduce(listed, { type: "engines", speech: [{ name: "a", remote: false }], text: [], embedding: [] });
-    expect(after.engines.speech).toEqual([{ name: "a", remote: false }]);
+    const refused = [{ name: "b", why: "missing" as const }];
+    const after = reduce(listed, { type: "engines", speech: [{ name: "a", remote: false }], text: [], embedding: [], refused });
+    expect(after.engines).toEqual({ speech: [{ name: "a", remote: false }], text: [], embedding: [], refused });
   });
 
   it("keeps how long the audio stays", () => {
@@ -94,5 +95,49 @@ describe("search and actions", () => {
   it("lists the open actions, the earliest due first and those without a day last", () => {
     const open = openActions(allActions([written]));
     expect(open.map(({ action }) => action.id)).toEqual(["3", "1", "4"]);
+  });
+});
+
+describe("what the settings say of the transcription", () => {
+  const engines = (extra: Partial<Engines>): Engines => ({ speech: [], text: [], embedding: [], refused: [], ...extra });
+
+  it("names the engine the core chose, whatever it refused besides", () => {
+    const chosen = { name: "whisper-small-q5_1", remote: false };
+    const status = speechStatus(engines({ speech: [chosen], refused: [{ name: "whisper-small-q8_0", why: "crashed" }] }));
+    expect(status).toEqual({ kind: "ready", engine: chosen });
+    expect(canRetry(status)).toBe(false);
+  });
+
+  it("gives the reason of the model offered first, and offers to look again only when it may help", () => {
+    const retried: Record<Refusal, boolean> = { missing: true, unreadable: true, failed: true, crashed: false, unsupported: false };
+    for (const [why, retry] of Object.entries(retried) as [Refusal, boolean][]) {
+      const status = speechStatus(engines({ refused: [{ name: "first", why }, { name: "second", why: "missing" }] }));
+      expect(status).toEqual({ kind: "refused", why });
+      expect(canRetry(status), why).toBe(retry);
+    }
+  });
+
+  it("says no engine before the core told any", () => {
+    expect(speechStatus(initial.engines)).toEqual({ kind: "none" });
+    expect(canRetry({ kind: "none" })).toBe(true);
+  });
+});
+
+describe("what minutes still owed wait for", () => {
+  const engines = (text: number): Engines => ({
+    speech: [{ name: "whisper-small-q8_0", remote: false }],
+    text: Array.from({ length: text }, () => ({ name: "writer", remote: false })),
+    embedding: [],
+    refused: [],
+  });
+
+  it("is the transcript first, whatever the writer", () => {
+    expect(owedMinutes(meeting("a", { transcribedMs: 0 }), engines(0))).toBe("transcript");
+    expect(owedMinutes(meeting("a", { transcribedMs: 30_000 }), engines(1))).toBe("transcript");
+  });
+
+  it("is a writer once the transcript is whole, unless there is one", () => {
+    expect(owedMinutes(meeting("a"), engines(0))).toBe("writer");
+    expect(owedMinutes(meeting("a"), engines(1))).toBe("writing");
   });
 });

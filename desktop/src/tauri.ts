@@ -55,6 +55,10 @@ export const tauri: Backend = {
   microphones(): Promise<string[]> {
     return call<string[]>("microphones");
   },
+
+  async retryModel(): Promise<void> {
+    await call("model_retry");
+  },
 };
 
 export function insideTauri(): boolean {

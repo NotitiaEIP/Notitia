@@ -192,6 +192,12 @@ export class App {
     if (sure && all.length > 0) await this.change({ type: "delete", meetings: all });
   }
 
+  // Looks at the model of transcription again, once it is put in place by hand or memory freed. The core answers with
+  // its engines; a refusal of the call means the app is closing, and there is nothing to tell.
+  async retryModel(): Promise<void> {
+    await this.backend.retryModel().catch(() => undefined);
+  }
+
   // ---- The recorder
 
   // The reminder asked before each recording, unless the user turned it off (as on the Mac).

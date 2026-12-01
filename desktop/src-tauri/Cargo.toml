@@ -20,5 +20,10 @@ tauri = { version = "2.12.7", features = [] }
 # Rust only: it gives the window nothing to call.
 tauri-plugin-single-instance = "2.5.5"
 
+[target.'cfg(unix)'.dependencies]
+# A logout or a shutdown ends the app with a signal, caught to close it as its window does (lib.rs). Tauri runs on this
+# tokio already: only its feature `signal` is added, which brings no crate the tree lacks.
+tokio = { version = "1.54.1", default-features = false, features = ["signal"] }
+
 [lints]
 workspace = true

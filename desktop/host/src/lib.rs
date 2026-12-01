@@ -5,6 +5,7 @@
 mod desktop;
 mod keystore;
 mod mic;
+mod models;
 mod organisation;
 mod resample;
 mod seal;

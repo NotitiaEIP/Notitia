@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, CoreEvent, Engines, Info, KeepAudio, Meeting, Organisation, Recorder } from "./wire";
+import type { Action, CoreEvent, EngineName, Engines, Info, KeepAudio, Meeting, Organisation, Recorder, Refusal } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -43,7 +43,7 @@ export const initial: State = {
   meetings: [],
   unsaved: [],
   recorder: { state: "idle" },
-  engines: { speech: [], text: [], embedding: [] },
+  engines: { speech: [], text: [], embedding: [], refused: [] },
   organisation: empty,
   prefs: defaults,
   nav: { kind: "all" },
@@ -79,8 +79,8 @@ export function reduce(state: State, event: CoreEvent): State {
       return { ...state, recorder };
     }
     case "engines": {
-      const { speech, text, embedding } = event;
-      return { ...state, engines: { speech, text, embedding } };
+      const { type: _type, ...engines } = event;
+      return { ...state, engines };
     }
     case "organisation": {
       const { type: _type, ...organisation } = event;
@@ -172,6 +172,32 @@ export function allActions(meetings: Meeting[], organisation: Organisation = emp
 export function openActions(listed: Listed[]): Listed[] {
   const open = listed.filter(({ action }) => !action.done);
   return open.sort((a, b) => (a.action.due ?? "9999-99-99").localeCompare(b.action.due ?? "9999-99-99"));
+}
+
+// What minutes still owed wait for: the transcript whole first, then an engine that writes them.
+export type Owed = "transcript" | "writer" | "writing";
+
+export function owedMinutes(meeting: Meeting, engines: Engines): Owed {
+  if (meeting.transcribedMs !== undefined) return "transcript";
+  return engines.text.length === 0 ? "writer" : "writing";
+}
+
+// What the settings say of the transcription: the engine the core chose, or why it uses none. This app offers only
+// models of speech, the preferred first, so the first refused is the one to put right.
+export type SpeechStatus = { kind: "ready"; engine: EngineName } | { kind: "refused"; why: Refusal } | { kind: "none" };
+
+export function speechStatus(engines: Engines): SpeechStatus {
+  const [chosen] = engines.speech;
+  if (chosen) return { kind: "ready", engine: chosen };
+  const [refused] = engines.refused;
+  return refused ? { kind: "refused", why: refused.why } : { kind: "none" };
+}
+
+// Looking again helps once a file is put in place or memory freed: never a processor that lacks the instructions, nor
+// a model set aside until the next update of the app.
+export function canRetry(status: SpeechStatus): boolean {
+  if (status.kind === "refused") return status.why !== "unsupported" && status.why !== "crashed";
+  return status.kind === "none";
 }
 
 // Whether the recorder holds a meeting: from the first sound to the stop.
