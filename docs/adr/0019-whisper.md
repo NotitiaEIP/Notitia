@@ -44,7 +44,10 @@ L'ADR 0018 dit comment le cœur fait tourner un modèle. Reste à choisir lequel
     - **En développement**, sur Android : `adb push ggml-small-q8_0.bin /data/local/tmp/`, puis `adb shell run-as com.example.notitia sh -c 'mkdir -p files/models && cp /data/local/tmp/ggml-small-q8_0.bin files/models/'`. Le dossier `files/` est privé à l'app et hors de toute sauvegarde. L'app offre chaque modèle qu'elle connaît et qu'elle y trouve, le préféré d'abord (`CoreModels.android.kt`).
     - **En production**, sur Android : Play for On-device AI, qui pose le fichier et vérifie ce qu'il pose. Sur l'iPhone, Background Assets (AGENTS.md).
     - **Sur l'ordinateur (T-48)** : un téléchargement dont l'empreinte SHA-256 est écrite dans l'app, ou un chemin posé par l'administrateur (Intune), pour un parc sans accès à Internet.
-    - Les modèles mesurés viennent de `huggingface.co/ggerganov/whisper.cpp` : `ggml-small-q8_0.bin` (SHA-256 `49c8fb02…2f779f`), `ggml-small-q5_1.bin` (`ae85e4a9…0411bb`) et `ggml-large-v3-turbo-q5_0.bin` (`394221709…a7e2`).
+    - Les modèles mesurés viennent de `huggingface.co/ggerganov/whisper.cpp`. Leur liste, le préféré d'abord, avec leur taille et leur empreinte, vit dans le cœur (`core/src/engine/known.rs`), qui écrit leur entrée d'offre et vérifie un fichier en flux. Un test lancé à la main (`NOTITIA_MODELS=<dossier> cargo test known -- --ignored`) les relit sur les vrais fichiers :
+      - `ggml-small-q8_0.bin`, 264 464 607 octets, SHA-256 `49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f` ;
+      - `ggml-small-q5_1.bin`, 190 085 487 octets, SHA-256 `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb` ;
+      - `ggml-large-v3-turbo-q5_0.bin`, 574 041 195 octets, SHA-256 `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2`.
 13. **Les licences** : whisper.cpp et ggml sont sous MIT (« The ggml authors »), les poids de Whisper sous MIT (OpenAI). Leurs avis doivent être livrés dans l'app : un écran des licences est proposé dans l'issue des réglages déjà prévue.
 
 ## Options écartées
