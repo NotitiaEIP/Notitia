@@ -37,6 +37,7 @@ En cas de doute sur une de ces règles, arrête-toi et demande plutôt que devin
 - `mobile/iosApp/` : le projet Xcode qui embarque le code partagé.
 - `macos/` : l'app Mac en Swift, avec son projet Xcode et le package `NotitiaKit` dans `macos/apple/`. Ses règles propres sont dans `macos/CLAUDE.md`.
 - `desktop/` : l'app de bureau pour Windows et Linux, une interface web dans Tauri posée directement sur le cœur (`host/` pour tout ce qui n'est pas une fenêtre, `src-tauri/` pour la fenêtre, `src/` pour l'interface). Sa doc est `desktop/README.md`.
+- `training/` : l'atelier qui entraîne les modèles de l'app, en Python, hors du build Gradle. Son `README.md` dit comment le lancer ; ses tests se lancent depuis `training/` : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .` (sous Linux : `.venv/bin/python`).
 
 Le code propre à une plateforme se cache derrière une interface déclarée dans `commonMain` :
 

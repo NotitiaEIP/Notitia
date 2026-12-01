@@ -1,0 +1,22 @@
+import importlib
+import sys
+
+COMMANDS = {
+    "check": "Vérifie l'installation : GPU, librairies, passerelle, prompts de l'app, données",
+    "generate": "Fait écrire des exemples par le modèle professeur, relus sans leur plan par deux modèles",
+    "label": "Fait écrire la référence des exemples venus d'ailleurs, sûre quand deux modèles s'accordent",
+}
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        print("Usage : run <commande> [options]\n")
+        for name, description in COMMANDS.items():
+            print(f"  {name:<9} {description}")
+        print("\nAide d'une commande : run <commande> --help")
+        sys.exit(1)
+    importlib.import_module(f"notitia_train.{sys.argv[1]}").main(sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()
