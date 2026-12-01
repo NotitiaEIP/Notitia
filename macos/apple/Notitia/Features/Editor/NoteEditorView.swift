@@ -118,8 +118,10 @@ struct NoteEditorView: View {
         guard let first = recordings.min(by: { $0.createdAt < $1.createdAt }) else {
             return String(localized: "Modifiée \(model.note.updatedAt.formatted(.relative(presentation: .named)))")
         }
+        let start = first.createdAt.formatted(date: .abbreviated, time: .shortened)
+        if isRecordingHere { return start + " · " + String(localized: "en cours") }
         let total = recordings.reduce(0) { $0 + $1.duration }
-        return first.createdAt.formatted(date: .abbreviated, time: .shortened) + " · " + total.meetingDuration
+        return start + " · " + total.meetingDuration
     }
 
     /// « Audio gardé encore 12 jours », d'après la durée choisie dans les réglages.
@@ -148,15 +150,16 @@ struct NoteEditorView: View {
     /// Pendant l'enregistrement : la transcription en direct à gauche, ses propres notes à droite.
     private var liveLayout: some View {
         HStack(alignment: .top, spacing: Spacing.xl) {
-            VStack(alignment: .leading, spacing: Spacing.s) {
+            VStack(alignment: .leading, spacing: Spacing.m) {
                 Label("Transcription en direct, non modifiable", systemImage: "waveform")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(model.transcriptBlocks.filter { $0.recordingID == recorder.recordingID }) { block in
-                    TranscriptBlockView(block: block, model: model)
+                    TranscriptBlockView(block: block, model: model, isCompact: true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+            .layoutPriority(1)
 
             VStack(alignment: .leading, spacing: Spacing.s) {
                 Text("Mes notes, modifiables")
@@ -164,11 +167,15 @@ struct NoteEditorView: View {
                     .foregroundStyle(.secondary)
                     .padding(.leading, Metrics.gutterWidth)
                 blockList
-                    .frame(minHeight: 160, alignment: .top)
+                // Cliquer n'importe où dans le cadre place le curseur à la fin des notes.
+                Color.clear
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.focusEnd() }
             }
             .padding(Spacing.l)
-            .background(Color.notitia.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.l))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 280, maxWidth: 380, alignment: .topLeading)
+            .background(Color.notitia.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.l))
         }
         .padding(.bottom, 120)
     }
@@ -381,6 +388,7 @@ struct InfoChip: View {
 extension TimeInterval {
     /// « 47 min », « 1 h 05 ».
     var meetingDuration: String {
-        Duration.seconds(self).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        guard self >= 60 else { return String(localized: "moins d'une minute") }
+        return Duration.seconds(self).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 }

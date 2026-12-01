@@ -252,6 +252,8 @@ struct AudioPlayerBar: View {
 struct TranscriptBlockView: View {
     let block: Block
     let model: NoteEditorModel
+    /// Sans en-tête ni cadre : pendant l'enregistrement, la colonne a déjà son titre.
+    var isCompact = false
     @Environment(RecordingController.self) private var recorder
     @Environment(AudioPlaybackController.self) private var player
     @Environment(AppServices.self) private var services
@@ -263,9 +265,10 @@ struct TranscriptBlockView: View {
     @State private var speakerToRename: String?
     @State private var speakerName = ""
 
-    init(block: Block, model: NoteEditorModel) {
+    init(block: Block, model: NoteEditorModel, isCompact: Bool = false) {
         self.block = block
         self.model = model
+        self.isCompact = isCompact
         let uid = block.recordingID ?? UUID()
         _recordings = Query(filter: #Predicate<Recording> { $0.uid == uid })
     }
@@ -279,7 +282,7 @@ struct TranscriptBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            header
+            if !isCompact { header }
             if isLive, let error = recorder.transcriptionError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
@@ -313,9 +316,9 @@ struct TranscriptBlockView: View {
                 }
             }
         }
-        .padding(Spacing.l)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: Radius.l))
-        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(0.6)))
+        .padding(isCompact ? 0 : Spacing.l)
+        .background(isCompact ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.quaternary.opacity(0.35)), in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(.separator.opacity(isCompact ? 0 : 0.6)))
         .confirmationDialog("Supprimer l'audio de cet enregistrement ?", isPresented: $confirmDeleteAudio) {
             Button("Supprimer l'audio", role: .destructive) {
                 if let recording {
@@ -452,6 +455,7 @@ struct TranscriptBlockView: View {
             }
 
             Text(segment.text)
+                .font(isCompact ? .system(size: 15) : .body)
                 .foregroundStyle(segment.isFinal ? .primary : .secondary)
                 .italic(!segment.isFinal)
                 .textSelection(.enabled)
