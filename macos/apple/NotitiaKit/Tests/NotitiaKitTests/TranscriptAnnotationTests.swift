@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import Testing
 @testable import NotitiaKit
 
@@ -343,12 +344,28 @@ struct SpeechAndToneTests {
         #expect(passages.allSatisfy { $0.end - $0.start <= 45 })
     }
 
+    /// Le modèle de sentiment répond par un nombre ; sans lui, par « Other ».
+    static var isFrenchSentimentAvailable: Bool {
+        let text = "C'est terrible, affreux et lamentable."
+        let tagger = NLTagger(tagSchemes: [.sentimentScore])
+        tagger.string = text
+        tagger.setLanguage(.french, range: text.startIndex..<text.endIndex)
+        let (tag, _) = tagger.tag(at: text.startIndex, unit: .paragraph, scheme: .sentimentScore)
+        return tag.flatMap { Double($0.rawValue) } != nil
+    }
+
     @Test func tonParNaturalLanguage() async {
         let segments = [
             segment("C'est inacceptable, ce retard est une catastrophe et ce travail est bâclé.", 0, 5),
             segment("La réunion reprend à quatorze heures dans la salle B du deuxième étage.", 30, 35),
         ]
         let annotations = await ToneAnalyzer(engine: .naturalLanguage).analyze(segments, locale: Locale(identifier: "fr_FR"))
+        // Sur les Mac de GitHub, le modèle de sentiment français n'est pas installé : NaturalLanguage répond
+        // « Other » au lieu d'un score (#83). Notitia ne doit alors rien annoter, plutôt que d'inventer un ton.
+        guard Self.isFrenchSentimentAvailable else {
+            #expect(annotations.isEmpty, "sans modèle de sentiment, aucun ton n'est affiché")
+            return
+        }
         #expect(annotations.count == 1, "seul le passage nettement marqué est retenu")
         #expect(annotations.first?.kind == .tone)
         #expect(annotations.first?.source == .naturalLanguage)

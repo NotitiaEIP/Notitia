@@ -92,9 +92,9 @@ final class Workspace {
         return note
     }
 
-    /// Ouvre une note depuis Actions ou Demander à Notitia, en gardant la colonne de gauche.
+    /// Ouvre une note depuis Actions ou Demander à Notitia : on revient à la liste des notes.
     func open(noteID: UUID, scrollTo blockID: UUID? = nil) {
-        if sidebarSelection == .ask { sidebarSelection = .allNotes }
+        if sidebarSelection == .ask || sidebarSelection == .actions { sidebarSelection = .allNotes }
         selectedNoteID = noteID
         guard let editor, editor.note.uid == noteID else { return }
         editor.pane = .note

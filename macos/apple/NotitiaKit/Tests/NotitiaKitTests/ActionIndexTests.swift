@@ -48,6 +48,37 @@ struct ActionIndexTests {
         #expect(ActionIndex.toggling(result, blockID: paragraph.id) == result)
     }
 
+    @Test func responsableEcritDansLaLigne() {
+        let mention = ActionParser.parse("Tester une heure d'enregistrement @Nathan")
+        #expect(mention.owner == "Nathan")
+        #expect(mention.text == "Tester une heure d'enregistrement")
+        let prefix = ActionParser.parse("Clément : préparer le scénario")
+        #expect(prefix.owner == "Clément")
+        #expect(prefix.text == "préparer le scénario")
+        #expect(ActionParser.parse("Liste de tâches : vider").owner == nil)
+        #expect(ActionParser.parse("Préparer la démo").owner == nil)
+    }
+
+    @Test func echeanceEcriteDansLaLigne() throws {
+        let due = try #require(ActionParser.parse("Envoyer le devis avant le 10/12/2026").due)
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: due)
+        #expect(day.year == 2026)
+        #expect(ActionParser.parse("Préparer la démo").due == nil)
+    }
+
+    @Test func rubriquesParEcheance() throws {
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 10)))
+        func item(_ days: Int?) -> ActionItem {
+            ActionItem(id: UUID(), noteID: noteID, noteTitle: "", noteDate: now, text: "", isDone: false,
+                       due: days.flatMap { Calendar.current.date(byAdding: .day, value: $0, to: now) })
+        }
+        #expect(ActionDueGroup.of(item(-2), now: now) == .late)
+        #expect(ActionDueGroup.of(item(3), now: now) == .thisWeek)
+        #expect(ActionDueGroup.of(item(20), now: now) == .later)
+        #expect(ActionDueGroup.of(item(nil), now: now) == .noDue)
+        #expect(item(nil).isIncomplete)
+    }
+
     @Test func rubriquesParDate() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Europe/Paris"))

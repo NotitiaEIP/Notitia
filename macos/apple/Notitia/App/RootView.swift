@@ -62,23 +62,35 @@ struct MainSplitView: View {
 
     var body: some View {
         @Bindable var workspace = workspace
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
-        } content: {
-            Group {
-                switch workspace.sidebarSelection {
-                case .actions: ActionsView()
-                case .ask: AskHistoryView()
-                default: NoteListView()
+        Group {
+            // Actions est une page entière (maquette) : deux colonnes au lieu de trois.
+            if workspace.sidebarSelection == .actions {
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    SidebarView()
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+                } detail: {
+                    ActionsView()
                 }
-            }
-            .navigationSplitViewColumnWidth(min: 240, ideal: 320, max: 460)
-        } detail: {
-            if workspace.sidebarSelection == .ask {
-                AskConversationView()
             } else {
-                DetailView()
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    SidebarView()
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+                } content: {
+                    Group {
+                        if workspace.sidebarSelection == .ask {
+                            AskHistoryView()
+                        } else {
+                            NoteListView()
+                        }
+                    }
+                    .navigationSplitViewColumnWidth(min: 240, ideal: 320, max: 460)
+                } detail: {
+                    if workspace.sidebarSelection == .ask {
+                        AskConversationView()
+                    } else {
+                        DetailView()
+                    }
+                }
             }
         }
         .searchable(text: $workspace.searchText, placement: .toolbar, prompt: Text("Rechercher dans les notes"))

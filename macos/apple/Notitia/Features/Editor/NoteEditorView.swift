@@ -43,6 +43,13 @@ struct NoteEditorView: View {
                 withAnimation(.smooth) { proxy.scrollTo(target, anchor: .top) }
                 model.scrollTarget = nil
             }
+            // Une note ouverte depuis Actions arrive avec sa cible : on attend que les blocs soient posés.
+            .task {
+                guard let target = model.scrollTarget else { return }
+                try? await Task.sleep(for: .milliseconds(250))
+                withAnimation(.smooth) { proxy.scrollTo(target, anchor: .center) }
+                model.scrollTarget = nil
+            }
         }
         .safeAreaInset(edge: .bottom) {
             GlassEffectContainer(spacing: Spacing.s) {
