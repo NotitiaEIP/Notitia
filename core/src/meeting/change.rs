@@ -2,7 +2,8 @@ use serde::Deserialize;
 use time::{Date, UtcDateTime};
 
 use super::{
-    Action, ActionId, ActionSource, Extra, Meeting, MeetingId, Minutes, MinutesState, TranscriptLine, civil_date,
+    Action, ActionId, ActionSource, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp, TranscriptLine,
+    civil_date, key,
 };
 
 // What an app or the recorder asks of the meetings. A value, never a function: it crosses the bridge as text, and
@@ -119,23 +120,31 @@ pub struct ActionDraft {
     pub source: Option<ActionSource>,
 }
 
-// When and where a change is made: two devices are reconciled from it later (E10).
-#[derive(Clone, Copy)]
-pub(crate) struct Stamp<'a> {
-    pub at: UtcDateTime,
-    pub device: &'a str,
+// A change made on this device: the hour it is made at, and the stamp of each value it writes.
+pub(crate) struct Here {
+    pub now: UtcDateTime,
+    pub stamp: Stamp,
 }
 
-impl Stamp<'_> {
-    pub(crate) fn mark(self, meeting: &mut Meeting) {
-        meeting.modified_at = self.at;
-        self.device.clone_into(&mut meeting.device);
+impl Here {
+    // What an app reads of when and where the meeting last changed. The hour of the device, not its stamp: two changes
+    // within a millisecond still tell the app twice that the meeting changed.
+    pub(crate) fn changed(&self, meeting: &mut Meeting) {
+        meeting.modified_at = self.now;
+        self.stamp.device().clone_into(&mut meeting.device);
+    }
+
+    // The value `key` of the meeting written here: marked, and the meeting changed with it.
+    pub(crate) fn wrote(&self, meeting: &mut Meeting, key: &str) {
+        meeting.marks.wrote(key, &self.stamp);
+        self.changed(meeting);
     }
 }
 
 impl Edit {
     // false when the meeting is left as it was: nothing is then dated, told or written.
-    pub(crate) fn apply(self, meeting: &mut Meeting, stamp: Stamp) -> bool {
+    pub(crate) fn apply(self, meeting: &mut Meeting, here: &Here) -> bool {
+        let stamp = &here.stamp;
         let changed = match self {
             Edit::Rename { title } => {
                 // A title typed with spaces around it keeps only its words; a blank one names nothing.
@@ -143,37 +152,48 @@ impl Edit {
                 let names = !title.is_empty() && meeting.title.as_deref() != Some(title);
                 if names {
                     meeting.title = Some(title.to_owned());
+                    meeting.marks.wrote(key::TITLE, stamp);
                 }
                 names
             }
-            Edit::SetDone { action, done } => correct(meeting, &action, |action| action.done = done),
+            Edit::SetDone { action, done } => correct(meeting, &action, key::DONE, stamp, |action| action.done = done),
             Edit::SetOwner { action, owner } => {
                 let owner = owner.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
-                correct(meeting, &action, |action| action.owner = owner)
+                correct(meeting, &action, key::OWNER, stamp, |action| action.owner = owner)
             }
             // A reminder has a day: it leaves with its date, and does not come back on its own with the next one.
-            Edit::SetDue { action, due } => correct(meeting, &action, |action| {
+            Edit::SetDue { action, due } => correct(meeting, &action, key::DUE, stamp, |action| {
                 action.due = due;
                 action.reminder &= due.is_some();
             }),
             Edit::SetReminder { action, on } => {
-                correct(meeting, &action, |action| action.reminder = on && action.due.is_some())
+                correct(meeting, &action, key::DUE, stamp, |action| action.reminder = on && action.due.is_some())
             }
         };
         if changed {
-            stamp.mark(meeting);
+            here.changed(meeting);
         }
         changed
     }
 }
 
 // Minutes not written yet have no action to correct.
-fn correct(meeting: &mut Meeting, id: &ActionId, correction: impl FnOnce(&mut Action)) -> bool {
+fn correct(
+    meeting: &mut Meeting,
+    id: &ActionId,
+    key: &str,
+    stamp: &Stamp,
+    correction: impl FnOnce(&mut Action),
+) -> bool {
     let MinutesState::Written { minutes } = &mut meeting.minutes else { return false };
     let Some(action) = minutes.actions.iter_mut().find(|action| &action.id == id) else { return false };
     let before = action.clone();
     correction(action);
-    *action != before
+    let changed = *action != before;
+    if changed {
+        action.marks.wrote(key, stamp);
+    }
+    changed
 }
 
 impl MinutesDraft {
@@ -186,11 +206,19 @@ impl MinutesDraft {
         }
     }
 
-    // What the user gave while the meeting was transcribed stays: its title, and minutes already corrected.
-    pub(crate) fn settle(self, meeting: &mut Meeting) {
-        if !matches!(meeting.minutes, MinutesState::Written { .. }) {
-            meeting.minutes = self.into();
+    // What the user gave while the meeting was transcribed stays: its title, and minutes already corrected. Whether the
+    // minutes changed: only then are they marked, so a device that settles them as they were takes nothing from another.
+    pub(crate) fn settle(self, meeting: &mut Meeting, stamp: &Stamp) -> bool {
+        if matches!(meeting.minutes, MinutesState::Written { .. }) {
+            return false;
         }
+        let settled = MinutesState::from(self);
+        if meeting.minutes == settled {
+            return false;
+        }
+        meeting.minutes = settled;
+        meeting.marks.wrote(key::MINUTES, stamp);
+        true
     }
 }
 
@@ -221,6 +249,7 @@ impl From<ActionDraft> for Action {
             done: false,
             reminder: false,
             source: draft.source,
+            marks: Marks::default(),
             extra: Extra::new(),
         }
     }
@@ -228,7 +257,7 @@ impl From<ActionDraft> for Action {
 
 impl Meeting {
     // Heard for the first time: nothing transcribed yet, and the core hears it from its start.
-    pub(crate) fn begun(id: MeetingId, started_at: UtcDateTime, offset_minutes: Option<i16>, stamp: Stamp) -> Self {
+    pub(crate) fn begun(id: MeetingId, started_at: UtcDateTime, offset_minutes: Option<i16>, here: &Here) -> Self {
         let mut meeting = Meeting {
             id,
             started_at,
@@ -236,15 +265,16 @@ impl Meeting {
             duration_ms: 0,
             transcribed_ms: Some(0),
             audio_erased_at: None,
-            modified_at: stamp.at,
+            modified_at: here.now,
             device: String::new(),
+            marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
             minutes: MinutesState::Writing,
             transcript: Vec::new(),
             extra: Extra::new(),
         };
-        stamp.mark(&mut meeting);
+        here.wrote(&mut meeting, key::RECORDING);
         meeting
     }
 }
@@ -254,12 +284,17 @@ mod tests {
     use time::macros::{date, utc_datetime};
 
     use super::*;
+    use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::testing::{heard, id, line, meeting, written};
 
     // One change of each kind, as the apps write them.
     const BY_THE_APPS: &str = include_str!("../../tests/fixtures/bridge/changes.json");
 
-    const HERE: Stamp = Stamp { at: utc_datetime!(2026-11-11 8:00), device: "phone-2" };
+    const NOW: UtcDateTime = utc_datetime!(2026-11-11 8:00);
+
+    fn here() -> Here {
+        Here { now: NOW, stamp: stamp(NOW, 0, "phone-2") }
+    }
 
     fn first() -> ActionId {
         ActionId::of_rank(0)
@@ -282,11 +317,12 @@ mod tests {
     #[test]
     fn a_title_keeps_only_its_words_and_the_change_is_dated() {
         let mut renamed = meeting("recorded-1");
-        assert!(Edit::Rename { title: "  Point produit  ".into() }.apply(&mut renamed, HERE));
+        assert!(Edit::Rename { title: "  Point produit  ".into() }.apply(&mut renamed, &here()));
         let expected = Meeting {
             title: Some("Point produit".into()),
-            modified_at: HERE.at,
+            modified_at: NOW,
             device: "phone-2".into(),
+            marks: marks(&[(key::TITLE, mark(here().stamp, &[]))]),
             ..meeting("recorded-1")
         };
         assert_eq!(renamed, expected);
@@ -297,7 +333,7 @@ mod tests {
         let titled = Meeting { title: Some("Point produit".into()), ..meeting("recorded-1") };
         for title in ["   ", "", "Point produit "] {
             let mut same = titled.clone();
-            assert!(!Edit::Rename { title: title.into() }.apply(&mut same, HERE));
+            assert!(!Edit::Rename { title: title.into() }.apply(&mut same, &here()));
             assert_eq!(same, titled);
         }
     }
@@ -312,23 +348,38 @@ mod tests {
             Edit::SetDue { action: first(), due: Some(day) },
             Edit::SetReminder { action: first(), on: true },
         ] {
-            assert!(edit.apply(&mut corrected, HERE));
+            assert!(edit.apply(&mut corrected, &here()));
         }
         let action = &actions(&corrected)[0];
         assert_eq!(
             (action.done, action.owner.as_deref(), action.due, action.reminder),
             (true, Some("Nathan"), Some(day), true)
         );
-        assert_eq!((action.text.as_str(), corrected.modified_at), ("Préparer la démo", HERE.at));
+        assert_eq!((action.text.as_str(), corrected.modified_at), ("Préparer la démo", NOW));
+    }
+
+    #[test]
+    fn each_correction_marks_its_own_value_and_a_reminder_its_date() {
+        let mut corrected = meeting("recorded-1");
+        let stamped = |count| Here { now: NOW, stamp: stamp(NOW, count, "phone-2") };
+        Edit::SetDone { action: first(), done: true }.apply(&mut corrected, &stamped(1));
+        Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }.apply(&mut corrected, &stamped(2));
+        Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) }.apply(&mut corrected, &stamped(3));
+        Edit::SetReminder { action: first(), on: true }.apply(&mut corrected, &stamped(4));
+        let at = |count| mark(stamped(count).stamp, &[]);
+        let expected = marks(&[(key::DONE, at(1)), (key::OWNER, at(2)), (key::DUE, at(4))]);
+        assert_eq!(actions(&corrected)[0].marks, expected);
+        // The meeting changed, not its own values.
+        assert!(corrected.marks.is_empty());
     }
 
     #[test]
     fn a_blank_owner_is_nobody() {
         let mut owned = meeting("recorded-1");
-        Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }.apply(&mut owned, HERE);
+        Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }.apply(&mut owned, &here());
         for nobody in [Some("  ".to_owned()), None] {
             let mut meeting = owned.clone();
-            assert!(Edit::SetOwner { action: first(), owner: nobody }.apply(&mut meeting, HERE));
+            assert!(Edit::SetOwner { action: first(), owner: nobody }.apply(&mut meeting, &here()));
             assert_eq!(actions(&meeting)[0].owner, None);
         }
     }
@@ -342,7 +393,7 @@ mod tests {
             Edit::SetDue { action: first(), due: None },
             Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 27)) },
         ] {
-            assert!(edit.apply(&mut meeting, HERE));
+            assert!(edit.apply(&mut meeting, &here()));
         }
         assert!(!actions(&meeting)[0].reminder);
     }
@@ -350,7 +401,7 @@ mod tests {
     #[test]
     fn a_reminder_without_a_date_is_not_set() {
         let mut undated = meeting("recorded-1");
-        assert!(!Edit::SetReminder { action: first(), on: true }.apply(&mut undated, HERE));
+        assert!(!Edit::SetReminder { action: first(), on: true }.apply(&mut undated, &here()));
         assert_eq!(undated, meeting("recorded-1"));
     }
 
@@ -363,7 +414,7 @@ mod tests {
             Edit::SetDue { action: first(), due: None },
             Edit::SetReminder { action: first(), on: false },
         ] {
-            assert!(!edit.apply(&mut same, HERE));
+            assert!(!edit.apply(&mut same, &here()));
         }
         assert_eq!(same, meeting("recorded-1"));
     }
@@ -371,26 +422,37 @@ mod tests {
     #[test]
     fn an_unknown_action_or_minutes_not_written_change_nothing() {
         let mut written_minutes = meeting("recorded-1");
-        assert!(!Edit::SetDone { action: ActionId::of_rank(7), done: true }.apply(&mut written_minutes, HERE));
+        assert!(!Edit::SetDone { action: ActionId::of_rank(7), done: true }.apply(&mut written_minutes, &here()));
         let mut writing = Meeting { minutes: MinutesState::Writing, ..meeting("recorded-1") };
-        assert!(!Edit::SetDone { action: first(), done: true }.apply(&mut writing, HERE));
+        assert!(!Edit::SetDone { action: first(), done: true }.apply(&mut writing, &here()));
     }
 
     #[test]
-    fn minutes_not_written_yet_are_settled_by_the_writer() {
+    fn minutes_not_written_yet_are_settled_by_the_writer_and_marked() {
         let mut writing = Meeting { minutes: MinutesState::Writing, ..meeting("recorded-1") };
-        draft(&["Préparer la démo"]).settle(&mut writing);
+        assert!(draft(&["Préparer la démo"]).settle(&mut writing, &here().stamp));
         assert_eq!(actions(&writing)[0].text, "Préparer la démo");
+        assert_eq!(writing.marks, marks(&[(key::MINUTES, mark(here().stamp, &[]))]));
     }
 
     #[test]
     fn minutes_already_written_are_not_taken_back() {
         let mut corrected = meeting("recorded-1");
-        Edit::SetDone { action: first(), done: true }.apply(&mut corrected, HERE);
+        Edit::SetDone { action: first(), done: true }.apply(&mut corrected, &here());
         for late in [draft(&["Préparer la démo"]), MinutesDraft::Failed, MinutesDraft::Writing] {
             let mut kept = corrected.clone();
-            late.settle(&mut kept);
-            assert_eq!(kept.minutes, corrected.minutes);
+            assert!(!late.settle(&mut kept, &here().stamp));
+            assert_eq!(kept, corrected);
+        }
+    }
+
+    #[test]
+    fn minutes_settled_as_they_were_are_neither_changed_nor_marked() {
+        for state in [MinutesState::Writing, MinutesState::Failed] {
+            let mut owed = Meeting { minutes: state.clone(), ..meeting("recorded-1") };
+            let same = if state == MinutesState::Writing { MinutesDraft::Writing } else { MinutesDraft::Failed };
+            assert!(!same.settle(&mut owed, &here().stamp));
+            assert_eq!(owed, Meeting { minutes: state, ..meeting("recorded-1") });
         }
     }
 

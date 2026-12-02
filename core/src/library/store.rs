@@ -331,8 +331,8 @@ mod tests {
     use time::macros::utc_datetime;
 
     use super::*;
+    use crate::meeting::KeepAudio;
     use crate::meeting::testing::{heard, id, meeting, written};
-    use crate::meeting::{Extra, KeepAudio};
     use crate::secret::testing::key;
 
     const V1_BY_KOTLIN: &str = include_str!("../../tests/fixtures/meeting-v1.notitia");
@@ -492,7 +492,7 @@ mod tests {
     }
 
     fn chosen(keep_audio: KeepAudio) -> Settings {
-        Settings { keep_audio, extra: Extra::new() }
+        Settings { keep_audio, ..Settings::default() }
     }
 
     #[test]

@@ -35,7 +35,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | Fiche | Décision | Statut |
 | --- | --- | --- |
 | [0002](adr/0002-coeur-rust.md) | Un cœur Rust pour toutes les apps, une interface par famille d'appareils | Acceptée le 15 novembre 2026 |
-| [0003](adr/0003-format-notitia-v2.md) | Le format `.notitia` version 2 : un identifiant par action, le temps en millisecondes, les champs inconnus gardés | Proposée le 16 novembre 2026, sa règle 6 remplacée par 0008 le 20 novembre, modifiée le 26 novembre |
+| [0003](adr/0003-format-notitia-v2.md) | Le format `.notitia` version 2 : un identifiant par action, le temps en millisecondes, les champs inconnus gardés | Proposée le 16 novembre 2026, sa règle 6 remplacée par 0008 le 20 novembre, modifiée le 26 novembre et le 2 décembre |
 | [0004](adr/0004-pont-json.md) | Le pont entre le cœur et les apps : cinq fonctions, un écouteur, du JSON, le son et la clé en octets | Proposée le 17 novembre 2026, modifiée le 19, le 25 et le 27 novembre |
 | [0005](adr/0005-audio.md) | L'audio d'une réunion : Opus à débit constant, dans un fichier scellé seconde par seconde | Proposée le 17 novembre 2026, modifiée le 26 et le 27 novembre |
 | [0006](adr/0006-enregistreur.md) | L'enregistrement tenu par le cœur, sur un fil à lui : une file bornée, la réunion au premier son | Proposée le 18 novembre 2026, modifiée le 20 novembre |
@@ -52,6 +52,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0017](adr/0017-tableau-des-actions.md) | Le cœur calcule le tableau des actions, par échéance et par personne, à partir du jour que l'app lui donne : des références, un ordre total, le retard de chaque réunion | Proposée le 27 novembre 2026, modifiée le 28 novembre |
 | [0018](adr/0018-modeles-du-coeur.md) | Les modèles que le cœur fait tourner : nommés dans l'offre, un seul en mémoire, une garde contre la boucle de plantages, les refus dits à l'app | Proposée le 28 novembre 2026 |
 | [0019](adr/0019-whisper.md) | whisper.cpp, le moteur de voix ouvert du cœur : Whisper small, compilé pour les processeurs de l'app, livré hors du dépôt | Proposée le 28 novembre 2026 |
+| [0020](adr/0020-lien-entre-appareils.md) | Le lien entre appareils : chaque valeur datée par une horloge hybride avec ce que son auteur avait vu, une fusion par état, Noise, le réseau hors du cœur | Proposée le 2 décembre 2026 |
 
 ## Ailleurs dans le repo
 

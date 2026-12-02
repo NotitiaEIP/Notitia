@@ -81,7 +81,10 @@ mod tests {
     use time::macros::{date, utc_datetime};
 
     use super::*;
-    use crate::meeting::{Action, ActionId, ActionSource, Extra, MeetingId, Minutes, MinutesState, TranscriptLine};
+    use crate::meeting::stamps::{mark, marks, stamp};
+    use crate::meeting::{
+        Action, ActionId, ActionSource, Extra, Marks, MeetingId, Minutes, MinutesState, TranscriptLine, key,
+    };
     use crate::testing::each_damaged;
 
     // Written by the Kotlin MeetingCodec of the app, version 1: the files a phone holds before the core.
@@ -91,6 +94,8 @@ mod tests {
     // What the core writes for BY_KOTLIN. The other apps read this file in their own tests: a change here is a
     // change of the format.
     const VERSION_2: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
+    // The same meeting once its values are marked (docs/adr/0020-lien-entre-appareils.md): what two devices exchange.
+    const LINKED: &str = include_str!("../tests/fixtures/meeting-v2-linked.notitia");
 
     fn line(at_ms: u64, text: Option<&str>) -> TranscriptLine {
         TranscriptLine { at_ms, text: text.map(String::from), speaker: None, extra: Extra::new() }
@@ -106,6 +111,7 @@ mod tests {
             audio_erased_at: None,
             modified_at: utc_datetime!(2026-11-10 10:15),
             device: "phone-1".into(),
+            marks: Marks::default(),
             title: Some("Revue de sprint".into()),
             speakers: vec!["Lucas".into(), "Nathan".into()],
             minutes: MinutesState::Written {
@@ -126,6 +132,7 @@ mod tests {
                                 at_ms: 724_000,
                                 extra: Extra::new(),
                             }),
+                            marks: Marks::default(),
                             extra: Extra::new(),
                         },
                         Action {
@@ -136,6 +143,7 @@ mod tests {
                             done: false,
                             reminder: false,
                             source: None,
+                            marks: Marks::default(),
                             extra: Extra::new(),
                         },
                     ],
@@ -145,6 +153,29 @@ mod tests {
             transcript: vec![line(0, Some("Bonjour à tous.")), line(30_000, None)],
             extra: Extra::new(),
         }
+    }
+
+    // Recorded on the phone, renamed on the computer then on the phone, which had seen it. Its first action was given
+    // an owner on the computer, then checked on the phone. Nothing an app reads differs from sprint_review.
+    fn linked() -> Meeting {
+        let phone = |at, count| stamp(at, count, "phone-1");
+        let computer = |at, count| stamp(at, count, "computer-1");
+        let mut linked = sprint_review();
+        linked.marks = marks(&[
+            (key::MINUTES, mark(phone(utc_datetime!(2026-11-10 10:13:30.5), 0), &[])),
+            (key::RECORDING, mark(phone(utc_datetime!(2026-11-10 10:12), 0), &[])),
+            (
+                key::TITLE,
+                mark(phone(utc_datetime!(2026-11-10 10:15), 0), &[computer(utc_datetime!(2026-11-10 10:14), 0)]),
+            ),
+        ]);
+        let MinutesState::Written { minutes } = &mut linked.minutes else { panic!("not written") };
+        let owner = computer(utc_datetime!(2026-11-10 10:14:30), 2);
+        minutes.actions[0].marks = marks(&[
+            (key::DONE, mark(phone(utc_datetime!(2026-11-10 10:14:59.999), 1), std::slice::from_ref(&owner))),
+            (key::OWNER, mark(owner, &[])),
+        ]);
+        linked
     }
 
     fn read(text: &str) -> Meeting {
@@ -201,6 +232,21 @@ mod tests {
     #[test]
     fn a_version_1_meeting_is_written_back_as_version_2() {
         assert_eq!(written(&read(BY_KOTLIN)), VERSION_2);
+    }
+
+    #[test]
+    fn a_meeting_whose_values_are_marked_is_read_and_written_back_to_the_byte() {
+        assert_eq!(read(LINKED), linked());
+        assert_eq!(written(&linked()), LINKED);
+    }
+
+    // Added to version 2 without raising it: an older app keeps them among the fields it does not know, and an app
+    // that never marked a value writes the same bytes as before.
+    #[test]
+    fn the_marks_are_written_after_the_device_and_after_the_rest_of_an_action() {
+        assert!(LINKED.contains("\"device\":\"phone-1\",\"marks\":{\"minutes\":{\"at\":"));
+        assert!(LINKED.contains("\"atMs\":724000},\"marks\":{\"done\":"));
+        assert!(!VERSION_2.contains("marks"));
     }
 
     #[test]
@@ -320,7 +366,7 @@ mod tests {
     // change to it would last.
     #[test]
     fn a_damaged_file_is_refused_or_read_then_written_back_alike() {
-        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2].map(str::as_bytes);
+        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2, LINKED].map(str::as_bytes);
         each_damaged(&good, 3_000, |file| {
             if let Ok(meeting) = decode(file) {
                 let written = encode(&meeting).expect("a meeting read is written back");

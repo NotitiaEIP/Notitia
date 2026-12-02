@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use notitia::meeting::{Action, ActionId, Change, Extra, Meeting, MeetingId, Minutes, MinutesState};
+use notitia::meeting::{Action, ActionId, Change, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
 use notitia::{Event, Listener, Request, Session};
 use time::macros::{date, utc_datetime};
 
@@ -70,6 +70,7 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                         done: next(10) < 7,
                         reminder: false,
                         source: None,
+                        marks: Marks::default(),
                         extra: Extra::new(),
                     })
                 })
@@ -83,6 +84,7 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                 audio_erased_at: None,
                 modified_at: started_at,
                 device: "phone-1".into(),
+                marks: Marks::default(),
                 title: None,
                 speakers: Vec::new(),
                 minutes: MinutesState::Written {

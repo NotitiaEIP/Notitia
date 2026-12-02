@@ -2,7 +2,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use time::{Date, UtcDateTime};
 
-use crate::meeting::{self, ActionId, Extra, MeetingId, civil_date, instant};
+use crate::meeting::{self, ActionId, Extra, Marks, MeetingId, civil_date, instant};
 
 // The file as the Kotlin app wrote it, with the defaults Kotlin left out. Read, never written: a meeting read
 // here is written back as the current version.
@@ -111,6 +111,7 @@ impl From<Meeting> for meeting::Meeting {
             audio_erased_at: None,
             modified_at: file.modified_at,
             device: file.device,
+            marks: Marks::default(),
             title: file.title,
             speakers: file.speakers,
             minutes: file.minutes.into(),
@@ -158,6 +159,7 @@ fn action((rank, action): (usize, Action)) -> meeting::Action {
             at_ms: source.at.0,
             extra: Extra::new(),
         }),
+        marks: Marks::default(),
         extra: Extra::new(),
     }
 }
