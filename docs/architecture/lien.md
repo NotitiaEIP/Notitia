@@ -38,6 +38,6 @@ Elles viennent du cadre du projet et ne se discutent pas ici.
 - Une réunion, un appareil qui enregistre.
 - Pas de relais sur un serveur à nous. Seulement si la bêta en montre le besoin, et par une décision à part.
 
-## Ce qui reste à décider
+## Les décisions
 
-Le protocole de la marche 2 (comment deux appareils se trouvent, s'authentifient et fusionnent) fera l'objet de sa propre fiche de décision avant d'être codé.
+Le protocole est fixé par l'[ADR 0020](../adr/0020-lien-entre-appareils.md) : comment deux appareils se trouvent, s'authentifient et fusionnent leurs réunions. Elle change aussi l'ordre des marches : la synchro vient d'abord, et l'envoi par fichier en devient un cas, une synchro à sens unique écrite dans un fichier.

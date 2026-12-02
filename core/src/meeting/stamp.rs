@@ -1,0 +1,453 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use time::{Duration, UtcDateTime};
+
+use super::{Extra, Meeting, MinutesState, instant};
+
+// The values a device writes on its own, each marked apart, so that two devices that changed two of them keep both
+// (docs/adr/0020-lien-entre-appareils.md). `speakers` is kept for the names the user will give the voices.
+pub(crate) mod key {
+    // Of a meeting. The recording is what the device that records writes of it: its start, its length, its lines and
+    // how far they are heard.
+    pub(crate) const TITLE: &str = "title";
+    pub(crate) const MINUTES: &str = "minutes";
+    pub(crate) const RECORDING: &str = "recording";
+    // Of an action. Its due date and its reminder are one value: a reminder leaves with its date.
+    pub(crate) const DONE: &str = "done";
+    pub(crate) const OWNER: &str = "owner";
+    pub(crate) const DUE: &str = "due";
+    // Of the settings.
+    pub(crate) const KEEP_AUDIO: &str = "keepAudio";
+}
+
+// A tick holds the milliseconds since 1970 above, and below them the count of the stamps given within that
+// millisecond: comparing two stamps and moving the clock are then plain arithmetic.
+const COUNT_BITS: u32 = 16;
+const COUNT: u64 = (1 << COUNT_BITS) - 1;
+// 9999-12-31T23:59:59.999Z, the last millisecond the format can write: the clock stops there.
+const LAST_MS: u64 = 253_402_300_799_999;
+const LAST: u64 = LAST_MS << COUNT_BITS | COUNT;
+
+// The first tick of the millisecond of `instant`. A clock set before 1970 counts as 1970.
+fn tick_of(instant: UtcDateTime) -> u64 {
+    let ms = instant.unix_timestamp_nanos().div_euclid(1_000_000);
+    (ms.clamp(0, i128::from(LAST_MS)) as u64) << COUNT_BITS
+}
+
+// When and where a value was written: its tick, then its device, which tells apart two stamps of the same tick.
+// Written as `2026-12-02T10:00:00.123Z/0/<device>`, the hour, the count and the device: never a word of a meeting.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Stamp {
+    tick: u64,
+    device: String,
+}
+
+impl Stamp {
+    pub(crate) fn device(&self) -> &str {
+        &self.device
+    }
+}
+
+// Always three digits to the millisecond, so that a stamp is written back as it was read.
+fn write(tick: u64, device: &str) -> String {
+    let at = UtcDateTime::UNIX_EPOCH.saturating_add(Duration::milliseconds((tick >> COUNT_BITS) as i64));
+    let (year, month, day, hour, minute) = (at.year(), u8::from(at.month()), at.day(), at.hour(), at.minute());
+    let (second, millisecond, count) = (at.second(), at.millisecond(), tick & COUNT);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millisecond:03}Z/{count}/{device}")
+}
+
+// The instant is read as every other of the format: years 0 to 9999 once in UTC, so a stamp read is written back. One
+// before 1970 is refused: no clock of the core gives one. The device comes last, so it may hold any character.
+fn read<E: serde::de::Error>(text: &str) -> Result<(u64, &str), E> {
+    let mut parts = text.splitn(3, '/');
+    let (Some(instant), Some(count), Some(device)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(E::custom("a stamp is an instant, a count and a device"));
+    };
+    let ms = instant::parse::<E>(instant)?.unix_timestamp_nanos().div_euclid(1_000_000);
+    let ms = u64::try_from(ms).map_err(|_| E::custom("a stamp comes after 1970"))?;
+    let count: u16 = count.parse().map_err(E::custom)?;
+    Ok((ms << COUNT_BITS | u64::from(count), device))
+}
+
+impl Serialize for Stamp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&write(self.tick, &self.device))
+    }
+}
+
+impl<'de> Deserialize<'de> for Stamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let (tick, device) = read::<D::Error>(&text)?;
+        Ok(Self { tick, device: device.to_owned() })
+    }
+}
+
+// The stamp of a value, and what its writer knew of it: a value overwritten by a device that had not seen it is a
+// conflict, which a single date could not tell. A device that renamed twice would hide that it never saw the first
+// title of another.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Mark {
+    at: Stamp,
+    #[serde(default, skip_serializing_if = "Seen::is_empty")]
+    seen: Seen,
+    // What a newer app says of this write: it goes with the next write of the value.
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+// Device by device, the latest stamp of a value its writer had seen. Never its own device, which its stamp speaks
+// for: one value has one way to be written. Written as a list of stamps.
+#[derive(Clone, Default, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Seen(BTreeMap<String, u64>);
+
+impl Seen {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn see(&mut self, stamp: Stamp) {
+        let seen = self.0.entry(stamp.device).or_insert(stamp.tick);
+        *seen = stamp.tick.max(*seen);
+    }
+}
+
+impl Serialize for Seen {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|(device, tick)| write(*tick, device)))
+    }
+}
+
+impl<'de> Deserialize<'de> for Seen {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut seen = Self::default();
+        Vec::<Stamp>::deserialize(deserializer)?.into_iter().for_each(|stamp| seen.see(stamp));
+        Ok(seen)
+    }
+}
+
+// The marks of the values of a meeting, of an action or of the settings, under the name of each value. A value never
+// written since T-131 has none: it counts as the oldest. Only the link makes two copies of a meeting, and it arrives
+// with the marks.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+#[serde(transparent)]
+pub struct Marks(BTreeMap<String, Mark>);
+
+impl Marks {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    // `key` written here. Its mark comes after the one it replaces, which it has seen, whatever the clock of the device
+    // that wrote that one: a device set in 2099 does not keep the others from writing, nor drags their clock there.
+    pub(crate) fn wrote(&mut self, key: &str, stamp: &Stamp) {
+        let Some(mark) = self.0.get_mut(key) else {
+            let mark = Mark { at: stamp.clone(), seen: Seen::default(), extra: Extra::new() };
+            self.0.insert(key.to_owned(), mark);
+            return;
+        };
+        let tick = stamp.tick.max(mark.at.tick.saturating_add(1).min(LAST));
+        let replaced = std::mem::replace(&mut mark.at, Stamp { tick, device: stamp.device.clone() });
+        mark.seen.see(replaced);
+        mark.seen.0.remove(&stamp.device);
+        mark.extra.clear();
+    }
+
+    pub(crate) fn ticks(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.values().map(|mark| mark.at.tick)
+    }
+}
+
+impl Meeting {
+    // Every tick the meeting tells of: when it last changed, and when each of its values was written.
+    pub(crate) fn ticks(&self) -> impl Iterator<Item = u64> + '_ {
+        let actions = match &self.minutes {
+            MinutesState::Written { minutes } => minutes.actions.as_slice(),
+            _ => &[],
+        };
+        let marks = actions.iter().map(|action| &action.marks).chain([&self.marks]);
+        marks.flat_map(Marks::ticks).chain([tick_of(self.modified_at)])
+    }
+}
+
+// The hybrid clock of this device: the hour, but never back, and later than every stamp it saw. Lock-free: the
+// settings are stamped under their own lock, which is never taken with another.
+pub(crate) struct Stamper {
+    // The last tick given or seen.
+    last: AtomicU64,
+    device: String,
+}
+
+impl Stamper {
+    pub(crate) fn new(device: String) -> Self {
+        Self { last: AtomicU64::new(0), device }
+    }
+
+    // At the end of the year 9999 the clock stops, and a stamp of the format is always written.
+    pub(crate) fn next(&self, now: UtcDateTime) -> Stamp {
+        let now = tick_of(now);
+        let after = |last: u64| last.saturating_add(1).min(LAST).max(now);
+        // One word, changed whole: Relaxed keeps the order of its own changes, the only one that matters here.
+        let last = self.last.update(Ordering::Relaxed, Ordering::Relaxed, after);
+        Stamp { tick: after(last), device: self.device.clone() }
+    }
+
+    // Past stamps read or received, but never more than a day past the hour: a file or a device whose clock is years
+    // ahead would date every write here years ahead too. Nothing else is kept of the clock: the files say where it was.
+    pub(crate) fn saw(&self, ticks: impl IntoIterator<Item = u64>, now: UtcDateTime) {
+        let bound = tick_of(now.saturating_add(Duration::DAY));
+        let latest = ticks.into_iter().max().unwrap_or(0).min(bound);
+        self.last.fetch_max(latest, Ordering::Relaxed);
+    }
+}
+
+// Stamps the tests write, from the hour, the count and the device.
+#[cfg(test)]
+pub(crate) mod testing {
+    use time::UtcDateTime;
+
+    use super::*;
+
+    pub fn stamp(at: UtcDateTime, count: u16, device: &str) -> Stamp {
+        Stamp { tick: tick_of(at) | u64::from(count), device: device.into() }
+    }
+
+    pub fn mark(at: Stamp, seen: &[Stamp]) -> Mark {
+        let mut mark = Mark { at, seen: Seen::default(), extra: Extra::new() };
+        seen.iter().cloned().for_each(|stamp| mark.seen.see(stamp));
+        mark
+    }
+
+    pub fn marks(marks: &[(&str, Mark)]) -> Marks {
+        Marks(marks.iter().map(|(key, mark)| ((*key).to_owned(), mark.clone())).collect())
+    }
+
+    // The values marked, when their stamps do not matter.
+    pub fn keys(marks: &Marks) -> Vec<&str> {
+        marks.0.keys().map(String::as_str).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use serde_json::json;
+    use time::macros::utc_datetime;
+
+    use super::testing::{mark, marks, stamp};
+    use super::*;
+    use crate::meeting::testing::meeting;
+    use crate::testing::each_damaged;
+
+    const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
+    const TEXT: &str = "\"2026-12-02T10:00:00.123Z/7/phone-1\"";
+
+    fn read(text: &str) -> Option<Stamp> {
+        serde_json::from_str(text).ok()
+    }
+
+    fn text(stamp: &Stamp) -> String {
+        serde_json::to_string(stamp).unwrap()
+    }
+
+    #[test]
+    fn a_stamp_is_written_as_its_hour_its_count_and_its_device_and_read_back_alike() {
+        let read = read(TEXT).unwrap();
+        assert_eq!(read, stamp(utc_datetime!(2026-12-02 10:00:00.123), 7, "phone-1"));
+        assert_eq!(text(&read), TEXT);
+        // The millisecond always with its three digits: written back to the byte.
+        assert_eq!(text(&stamp(NOW, 0, "phone-1")), "\"2026-12-02T10:00:00.000Z/0/phone-1\"");
+    }
+
+    #[test]
+    fn a_stamp_read_with_an_offset_or_past_the_millisecond_is_written_in_utc_to_the_millisecond() {
+        for (read_as, written) in [
+            ("2026-12-02T11:00:00.123+01:00/7/a", "2026-12-02T10:00:00.123Z/7/a"),
+            ("2026-12-02T10:00:00.1239Z/7/a", "2026-12-02T10:00:00.123Z/7/a"),
+            ("2026-12-02T10:00:00Z/+7/a", "2026-12-02T10:00:00.000Z/7/a"),
+        ] {
+            assert_eq!(text(&read(&json!(read_as).to_string()).unwrap()), json!(written).to_string());
+        }
+    }
+
+    #[test]
+    fn the_device_is_the_rest_of_the_text_whatever_it_holds() {
+        let slashed = read("\"2026-12-02T10:00:00.000Z/0/a/b c\"").unwrap();
+        assert_eq!(slashed.device(), "a/b c");
+        assert_eq!(read("\"2026-12-02T10:00:00.000Z/0/\"").unwrap().device(), "");
+    }
+
+    #[test]
+    fn what_is_not_a_stamp_is_refused() {
+        for text in [
+            "2026-12-02T10:00:00.000Z",
+            "2026-12-02T10:00:00.000Z/0",
+            "2026-12-02T10:00:00.000Z//a",
+            "2026-12-02T10:00:00.000Z/-1/a",
+            "2026-12-02T10:00:00.000Z/65536/a",
+            "2026-12-02/0/a",
+            "1969-12-31T23:59:59.999Z/0/a",
+            "9999-12-31T23:59:59-01:00/0/a",
+            "/0/a",
+            "",
+        ] {
+            assert_eq!(read(&json!(text).to_string()), None, "{text}");
+        }
+        assert_eq!(read("42"), None);
+    }
+
+    #[test]
+    fn stamps_follow_the_hour_then_the_count_then_the_device() {
+        let ordered = [
+            stamp(utc_datetime!(1970-01-01 0:00), 0, "a"),
+            stamp(NOW, 0, "b"),
+            stamp(NOW, 1, "a"),
+            stamp(NOW, 1, "b"),
+            stamp(NOW + Duration::MILLISECOND, 0, "a"),
+            stamp(utc_datetime!(9999-12-31 23:59:59.999), u16::MAX, "a"),
+        ];
+        assert!(ordered.windows(2).all(|pair| pair[0] < pair[1]));
+        // The last one the format can write.
+        assert_eq!(text(&ordered[5]), "\"9999-12-31T23:59:59.999Z/65535/a\"");
+    }
+
+    #[test]
+    fn a_mark_is_written_with_what_its_writer_had_seen_and_read_back_alike() {
+        let written = mark(stamp(NOW, 0, "phone-1"), &[stamp(NOW, 3, "computer-1"), stamp(NOW, 1, "tablet")]);
+        let text = serde_json::to_string(&written).unwrap();
+        assert_eq!(
+            text,
+            "{\"at\":\"2026-12-02T10:00:00.000Z/0/phone-1\",\"seen\":[\"2026-12-02T10:00:00.000Z/3/computer-1\",\
+             \"2026-12-02T10:00:00.000Z/1/tablet\"]}"
+        );
+        assert_eq!(serde_json::from_str::<Mark>(&text).unwrap(), written);
+        let alone = mark(stamp(NOW, 0, "phone-1"), &[]);
+        assert_eq!(serde_json::to_string(&alone).unwrap(), "{\"at\":\"2026-12-02T10:00:00.000Z/0/phone-1\"}");
+    }
+
+    #[test]
+    fn what_was_seen_of_a_device_twice_keeps_the_latest_and_what_a_newer_app_added_stays() {
+        let text = "{\"at\":\"2026-12-02T10:00:00.000Z/0/a\",\"by\":\"Lucas\",\"seen\":[\"2026-12-02T10:00:00.000Z/3/b\",\
+                    \"2026-12-02T10:00:00.000Z/1/b\"]}";
+        let read: Mark = serde_json::from_str(text).unwrap();
+        assert_eq!(read.seen, mark(stamp(NOW, 0, "a"), &[stamp(NOW, 3, "b")]).seen);
+        assert_eq!(read.extra.get("by"), Some(&json!("Lucas")));
+    }
+
+    #[test]
+    fn a_first_write_is_marked_with_the_stamp_of_its_change() {
+        let mut written = Marks::default();
+        written.wrote(key::TITLE, &stamp(NOW, 0, "phone-1"));
+        assert_eq!(written, marks(&[(key::TITLE, mark(stamp(NOW, 0, "phone-1"), &[]))]));
+    }
+
+    #[test]
+    fn a_write_comes_after_the_value_it_replaces_and_has_seen_it() {
+        let from_2099 = stamp(utc_datetime!(2099-01-01 0:00), 4, "computer-1");
+        let mut renamed = marks(&[(key::TITLE, mark(from_2099.clone(), &[stamp(NOW, 0, "tablet")]))]);
+        renamed.wrote(key::TITLE, &stamp(NOW, 0, "phone-1"));
+        let after = stamp(utc_datetime!(2099-01-01 0:00), 5, "phone-1");
+        assert_eq!(renamed, marks(&[(key::TITLE, mark(after.clone(), &[from_2099, stamp(NOW, 0, "tablet")]))]));
+        assert!(renamed.0[key::TITLE].at > stamp(utc_datetime!(2099-01-01 0:00), 4, "computer-1"));
+    }
+
+    #[test]
+    fn a_device_that_writes_its_own_value_again_has_seen_it_by_its_stamp_alone() {
+        let mut written = marks(&[(key::DONE, mark(stamp(NOW, 2, "phone-1"), &[stamp(NOW, 1, "computer-1")]))]);
+        written.0.get_mut(key::DONE).unwrap().extra.insert("by".into(), json!("Lucas"));
+        written.wrote(key::DONE, &stamp(NOW, 9, "phone-1"));
+        assert_eq!(written, marks(&[(key::DONE, mark(stamp(NOW, 9, "phone-1"), &[stamp(NOW, 1, "computer-1")]))]));
+        // Within the same tick as the value it replaces: the next one.
+        written.wrote(key::DONE, &stamp(NOW, 0, "phone-1"));
+        assert_eq!(written.0[key::DONE].at, stamp(NOW, 10, "phone-1"));
+    }
+
+    #[test]
+    fn a_meeting_tells_when_it_changed_and_when_each_value_was_written() {
+        let mut dated = meeting("recorded-1");
+        dated.marks.wrote(key::TITLE, &stamp(NOW, 0, "phone-1"));
+        let MinutesState::Written { minutes } = &mut dated.minutes else { panic!("not written") };
+        minutes.actions[0].marks.wrote(key::DONE, &stamp(NOW, 5, "phone-1"));
+        let mut ticks: Vec<u64> = dated.ticks().collect();
+        ticks.sort_unstable();
+        let expected = [tick_of(dated.modified_at), stamp(NOW, 0, "").tick, stamp(NOW, 5, "").tick];
+        assert_eq!(ticks, expected);
+    }
+
+    #[test]
+    fn the_clock_goes_on_from_the_hour_and_never_back() {
+        let clock = Stamper::new("phone-1".into());
+        assert_eq!(clock.next(NOW), stamp(NOW, 0, "phone-1"));
+        assert_eq!(clock.next(NOW), stamp(NOW, 1, "phone-1"));
+        // An hour set back: the count goes on.
+        assert_eq!(clock.next(NOW - Duration::HOUR), stamp(NOW, 2, "phone-1"));
+        let later = NOW + Duration::MILLISECOND;
+        assert_eq!(clock.next(later), stamp(later, 0, "phone-1"));
+    }
+
+    #[test]
+    fn a_full_count_moves_the_clock_to_the_next_millisecond() {
+        let clock = Stamper::new("phone-1".into());
+        clock.saw([stamp(NOW, u16::MAX, "").tick], NOW);
+        assert_eq!(clock.next(NOW), stamp(NOW + Duration::MILLISECOND, 0, "phone-1"));
+    }
+
+    #[test]
+    fn the_clock_goes_past_what_it_saw_but_never_more_than_a_day_past_the_hour() {
+        let clock = Stamper::new("phone-1".into());
+        clock.saw([stamp(NOW + Duration::HOUR, 3, "computer-1").tick, stamp(NOW, 0, "").tick], NOW);
+        assert_eq!(clock.next(NOW), stamp(NOW + Duration::HOUR, 4, "phone-1"));
+        // A file of the year 9999, a device set in 2099: a day ahead at most.
+        clock.saw([stamp(utc_datetime!(9999-12-31 23:59:59.999), u16::MAX, "").tick], NOW);
+        assert_eq!(clock.next(NOW), stamp(NOW + Duration::DAY, 1, "phone-1"));
+        // Never back for what it saw since.
+        clock.saw([stamp(NOW, 0, "").tick], NOW);
+        assert_eq!(clock.next(NOW), stamp(NOW + Duration::DAY, 2, "phone-1"));
+    }
+
+    #[test]
+    fn a_clock_before_1970_starts_from_1970_and_one_at_the_end_of_9999_stops_there() {
+        let clock = Stamper::new("phone-1".into());
+        let before = utc_datetime!(1969-07-20 20:17);
+        assert_eq!(clock.next(before), stamp(UtcDateTime::UNIX_EPOCH, 1, "phone-1"));
+        assert_eq!(clock.next(before), stamp(UtcDateTime::UNIX_EPOCH, 2, "phone-1"));
+        let clock = Stamper { last: AtomicU64::new(LAST - 1), device: "phone-1".into() };
+        let last = stamp(utc_datetime!(9999-12-31 23:59:59.999), u16::MAX, "phone-1");
+        assert_eq!((clock.next(UtcDateTime::MAX), clock.next(NOW)), (last.clone(), last.clone()));
+        assert_eq!(read(&text(&last)), Some(last));
+    }
+
+    #[test]
+    fn stamps_given_at_once_on_several_threads_are_all_different() {
+        let clock = Stamper::new("phone-1".into());
+        let mut given: Vec<Stamp> = thread::scope(|scope| {
+            let threads: Vec<_> =
+                (0..8).map(|_| scope.spawn(|| (0..1_000).map(|_| clock.next(NOW)).collect::<Vec<_>>())).collect();
+            threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
+        });
+        given.sort();
+        given.dedup();
+        assert_eq!(given.len(), 8_000);
+    }
+
+    #[test]
+    fn damaged_stamps_and_marks_are_refused_or_read_without_a_panic() {
+        let good = [TEXT, "{\"at\":\"2026-12-02T10:00:00.000Z/0/a\",\"seen\":[\"2026-12-02T10:00:00.000Z/3/b\"]}"];
+        each_damaged(&good.map(str::as_bytes), 5_000, |bytes| {
+            if let Ok(read) = serde_json::from_slice::<Mark>(bytes) {
+                let written = serde_json::to_vec(&read).unwrap();
+                assert_eq!(serde_json::from_slice::<Mark>(&written).unwrap(), read);
+            }
+            if let Ok(read) = serde_json::from_slice::<Stamp>(bytes) {
+                assert_eq!(serde_json::from_slice::<Stamp>(text(&read).as_bytes()).unwrap(), read);
+            }
+        });
+    }
+}

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::meeting::{Extra, KeepAudio};
+use crate::meeting::{Extra, KeepAudio, Marks};
 
 // Raised when a change would make an older app misread a newer file, as for a meeting. A field that is only added
 // does not raise it: an older app keeps what it does not know.
@@ -13,6 +13,9 @@ const VERSION: u32 = 1;
 pub(super) struct Settings {
     #[serde(default)]
     pub keep_audio: KeepAudio,
+    // When and where each choice was made, as for the values of a meeting: the link shares the choices (E10).
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     // What a newer app keeps here and this one does not know: written back as it was.
     #[serde(flatten)]
     pub extra: Extra,
@@ -56,8 +59,11 @@ pub(super) fn encode(settings: &Settings) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+    use time::macros::utc_datetime;
 
     use super::*;
+    use crate::meeting::key;
+    use crate::meeting::stamps::{mark, marks, stamp};
     use crate::testing::each_damaged;
 
     // As the first app to keep a choice wrote it.
@@ -85,8 +91,21 @@ mod tests {
 
     #[test]
     fn the_version_is_written_first() {
-        let written = encode(&Settings { keep_audio: KeepAudio::UntilHeard, extra: Extra::new() }).unwrap();
+        let written = encode(&Settings { keep_audio: KeepAudio::UntilHeard, ..Settings::default() }).unwrap();
         assert_eq!(written, br#"{"version":1,"keepAudio":"untilHeard"}"#);
+    }
+
+    // Added to version 1 without raising it, as for a meeting: a file written before T-131 has none.
+    #[test]
+    fn the_marks_of_the_choices_are_written_after_them_and_read_back() {
+        let at = mark(stamp(utc_datetime!(2026-12-02 10:00), 0, "phone-1"), &[]);
+        let marked =
+            Settings { keep_audio: KeepAudio::Day, marks: marks(&[(key::KEEP_AUDIO, at)]), extra: Extra::new() };
+        let written = encode(&marked).unwrap();
+        let text =
+            r#"{"version":1,"keepAudio":"day","marks":{"keepAudio":{"at":"2026-12-02T10:00:00.000Z/0/phone-1"}}}"#;
+        assert_eq!(written, text.as_bytes());
+        assert_eq!(decode(&written), Some(marked));
     }
 
     #[test]

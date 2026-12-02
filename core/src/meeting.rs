@@ -1,15 +1,20 @@
 mod change;
 mod id;
 mod retention;
+mod stamp;
 
 use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
 
-pub(crate) use change::Stamp;
+pub(crate) use change::Here;
 pub use change::{ActionDraft, Change, Edit, MinutesDraft};
 pub use id::{ActionId, InvalidId, MeetingId};
 pub use retention::KeepAudio;
 pub(crate) use retention::{Due, due};
+pub use stamp::Marks;
+#[cfg(test)]
+pub(crate) use stamp::testing as stamps;
+pub(crate) use stamp::{Stamp, Stamper, key};
 
 // What a newer app wrote and this one does not know: kept, so rewriting a file loses nothing of it.
 pub type Extra = serde_json::Map<String, serde_json::Value>;
@@ -71,7 +76,7 @@ pub(crate) mod instant {
         parse(&String::deserialize(deserializer)?)
     }
 
-    fn parse<E: serde::de::Error>(text: &str) -> Result<UtcDateTime, E> {
+    pub(super) fn parse<E: serde::de::Error>(text: &str) -> Result<UtcDateTime, E> {
         let read = OffsetDateTime::parse(text, &Rfc3339).map_err(E::custom)?;
         let utc = read.checked_to_utc().filter(|utc| (0..=9999).contains(&utc.year()));
         utc.ok_or_else(|| E::custom("the instant cannot be written in RFC 3339"))
@@ -130,10 +135,14 @@ pub struct Meeting {
     // while the audio is kept, and for a meeting that never had one.
     #[serde(default, with = "instant::option", skip_serializing_if = "Option::is_none")]
     pub audio_erased_at: Option<UtcDateTime>,
-    // When and where it last changed, so two devices can be reconciled later (E10).
+    // When and where it last changed, by the hour of that device: what an app shows, and how it knows the meeting
+    // changed. Two devices are reconciled from the marks.
     #[serde(with = "instant")]
     pub modified_at: UtcDateTime,
     pub device: String,
+    // When and where each value was last written, and what its writer had seen of it (E10).
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     // None until the user names the meeting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -195,6 +204,8 @@ pub struct Action {
     // None when the minutes cannot point to the sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ActionSource>,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -255,6 +266,7 @@ pub(crate) mod testing {
             audio_erased_at: None,
             modified_at: utc_datetime!(2026-11-10 10:00),
             device: "phone-1".into(),
+            marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
             minutes: written(&["Préparer la démo"]),
@@ -272,6 +284,7 @@ pub(crate) mod testing {
             done: false,
             reminder: false,
             source: None,
+            marks: Marks::default(),
             extra: Extra::new(),
         };
         MinutesState::Written {

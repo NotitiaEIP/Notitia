@@ -242,4 +242,14 @@ class BridgeContractTest {
         assertEquals(listOf("0", "1"), actions.map { it.id })
         assertEquals(ActionSource("Je prépare la démo.", speaker = null, at = 12.minutes + 4.seconds), actions.first().source)
     }
+
+    // The same meeting once each value carries its mark (ADR 0020): the app reads it as if they were not there.
+    @Test
+    fun aMeetingWhoseValuesAreMarkedIsReadAsTheSame() {
+        val read = { name: String ->
+            val file = CoreJson.parseToJsonElement(fixtures.resolve(name).readText()).jsonObject
+            CoreJson.decodeFromJsonElement(Meeting.serializer(), file.getValue("meeting"))
+        }
+        assertEquals(read("meeting-v2.notitia"), read("meeting-v2-linked.notitia"))
+    }
 }
