@@ -12,6 +12,9 @@ const HEADER_BYTES: usize = MARK_BYTES + SALT_BYTES;
 pub(super) enum Kind<'a> {
     Meeting(&'a MeetingId),
     Index,
+    // What a deletion leaves of a meeting (src/meeting/trace.rs): stamps and names, sealed all the same, as the meeting
+    // was.
+    Deleted(&'a MeetingId),
 }
 
 impl Kind<'_> {
@@ -20,21 +23,24 @@ impl Kind<'_> {
         match self {
             Kind::Meeting(_) => b"NTTMEET1",
             Kind::Index => b"NTTINDX1",
+            Kind::Deleted(_) => b"NTTDELE1",
         }
     }
 
-    // Told to the key: what seals a meeting opens no index, and no audio.
+    // Told to the key: what seals a meeting opens no index, no trace and no audio.
     fn purpose(self) -> &'static str {
         match self {
             Kind::Meeting(_) => "notitia meeting 1",
             Kind::Index => "notitia index 1",
+            Kind::Deleted(_) => "notitia deleted 1",
         }
     }
 
-    // Sealed with the bytes: the file of a meeting copied under the name of another is refused there.
+    // Sealed with the bytes: the file of a meeting copied under the name of another is refused there, and so is a
+    // trace.
     fn about(self, header: &[u8]) -> Vec<u8> {
         match self {
-            Kind::Meeting(id) => [header, id.as_str().as_bytes()].concat(),
+            Kind::Meeting(id) | Kind::Deleted(id) => [header, id.as_str().as_bytes()].concat(),
             Kind::Index => header.to_vec(),
         }
     }
@@ -75,6 +81,10 @@ mod tests {
     // core of any later app opens it as it was sealed.
     const WITNESS: &[u8] = include_bytes!("../../tests/fixtures/meeting-sealed-v1.notitia");
     const VERSION_2: &[u8] = include_bytes!("../../tests/fixtures/meeting-v2.notitia");
+    // trace-v1.json, sealed once by key(1) under the name recorded-1: the trace a deletion left, opened by any later
+    // app, or every meeting it deleted would come back from a linked device.
+    const TRACE: &[u8] = include_bytes!("../../tests/fixtures/trace-sealed-v1.deleted");
+    const TRACE_V1: &[u8] = include_bytes!("../../tests/fixtures/trace-v1.json");
     const CLEAR: &[u8] = b"{\"made up\":\"for the tests\"}";
 
     fn meeting(named: &MeetingId) -> Kind<'_> {
@@ -90,9 +100,18 @@ mod tests {
     }
 
     #[test]
+    fn the_witness_of_a_trace_opens_as_it_was_sealed() {
+        let recorded = id("recorded-1");
+        assert_eq!(open(&key(1), Kind::Deleted(&recorded), TRACE).unwrap(), TRACE_V1);
+        assert_eq!(&TRACE[..MARK_BYTES], b"NTTDELE1");
+        assert_eq!(open(&key(1), meeting(&recorded), TRACE), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Deleted(&id("recorded-2")), TRACE), Err(SecretError::Forged));
+    }
+
+    #[test]
     fn what_is_sealed_opens_with_its_key_as_its_kind_and_under_its_name() {
         let recorded = id("recorded-1");
-        for kind in [meeting(&recorded), Kind::Index] {
+        for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded)] {
             let sealed = seal(&key(1), kind, CLEAR).unwrap();
             assert_eq!(open(&key(1), kind, &sealed).unwrap(), CLEAR);
             assert!(!sealed.windows(CLEAR.len()).any(|window| window == CLEAR));
@@ -109,6 +128,9 @@ mod tests {
         assert_eq!(open(&key(1), Kind::Index, &sealed), Err(SecretError::Forged));
         let index = seal(&key(1), Kind::Index, CLEAR).unwrap();
         assert_eq!(open(&key(1), meeting(&recorded), &index), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Deleted(&recorded), &sealed), Err(SecretError::Forged));
+        let trace = seal(&key(1), Kind::Deleted(&recorded), CLEAR).unwrap();
+        assert_eq!(open(&key(1), meeting(&recorded), &trace), Err(SecretError::Forged));
     }
 
     #[test]
@@ -141,10 +163,10 @@ mod tests {
     fn damaged_bytes_are_refused_never_a_panic() {
         let recorded = id("recorded-1");
         let index = seal(&key(1), Kind::Index, VERSION_2).unwrap();
-        each_damaged(&[WITNESS, &index], 3_000, |file| {
-            for kind in [meeting(&recorded), Kind::Index] {
+        each_damaged(&[WITNESS, &index, TRACE], 3_000, |file| {
+            for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded)] {
                 if let Ok(opened) = open(&key(1), kind, file) {
-                    assert_eq!(opened, VERSION_2, "only the very bytes sealed open");
+                    assert!([VERSION_2, TRACE_V1].contains(&opened.as_slice()), "only the very bytes sealed open");
                 }
             }
         });

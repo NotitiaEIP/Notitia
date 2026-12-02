@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 2 décembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 2 décembre 2026 par T-122 (#326) : la fusion est écrite, ses règles précisées (règles 12 et 13) et sa longue course mesurée |
+| Modifiée | Le 2 décembre 2026 par T-122 (#326) : la fusion est écrite, ses règles précisées (règles 12 et 13) et sa longue course mesurée. Le même jour par T-132 (#336) : la réception (point 9), la trace d'une suppression (règle 14) et leur simulation |
 | Proposée par | Clément |
 | Relue par | Nathan pour E10, Amine pour l'ordinateur |
 | Tâche d'origine | T-131 (#335), première pièce de l'epic E10 (#14) |
@@ -35,7 +35,7 @@ Le 2 décembre 2026, Clément a choisi la synchro complète tout de suite, sans 
 | 6 | Où vit le réseau | Hors du cœur. Le cœur est une machine sans entrées-sorties : il prend des octets et en rend (poignée de main, chiffrement, inventaire, transfert, fusion). Chaque app ouvre les sockets et trouve l'autre appareil avec son système. Le cœur garde ses garde-fous (ADR 0009). Le protocole se teste par simulation déterministe : N appareils, coupures, désordre, doublons, arrêt brutal, en millisecondes et sans réseau |
 | 7 | Transport | TCP sur le réseau local, en trames Noise de 64 Kio au plus. Découverte DNS-SD `_notitia._tcp` : `NsdManager` sur Android, Bonjour sur iPhone, une crate mDNS dans l'hôte de l'ordinateur. L'ordinateur écoute. Le téléphone se connecte à l'ouverture de l'app et à la fin d'un enregistrement. L'annonce ne dit ni le nom de l'utilisateur ni celui de l'appareil (règle produit 1) |
 | 8 | Gros contenus | L'audio part par morceaux, lu par le lecteur scellé, jamais chargé en entier. À l'arrivée, l'écriture audio le rescelle (ADR 0005). Un transfert coupé reprend où il en était, car l'audio ne change plus après l'arrêt. Une réunion en cours d'enregistrement ne part qu'après l'arrêt |
-| 9 | Qui écrit | Le lien n'écrit rien lui-même. Il remet chaque document reçu à `Library` par un `Change` interne, comme le traitement remet `Heard`. L'app l'apprend par les événements `listed` et `changed`, qui existent déjà |
+| 9 | Qui écrit | Le lien n'écrit rien lui-même. Il remet chaque document reçu, une réunion, la trace d'une suppression ou les réglages, à `Session::receive`, qui le passe à `Library::receive`. La réception suit le chemin d'un changement fait ici, un à la fois : la mémoire, l'événement (`changed`, `removed` ou `settings`, qui existent déjà), puis le fichier. Les conflits sont rendus au lien, qui les dira à l'utilisateur (US-103). Ce qu'il envoie est lu sur le disque, jamais en mémoire (règle 10) |
 | 10 | Qui calcule | Une réunion reçue avant d'être finie n'est transcrite et résumée que par l'appareil qui l'a enregistrée (champ facultatif `recordedOn`) : jamais deux transcriptions rivales. La marche 3, où l'ordinateur calcule pour le téléphone, passera ce rôle explicitement |
 | 11 | Audio effacé | La durée de l'audio est un réglage partagé, et un audio effacé l'est partout. Sinon, la synchro rendrait au téléphone l'audio qu'il vient d'effacer (règle produit 5) |
 | 12 | Versions | La version du protocole est dans la poignée de main. Les champs inconnus et leurs marques sont gardés et retransmis : un appareil plus ancien relaie sans rien perdre. Un appareil refuse une version majeure plus récente et dit de mettre Notitia à jour |
@@ -101,7 +101,17 @@ Le 2 décembre 2026, Clément a choisi la synchro complète tout de suite, sans 
     - Deux valeurs différentes à la même date, une anomalie, donnent aussi un conflit.
     - Un compte rendu pas encore écrit qui perd contre un compte rendu écrit n'est pas un conflit : ce qu'on attendait de lui est arrivé.
     - Un conflit nomme la clé et les deux appareils, aucun contenu. Où et quand le dire à l'utilisateur : US-103 (#63).
-14. **Une suppression laisse une trace scellée**, l'identifiant et la date, et l'emporte sur une modification. La modification perdue est signalée comme un conflit. `Library` reçoit une réunion, une suppression ou des réglages, et son horloge avance avec ce qu'elle reçoit (T-132).
+14. **Une suppression laisse une trace, et l'emporte sur toute copie de sa réunion** (T-132).
+    - La trace, `<id>.deleted`, est scellée comme une réunion (ADR 0014). Elle garde la date de la suppression et la marque de chaque valeur que l'appareil tenait, sous le nom qu'un conflit lui donne : `title`, `actions/<id>/done`. Des dates et des noms, aucun contenu.
+    - Valeur par valeur, et non une date par appareil. Une écriture prend la date qui suit la valeur qu'elle remplace, sans avancer l'horloge (règle 4) : les dates d'un appareil ne montent donc pas d'une valeur à l'autre. Une seule date par appareil dirait vue une écriture que la suppression n'a jamais vue, et la perdrait sans le dire.
+    - Une action est nommée par son rang, et la première action d'un autre compte rendu est une autre valeur. La trace ne garde que les actions du compte rendu qu'une fusion garderait, et note pour cela s'il était écrit. La trace de la fusion de deux copies est ainsi la jointure de leurs traces, ce que les histoires de T-122 vérifient à chaque fusion.
+    - Une copie reçue après la suppression est refusée. Chaque valeur que la trace n'avait pas vue est un conflit : l'appareil qui a supprimé garde, celui qui a écrit perd. La trace absorbe la copie et se réécrit : renvoyée, la même copie ne dit plus rien.
+    - Une trace reçue enlève la réunion d'ici (`removed`) et dit les valeurs d'ici qu'elle n'avait pas vues. Deux traces se joignent : la date la plus récente, et tout ce que l'une ou l'autre avait vu. Une trace reçue avant sa réunion est gardée, et la refusera.
+    - La trace est écrite et posée sur le disque avant que le fichier de la réunion parte. Si elle ne s'écrit pas, le fichier reste, et l'événement `unsaved` le dit. Une app tuée entre les deux finit la suppression au lancement suivant. Celui-ci reconnaît les traces à leur nom, sans en ouvrir aucune.
+    - Sans clé, une suppression se fait sans trace (ADR 0014, point 6). Une réunion en clair n'est jamais sortie de l'appareil, puisque le lien n'envoie que des réunions scellées.
+    - Une trace que l'app ne sait pas lire n'est jamais réécrite, et sa réunion reste supprimée. Une copie ou une trace reçue pour elle est refusée, comme pour un `.notitia` illisible : on n'écrase jamais un fichier qu'on ne sait pas lire.
+    - Une réunion d'exemple supprimée ne laisse pas de trace. Elle ne quitte jamais l'appareil, et revient au lancement suivant.
+    - `Library` reçoit aussi une réunion, fusionnée avec la sienne lignes comprises, et des réglages. Son horloge avance avec chaque date reçue, d'un jour au plus (règle 9).
 15. **Seul l'appareil qui a enregistré une réunion la traite, et marque son audio effacé.** Le traitement d'un autre appareil la laisse. S'il reçoit « effacé » alors qu'il l'entend encore, il la clôt comme son propre effacement le ferait, et efface son fichier audio (T-133).
 
 ## Options écartées
@@ -143,6 +153,13 @@ Mesuré le 2 décembre 2026 sur le portable de l'ADR 0005, pour T-131 :
 - 8 fils qui tirent chacun 1 000 dates à la même heure en obtiennent 8 000 différentes.
 - Les tests prouvent chaque invariant : l'heure qui recule, le compteur plein, une date reçue très en avance, un fichier de l'an 9999, une heure d'avant 1970, la fin de l'an 9999, une valeur marquée en 2099 par un autre appareil puis renommée ici, l'horloge après un redémarrage.
 
+Mesuré le 2 décembre 2026 sur l'ordinateur de Clément, pour T-132 :
+- Une trace sans marque pèse 84 octets avec un identifiant d'appareil UUID, plus la marque de chaque valeur et son nom, et 80 de plus scellée. Le témoin, deux marques et des appareils au nom court, fait 242 octets en clair et 322 scellé.
+- La simulation fait vivre trois bibliothèques réelles, chacune avec son dossier, sa clé et son heure : le téléphone à l'heure, l'ordinateur trois jours en avance, la tablette en 1970. Chaque histoire compte 60 pas : modifier, supprimer, choisir, enregistrer, écrire un compte rendu, envoyer tout de suite ou plus tard, en double, et relancer.
+- Un oracle tenu à part du code sait ce que chaque appareil et chaque trace connaît. Chaque copie refusée et chaque trace reçue doit dire exactement les valeurs qu'il prévoit. À la fin, chacun envoie tout à tous : les mêmes réunions, les mêmes traces, les mêmes réglages, aucune réunion supprimée dans une liste, et pareil après un relancement.
+- 300 histoires passent à chaque test. La longue course, `NOTITIA_CASES=20000 cargo test --release -p notitia link::history`, passe en 84 s.
+- Avec une seule date par appareil dans la trace, la longue course échoue au cas 2 560 : une action cochée sur un autre appareil serait perdue sans conflit. Un test unitaire prend ce cas à chaque fois. Les actions de deux comptes rendus mêlées dans une trace sont prises par un autre test unitaire : aujourd'hui, une réunion n'a qu'un compte rendu écrit, et le hasard n'y arrive presque jamais.
+
 ## Conséquences
 
 **Ce qu'on gagne.**
@@ -156,8 +173,9 @@ Mesuré le 2 décembre 2026 sur le portable de l'ADR 0005, pour T-131 :
 - À la dernière milliseconde de l'an 9999, compteur plein, une écriture ne bat plus la valeur qu'elle remplace.
 
 **Ce qui reste ouvert.**
-- La fusion est écrite (T-122, #326), mais aucune app ne l'appelle encore : `Library` la reçoit avec T-132. Ses lois sont prouvées par 2 000 histoires de trois appareils à chaque test. La longue course, `NOTITIA_CASES=200000 cargo test --release -p notitia history`, passe en 5 min 40 s sur l'ordinateur de Clément (le 2 décembre 2026).
-- Recevoir une réunion, une suppression et des réglages, et garder les suppressions : T-132 (#336).
+- La fusion et la réception sont écrites (T-122, T-132), mais aucune app ne les appelle encore : le lien les branche avec T-124. Les lois de la fusion sont prouvées par 2 000 histoires de trois appareils à chaque test. Sa longue course, `NOTITIA_CASES=200000 cargo test --release -p notitia history`, passe en 5 min 40 s sur l'ordinateur de Clément (le 2 décembre 2026).
+- Les traces ne sont jamais ramassées : une par réunion supprimée, quelques centaines d'octets. « Mes appareils » (T-123) dira quand chaque appareil relié a la sienne, et permettra de les retirer.
+- Une réunion reçue ne réveille pas le traitement. Mais le traitement d'un appareil qui ne l'a pas enregistrée peut encore écrire son compte rendu en se réveillant pour autre chose. T-133 le réserve à l'appareil qui l'a enregistrée, avant que T-124 branche le lien.
 - `recordedOn` et l'audio effacé partout : T-133 (#337).
 - Les appareils reliés et Noise : T-123 (#327). Le protocole sans entrées-sorties et sa simulation : T-124 (#328).
 - Le QR : US-102 (#62). Le lien sur le réseau, l'état affiché et les conflits dits à l'utilisateur : US-103 (#63), qui note ici la durée d'une synchro de 100 réunions, le débit de l'audio et la mémoire du téléphone pendant un transfert.

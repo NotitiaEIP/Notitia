@@ -8,6 +8,7 @@ use crate::audio::{self, AudioError};
 use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
+use crate::library::link::{Document, Received};
 use crate::library::{self, Choice, Library, LibraryError};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::pipeline::Pipeline;
@@ -204,6 +205,26 @@ impl Session {
         }
     }
 
+    // What a linked device sent, once the link has read it: merged with what this device holds, then written, the app
+    // told as for a change made here. What was lost for it is said back, for the link to tell (US-103). A meeting
+    // received wakes no pipeline: only the device that recorded it hears it (T-133).
+    #[cfg_attr(not(test), expect(dead_code, reason = "the link hands the session what it receives from T-124 on"))]
+    pub(crate) fn receive(&self, document: Document) -> Result<Received, LibraryError> {
+        if let Document::Deleted { meeting, .. } = &document
+            && self.library.keeps(meeting)
+        {
+            // As for a deletion made here: Session::apply says why.
+            let meetings = [meeting.clone()];
+            self.recorder.forget(&meetings);
+            self.pipeline.forget(&meetings);
+        }
+        let received = self.library.receive(document)?;
+        if received.shorter {
+            self.tidy();
+        }
+        Ok(received)
+    }
+
     // The audio past what the user keeps, never that of the meeting being recorded. An audio the pipeline reads is
     // closed before its file goes.
     fn tidy(&self) {
@@ -253,6 +274,9 @@ mod tests {
     use crate::engine::compiled::Runtimes;
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
+    use crate::library::link::Name;
+    use crate::meeting::Trace;
+    use crate::meeting::stamps::stamp;
     use crate::meeting::testing::id;
     use crate::meeting::{ActionId, KeepAudio, MinutesState};
     use crate::recorder::testing::sound;
@@ -590,6 +614,28 @@ mod tests {
         assert_eq!(session.meeting(&meeting).err(), Some(LibraryError::NotFound));
     }
 
+    // From a linked device that deleted it: as a deletion made here, the recording stops and its audio goes.
+    #[test]
+    fn a_deletion_received_while_its_meeting_is_recorded_stops_it_and_does_not_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&folder);
+        ask(&session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        session.hear(0, sound(1_200, 5_000.0, 440.0));
+        session.settled();
+        let meeting = app.recorded();
+        let deleted =
+            Trace::of(&session.meeting(&meeting).unwrap(), stamp(utc_datetime!(2026-12-02 10:00), 0, "computer-1"));
+        let received = session.receive(Document::Deleted { meeting: meeting.clone(), trace: deleted }).unwrap();
+        assert!(received.deleted);
+        assert_eq!((app.last_state()["state"].as_str(), files(&folder)), (Some("idle"), vec![]));
+        session.hear(0, sound(1_200, 5_000.0, 440.0));
+        session.settled();
+        assert_eq!(files(&folder), Vec::<String>::new());
+        drop(session);
+        let (_, session) = opened(&folder);
+        assert_eq!(session.meeting(&meeting).err(), Some(LibraryError::NotFound));
+    }
+
     #[test]
     fn the_sound_of_a_meeting_comes_back_ready_to_play() {
         let folder = tempfile::tempdir().unwrap();
@@ -733,6 +779,23 @@ mod tests {
         assert_eq!(session.meeting(&second).unwrap().audio_erased_at, None, "being recorded, past a month even");
         stop(&session);
         assert_eq!(audios(&folder), 0, "heard whole once stopped");
+    }
+
+    // Chosen on a linked device: what passes the choice goes at once, as for a choice made here.
+    #[test]
+    fn a_shorter_choice_received_erases_at_once_what_passes_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, today) = dated(&folder);
+        session.offer(offered(&["ear"]), Lending::answering(&[]));
+        record(&session, &app, &[3_000]);
+        stop(&session);
+        days_later(&today, 2);
+        let chosen =
+            r#"{"version":1,"keepAudio":"day","marks":{"keepAudio":{"at":"2026-11-29T08:00:00.000Z/0/computer-1"}}}"#;
+        let received = session.receive(Document::read(&Name::Settings, chosen.as_bytes()).unwrap()).unwrap();
+        assert!(received.shorter);
+        assert_eq!(audios(&folder), 0);
+        assert_eq!(app.told().into_iter().rev().find(|event| event["type"] == "settings").unwrap()["keepAudio"], "day");
     }
 
     #[test]

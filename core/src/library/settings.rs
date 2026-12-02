@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::format::versioned;
 use crate::meeting::merge::{Conflict, Merger};
 use crate::meeting::register;
 use crate::meeting::{Extra, KeepAudio, Marks, key};
@@ -9,10 +10,10 @@ use crate::meeting::{Extra, KeepAudio, Marks, key};
 const VERSION: u32 = 1;
 
 // What the user chose of the rules of the core, the same for every meeting. docs/adr/0016-reglages-du-coeur.md.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Settings {
+pub(crate) struct Settings {
     #[serde(default)]
     pub keep_audio: KeepAudio,
     // When and where each choice was made, as for the values of a meeting: the link shares the choices (E10).
@@ -31,35 +32,16 @@ pub struct Choice {
     pub keep_audio: Option<KeepAudio>,
 }
 
-// The version is read before the settings it wraps: a newer file may give a field another meaning.
-#[derive(Deserialize)]
-struct Version {
-    version: u32,
-}
-
-#[derive(Serialize, Deserialize)]
-struct File<T> {
-    version: u32,
-    #[serde(flatten)]
-    settings: T,
-}
-
 // None for a file damaged or of another version: the choices of a launch with no file then hold.
 pub(super) fn decode(bytes: &[u8]) -> Option<Settings> {
-    let Version { version } = serde_json::from_slice(bytes).ok()?;
-    if version != VERSION {
-        return None;
-    }
-    let file: File<Settings> = serde_json::from_slice(bytes).ok()?;
-    Some(file.settings)
+    versioned::decode(bytes, VERSION)
 }
 
 pub(super) fn encode(settings: &Settings) -> Option<Vec<u8>> {
-    serde_json::to_vec(&File { version: VERSION, settings }).ok()
+    versioned::encode(settings, VERSION)
 }
 
 // Two devices' settings as one: each choice a register, as a value of a meeting (ADR 0020).
-#[cfg_attr(not(test), expect(dead_code, reason = "Library merges the settings it receives from T-132 on"))]
 pub(super) fn merge(a: Settings, b: Settings) -> (Settings, Vec<Conflict>) {
     let mut merger = Merger::default();
     let (mut marks_a, mut marks_b) = (a.marks, b.marks);

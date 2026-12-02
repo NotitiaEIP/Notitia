@@ -944,10 +944,10 @@ mod tests {
         calling.recv().unwrap();
         pipeline.forget(std::slice::from_ref(&meeting));
         library.apply(Change::Delete { meetings: vec![meeting.clone()] });
-        // Its audio is not held open by the call: every system deletes it.
+        // Its audio is not held open by the call: every system deletes it. What the deletion left of it stays.
         let files =
             fs::read_dir(folder.path()).unwrap().filter_map(|entry| entry.unwrap().file_name().into_string().ok());
-        assert_eq!(files.filter(|name| name.starts_with("recorded-1")).count(), 0);
+        assert_eq!(files.filter(|name| name.starts_with("recorded-1")).collect::<Vec<_>>(), ["recorded-1.deleted"]);
         let changes = told.edges(&meeting).len();
         go.send(()).unwrap();
         pipeline.settled();

@@ -164,7 +164,7 @@ fn value_at(file: &[u8], mut at: usize) -> Option<(usize, usize)> {
 // Every witness of a format, as an app first wrote it, and its SHA-256 (docs/adr/0009-garde-fous.md). A format is for
 // ever: a witness that changes is a file every device already holds, which the core no longer reads the same way. A
 // new version comes with a witness of its own and a line here; no line is ever changed.
-const WITNESSES: [(&str, &str); 8] = [
+const WITNESSES: [(&str, &str); 10] = [
     ("audio-v1.audio", "99b21bbd32f4febdf4aaad03b79a8f5390a973fa1e9b145c9f18800eefef95d4"),
     ("meeting-sealed-v1.notitia", "9688ec766785cce9f1bdeb44432b0b50165340530bf69673bcfc718ad731ee6f"),
     ("meeting-v1-recording.notitia", "e55012494920ac5e094fb08f047a6d3808f631760ccc44a092cc8ced5675d3ed"),
@@ -173,6 +173,8 @@ const WITNESSES: [(&str, &str); 8] = [
     ("meeting-v2-linked.notitia", "142131da0cad1762efa9972f0772e6eebb967a09743f7a97016a385e07cbd8cf"),
     ("meeting-v2.notitia", "122f1bc7ccbfe30552c1aed01e96eb7083bb5fa625a7d3633027822a81c8f15c"),
     ("settings-v1.json", "68b9c191f1704ee2caeffd20a667ffd321c0d67882585539c123983c0fc73a21"),
+    ("trace-sealed-v1.deleted", "a683a3d01faa3776cb304ce5dbaec6607cbe803985fdf336375db28e503ca65a"),
+    ("trace-v1.json", "e200c3bd4990e8625af8e79d2bf8bff3fbd527d5371de8b337911b1c1af90c58"),
 ];
 
 #[test]

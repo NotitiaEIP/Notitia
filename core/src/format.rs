@@ -1,4 +1,5 @@
 mod v1;
+pub(crate) mod versioned;
 
 use std::fmt;
 

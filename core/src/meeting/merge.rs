@@ -158,11 +158,12 @@ impl Merger {
     }
 
     fn corrections(&mut self, id: &str, a: Corrections, b: Corrections) -> Corrections {
+        let within = key::action(id);
         Corrections {
-            done: self.register(format_args!("actions/{id}/{}", key::DONE), a.done, b.done),
-            owner: self.register(format_args!("actions/{id}/{}", key::OWNER), a.owner, b.owner),
-            due: self.register(format_args!("actions/{id}/{}", key::DUE), a.due, b.due),
-            rest: self.keyed(&format!("actions/{id}/"), a.rest, b.rest),
+            done: self.register(format_args!("{within}{}", key::DONE), a.done, b.done),
+            owner: self.register(format_args!("{within}{}", key::OWNER), a.owner, b.owner),
+            due: self.register(format_args!("{within}{}", key::DUE), a.due, b.due),
+            rest: self.keyed(&within, a.rest, b.rest),
         }
     }
 }
@@ -189,8 +190,12 @@ fn further(a: &Recording, b: &Recording) -> Ordering {
 }
 
 fn written(a: &MinutesState, b: &MinutesState) -> Ordering {
-    let written = |minutes: &MinutesState| matches!(minutes, MinutesState::Written { .. });
-    written(a).cmp(&written(b))
+    is_written(a).cmp(&is_written(b))
+}
+
+// What ranks minutes over any date: written, they win over minutes still owed or failed.
+pub(crate) fn is_written(minutes: &MinutesState) -> bool {
+    matches!(minutes, MinutesState::Written { .. })
 }
 
 // The due date of an action and its reminder: one value, since a reminder leaves with its date.
