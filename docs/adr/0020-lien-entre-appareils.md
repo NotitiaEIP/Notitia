@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 2 décembre 2026, acceptée à la fusion de sa PR |
+| Modifiée | Le 2 décembre 2026 par T-122 (#326) : la fusion est écrite, ses règles précisées (règles 12 et 13) et sa longue course mesurée |
 | Proposée par | Clément |
 | Relue par | Nathan pour E10, Amine pour l'ordinateur |
 | Tâche d'origine | T-131 (#335), première pièce de l'epic E10 (#14) |
@@ -85,15 +86,16 @@ Le 2 décembre 2026, Clément a choisi la synchro complète tout de suite, sans 
 
 12. **Un registre** garde la version de plus grande clé : sa date (zéro sans marque), puis un départage propre à la valeur, puis les octets JSON de la valeur seule. Jamais les octets de la réunion entière : le résultat dépendrait alors de l'ordre des fusions. La marque fusionnée garde la date gagnante. Son `seen` réunit, appareil par appareil, les `seen` et les dates de toutes les versions. Un ordre total rend la fusion commutative, associative et idempotente.
 
+    Une valeur sans marque qui gagne garde ce que les autres versions avaient vu : sa marque a alors la date zéro (`1970-01-01T00:00:00.000Z/0/`), qui ne perd jamais sans conflit. Une échéance d'avant cette règle, avec son rappel et sans date, est lue sans son rappel. `merge(a, a)` rend donc `a` sans ce rappel, et toute réunion qu'une fusion rend se fusionne avec elle-même à l'identique.
+
     | Valeur | Règle |
     | --- | --- |
     | `startedAt`, `offsetMinutes`, `durationMs`, `transcribedMs`, `transcript` | Le registre `recording`. Entre deux versions sans marque, d'avant T-131, la plus avancée gagne : entendue en entier, puis entendue plus loin, puis plus longue, puis avec plus de lignes |
     | `title`, `speakers` | Le registre du même nom |
-    | `minutes` | Un registre dont le premier critère est « écrit » : un compte rendu écrit l'emporte sur tout autre état, quelles que soient les dates. Les octets comparés excluent les marques des actions. Les actions fusionnent leurs registres `done`, `owner` et `due` entre les versions qui portent le même compte rendu que la gagnante (même date, mêmes octets). Une version au compte rendu différent ne prête pas ses cases : sinon, l'ordre des fusions changerait le résultat |
+    | `minutes` | Un registre dont le premier critère est « écrit » : un compte rendu écrit l'emporte sur tout autre état, quelles que soient les dates. Sa valeur est ce que le rédacteur a écrit : chaque action sans `done`, `owner`, `due`, `reminder`, ses marques ni ses champs inconnus. Sinon, une case cochée d'un côté et un responsable changé de l'autre feraient deux comptes rendus, et l'une des corrections serait perdue sans conflit. Les actions fusionnent leurs registres `done`, `owner` et `due` entre les versions de la même écriture que la gagnante (même date, même valeur). Une version d'une autre écriture ne prête pas ses cases : sinon, l'ordre des fusions changerait le résultat |
     | `audioErasedAt` | Une version effacée l'emporte, avec la date la plus ancienne |
     | `modifiedAt`, `device` | Le plus grand couple |
-    | Les champs inconnus de la réunion | Une clé marquée suit son registre. Sinon, ceux de la version au plus grand triplet (`modifiedAt`, `device`, octets). Les champs inconnus d'une valeur suivent la valeur |
-    | Les réglages | Chaque clé est un registre |
+    | Les champs inconnus de la réunion, d'une action et des réglages | Chaque clé est un registre. Entre deux versions sans marque, un champ présent l'emporte sur un champ absent : absent, il n'a pas été retiré, l'appareil ne le connaissait pas. Un appareil plus ancien relaie donc ce qu'il ignore, même s'il a changé la réunion après (décision 12). Pour qu'un retrait passe, une app plus récente marque le champ. Les champs inconnus d'une valeur suivent la valeur |
 13. **Un conflit** : une version perd sur une clé avec une valeur différente, sa date n'est pas zéro, et la gagnante ne l'avait pas vue (`perdante.at > gagnante.seen[appareil de la perdante]`).
     - Toute valeur écrasée sans avoir été vue est signalée au moins une fois, quel que soit l'ordre des fusions. Une valeur vue avant d'être remplacée ne l'est jamais.
     - Deux valeurs différentes à la même date, une anomalie, donnent aussi un conflit.
@@ -154,7 +156,7 @@ Mesuré le 2 décembre 2026 sur le portable de l'ADR 0005, pour T-131 :
 - À la dernière milliseconde de l'an 9999, compteur plein, une écriture ne bat plus la valeur qu'elle remplace.
 
 **Ce qui reste ouvert.**
-- La fusion : T-122 (#326), qui ajoute ici la mesure de sa longue course, avec une ligne « Modifiée ».
+- La fusion est écrite (T-122, #326), mais aucune app ne l'appelle encore : `Library` la reçoit avec T-132. Ses lois sont prouvées par 2 000 histoires de trois appareils à chaque test. La longue course, `NOTITIA_CASES=200000 cargo test --release -p notitia history`, passe en 5 min 40 s sur l'ordinateur de Clément (le 2 décembre 2026).
 - Recevoir une réunion, une suppression et des réglages, et garder les suppressions : T-132 (#336).
 - `recordedOn` et l'audio effacé partout : T-133 (#337).
 - Les appareils reliés et Noise : T-123 (#327). Le protocole sans entrées-sorties et sa simulation : T-124 (#328).

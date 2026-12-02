@@ -7,13 +7,15 @@ use time::{Duration, UtcDateTime};
 use super::{Extra, Meeting, MinutesState, instant};
 
 // The values a device writes on its own, each marked apart, so that two devices that changed two of them keep both
-// (docs/adr/0020-lien-entre-appareils.md). `speakers` is kept for the names the user will give the voices.
+// (docs/adr/0020-lien-entre-appareils.md).
 pub(crate) mod key {
     // Of a meeting. The recording is what the device that records writes of it: its start, its length, its lines and
     // how far they are heard.
     pub(crate) const TITLE: &str = "title";
     pub(crate) const MINUTES: &str = "minutes";
     pub(crate) const RECORDING: &str = "recording";
+    // Kept for the names the user will give the voices: nothing marks it yet.
+    pub(crate) const SPEAKERS: &str = "speakers";
     // Of an action. Its due date and its reminder are one value: a reminder leaves with its date.
     pub(crate) const DONE: &str = "done";
     pub(crate) const OWNER: &str = "owner";
@@ -43,6 +45,13 @@ fn tick_of(instant: UtcDateTime) -> u64 {
 pub(crate) struct Stamp {
     tick: u64,
     device: String,
+}
+
+// The stamp of a value never marked, that a merge kept: earlier than every other, and seen by none.
+static ZERO: Stamp = Stamp { tick: 0, device: String::new() };
+
+fn is_zero(stamp: &Stamp) -> bool {
+    *stamp == ZERO
 }
 
 impl Stamp {
@@ -115,6 +124,10 @@ impl Seen {
         let seen = self.0.entry(stamp.device).or_insert(stamp.tick);
         *seen = stamp.tick.max(*seen);
     }
+
+    fn of(&self, device: &str) -> u64 {
+        self.0.get(device).copied().unwrap_or(0)
+    }
 }
 
 impl Serialize for Seen {
@@ -154,13 +167,141 @@ impl Marks {
         };
         let tick = stamp.tick.max(mark.at.tick.saturating_add(1).min(LAST));
         let replaced = std::mem::replace(&mut mark.at, Stamp { tick, device: stamp.device.clone() });
-        mark.seen.see(replaced);
+        if !is_zero(&replaced) {
+            mark.seen.see(replaced);
+        }
         mark.seen.0.remove(&stamp.device);
         mark.extra.clear();
     }
 
     pub(crate) fn ticks(&self) -> impl Iterator<Item = u64> + '_ {
         self.0.values().map(|mark| mark.at.tick)
+    }
+}
+
+// How two versions of a value become one (ADR 0020, rules 12 and 13). Here, beside the fields of a mark; which value
+// goes with which key is the merge's.
+#[cfg_attr(not(test), expect(dead_code, reason = "Library merges what it receives from T-132 on"))]
+pub(crate) mod register {
+    use std::cmp::Ordering;
+
+    use serde::Serialize;
+
+    use super::{Extra, Mark, Marks, Seen, Stamp, ZERO, is_zero};
+
+    // A value as one device holds it. Without a mark it was never written since T-131: the oldest.
+    pub(crate) struct Version<T> {
+        pub value: T,
+        pub mark: Option<Mark>,
+    }
+
+    // The devices of the value kept and of a value it overwrote without having seen it.
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[cfg_attr(test, derive(Debug))]
+    pub(crate) struct Lost {
+        pub kept: String,
+        pub lost: String,
+    }
+
+    // A value without a mark: earlier than every stamp, and never lost unseen. Merged with others it keeps what
+    // they had seen, so that the order of the merges changes nothing of it.
+    fn zero() -> Mark {
+        Mark { at: ZERO.clone(), seen: Seen::default(), extra: Extra::new() }
+    }
+
+    // Values equal compare equal, which spares writing them; JSON otherwise, the same order on every device.
+    fn bytes<T: PartialEq + Serialize>(a: &T, b: &T) -> Ordering {
+        if a == b {
+            return Ordering::Equal;
+        }
+        serde_json::to_vec(a).unwrap_or_default().cmp(&serde_json::to_vec(b).unwrap_or_default())
+    }
+
+    impl Marks {
+        pub(crate) fn take(&mut self, key: &str) -> Option<Mark> {
+            self.0.remove(key)
+        }
+
+        pub(crate) fn put(&mut self, key: &str, mark: Option<Mark>) {
+            if let Some(mark) = mark {
+                self.0.insert(key.to_owned(), mark);
+            }
+        }
+
+        pub(crate) fn keys(&self) -> impl Iterator<Item = &String> {
+            self.0.keys()
+        }
+    }
+
+    impl Mark {
+        // Whether a write stamped `at` is one this mark's writer knew of, its own device up to its own stamp.
+        fn saw(&self, at: &Stamp) -> bool {
+            let own = if at.device == self.at.device { self.at.tick } else { 0 };
+            at.tick <= self.seen.of(&at.device).max(own)
+        }
+    }
+
+    impl<T: PartialEq + Serialize> Version<T> {
+        fn at(&self) -> &Stamp {
+            self.mark.as_ref().map_or(&ZERO, |mark| &mark.at)
+        }
+
+        // What a newer app added to its mark, if anything.
+        fn extra(&self) -> Option<&Extra> {
+            self.mark.as_ref().map(|mark| &mark.extra).filter(|extra| !extra.is_empty())
+        }
+
+        // The same write of the value: the same stamp, the same value. What it was seen with may differ.
+        pub(crate) fn same_write(&self, other: &Self) -> bool {
+            self.at() == other.at() && self.value == other.value
+        }
+
+        // First by `rank`, a priority of the value over every date, then by stamp, then by `tiebreak` for two versions
+        // of the same stamp, as two never marked, then by bytes. A total order: the later of each pair is a join,
+        // commutative, associative and idempotent, whatever the order of the merges.
+        pub(crate) fn later(
+            &self,
+            other: &Self,
+            rank: impl Fn(&T, &T) -> Ordering,
+            tiebreak: impl Fn(&T, &T) -> Ordering,
+        ) -> Ordering {
+            rank(&self.value, &other.value)
+                .then_with(|| self.at().cmp(other.at()))
+                .then_with(|| tiebreak(&self.value, &other.value))
+                .then_with(|| bytes(&self.value, &other.value))
+                .then_with(|| bytes(&self.extra(), &other.extra()))
+        }
+
+        // The later of two versions, its mark having seen all that either had seen.
+        //
+        // A value that loses on `rank` is what the winner was awaited for: never lost. Otherwise a value that loses
+        // with a stamp the winner had not seen is, as is the anomaly of two values with one stamp.
+        pub(crate) fn join(
+            self,
+            other: Self,
+            rank: impl Fn(&T, &T) -> Ordering,
+            tiebreak: impl Fn(&T, &T) -> Ordering,
+        ) -> (Self, Option<Lost>) {
+            let ranked = rank(&self.value, &other.value).is_eq();
+            let (winner, loser) = match self.later(&other, rank, tiebreak) {
+                Ordering::Less => (other, self),
+                _ => (self, other),
+            };
+            let (value, mut kept) = (winner.value, winner.mark.unwrap_or_else(zero));
+            let (other, gone) = (loser.value, loser.mark.unwrap_or_else(zero));
+            let unseen = !is_zero(&gone.at) && (gone.at == kept.at || !kept.saw(&gone.at));
+            let lost = (ranked && value != other && unseen)
+                .then(|| Lost { kept: kept.at.device.clone(), lost: gone.at.device.clone() });
+            gone.seen.0.into_iter().for_each(|(device, tick)| kept.seen.see(Stamp { tick, device }));
+            if !is_zero(&gone.at) {
+                kept.seen.see(gone.at);
+            }
+            // Its own device is seen by its stamp: one way to write a mark.
+            let at = &kept.at;
+            kept.seen.0.retain(|device, tick| *device != at.device || *tick > at.tick);
+            let unmarked = is_zero(&kept.at) && kept.seen.is_empty() && kept.extra.is_empty();
+            (Self { value, mark: (!unmarked).then_some(kept) }, lost)
+        }
     }
 }
 
@@ -367,6 +508,14 @@ mod tests {
         // Within the same tick as the value it replaces: the next one.
         written.wrote(key::DONE, &stamp(NOW, 0, "phone-1"));
         assert_eq!(written.0[key::DONE].at, stamp(NOW, 10, "phone-1"));
+    }
+
+    // A value never marked that a merge kept has the zero stamp: written over, it leaves nothing seen.
+    #[test]
+    fn a_write_over_a_value_never_marked_has_seen_nothing() {
+        let mut written = marks(&[(key::MINUTES, mark(stamp(UtcDateTime::UNIX_EPOCH, 0, ""), &[]))]);
+        written.wrote(key::MINUTES, &stamp(NOW, 0, "phone-1"));
+        assert_eq!(written, marks(&[(key::MINUTES, mark(stamp(NOW, 0, "phone-1"), &[]))]));
     }
 
     #[test]

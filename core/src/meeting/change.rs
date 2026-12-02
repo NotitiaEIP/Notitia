@@ -279,6 +279,89 @@ impl Meeting {
     }
 }
 
+impl Meeting {
+    // What the recorder and the core's writer change of a meeting, each false when it leaves the meeting as it was.
+    // Here and not in the library, which only finds the meeting and tells of it: the link merges what these write.
+
+    pub(crate) fn lasted(&mut self, duration_ms: u64, here: &Here) -> bool {
+        if self.duration_ms == duration_ms {
+            return false;
+        }
+        self.duration_ms = duration_ms;
+        here.wrote(self, key::RECORDING);
+        true
+    }
+
+    // Lines added to `held` only if the meeting is heard up to `from_ms`, so a window is never added twice.
+    pub(crate) fn heard(
+        &mut self,
+        held: &mut Vec<TranscriptLine>,
+        lines: Vec<TranscriptLine>,
+        from_ms: u64,
+        until_ms: Option<u64>,
+        here: &Here,
+    ) -> bool {
+        if self.transcribed_ms != Some(from_ms) {
+            return false;
+        }
+        held.extend(lines);
+        self.transcribed_ms = until_ms;
+        here.wrote(self, key::RECORDING);
+        if until_ms.is_none() {
+            // The transcript whole, its minutes are owed: written as soon as a writer is there, now or once a model
+            // comes. Never unavailable, which says what this device lacks, not what the meeting is.
+            MinutesDraft::owed(held).settle(self, &here.stamp);
+        }
+        true
+    }
+
+    // Minutes settled meanwhile, or a meeting heard again, are not settled by a draft of the transcript before. A
+    // draft still writing leaves them as they are.
+    pub(crate) fn drafted(&mut self, minutes: MinutesDraft, here: &Here) -> bool {
+        let settled = minutes.settle(self, &here.stamp);
+        if settled {
+            here.changed(self);
+        }
+        settled
+    }
+
+    // Heard again from its start, while its audio is there.
+    pub(crate) fn rehear(&mut self, here: &Here) -> bool {
+        if self.audio_erased_at.is_some() {
+            return false;
+        }
+        self.transcribed_ms = Some(0);
+        here.wrote(self, key::RECORDING);
+        true
+    }
+
+    // Only minutes that ended without being written, of a transcript whole: minutes written were perhaps corrected.
+    pub(crate) fn rewrite(&mut self, here: &Here) -> bool {
+        let ended = matches!(self.minutes, MinutesState::Failed | MinutesState::Unavailable);
+        if !ended || self.transcribed_ms.is_some() {
+            return false;
+        }
+        self.minutes = MinutesState::Writing;
+        here.wrote(self, key::MINUTES);
+        true
+    }
+
+    // Closed on what was heard, as the end of its audio would close it: `heard` None when its lines could not be read,
+    // which leaves its minutes owed.
+    pub(crate) fn erased(&mut self, heard: Option<&[TranscriptLine]>, here: &Here) -> bool {
+        if self.audio_erased_at.is_some() {
+            return false;
+        }
+        self.audio_erased_at = Some(here.now);
+        here.changed(self);
+        if self.transcribed_ms.take().is_some() {
+            here.wrote(self, key::RECORDING);
+            heard.map_or(MinutesDraft::Writing, MinutesDraft::owed).settle(self, &here.stamp);
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::{date, utc_datetime};
