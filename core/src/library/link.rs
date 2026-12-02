@@ -1,0 +1,588 @@
+use super::settings::{self, Settings};
+use super::{Entry, Event, Library, LibraryError, Meetings, Told, Transcript, lock};
+use crate::format;
+use crate::meeting::merge::{self, Conflict, Merged};
+use crate::meeting::{Meeting, MeetingId, Trace};
+
+// What two linked devices send each other, by name (docs/adr/0020-lien-entre-appareils.md): each meeting, what the
+// deletion of each meeting left, and the settings.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Name {
+    Meeting(MeetingId),
+    Deleted(MeetingId),
+    Settings,
+}
+
+// As it travels: in clear, the link seals it on the way (T-124).
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[expect(clippy::large_enum_variant, reason = "a document lives for one call: a box would only add an allocation")]
+pub(crate) enum Document {
+    Meeting(Meeting),
+    Deleted { meeting: MeetingId, trace: Trace },
+    Settings(Settings),
+}
+
+impl Document {
+    // None for bytes damaged, of a newer app, or of a meeting under another name: refused, never half read.
+    pub(crate) fn read(name: &Name, bytes: &[u8]) -> Option<Self> {
+        match name {
+            Name::Meeting(id) => format::decode(bytes).ok().filter(|meeting| meeting.id == *id).map(Self::Meeting),
+            Name::Deleted(id) => Trace::decode(bytes).map(|trace| Self::Deleted { meeting: id.clone(), trace }),
+            Name::Settings => settings::decode(bytes).map(Self::Settings),
+        }
+    }
+
+    // None for a meeting dated outside the years the format writes.
+    pub(crate) fn bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Meeting(meeting) => format::encode(meeting).ok(),
+            Self::Deleted { trace, .. } => trace.encode(),
+            Self::Settings(settings) => settings::encode(settings),
+        }
+    }
+
+    pub(crate) fn name(&self) -> Name {
+        match self {
+            Self::Meeting(meeting) => Name::Meeting(meeting.id.clone()),
+            Self::Deleted { meeting, .. } => Name::Deleted(meeting.clone()),
+            Self::Settings(_) => Name::Settings,
+        }
+    }
+}
+
+// What receiving a document cost: for the link to tell the user (US-103).
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct Received {
+    // Each value lost, its writer not having seen the one kept.
+    pub conflicts: Vec<Conflict>,
+    // They were lost to a deletion: no meeting is left to show them in.
+    pub deleted: bool,
+    // The audio is now kept less long: what passes the new choice is due.
+    pub shorter: bool,
+}
+
+// What this device holds of a meeting, read under `behind`: no change comes between the read and what is made of it.
+enum Held {
+    Deleted(Trace),
+    Kept,
+    Absent,
+}
+
+impl Library {
+    // Every document this device has to send: its meetings, what its deletions left, its settings. Never a sample.
+    pub(crate) fn names(&self) -> Vec<Name> {
+        let meetings = lock(&self.meetings);
+        let kept = meetings.entries.iter().filter_map(Entry::file).map(Name::Meeting);
+        let deleted = meetings.traced.iter().cloned().map(Name::Deleted);
+        kept.chain(deleted).chain([Name::Settings]).collect()
+    }
+
+    // As its file holds it, never ahead: a change is sent once written (ADR 0020, rule 10), and a meeting only once
+    // sealed (Store::sealed). None for what this device does not hold, or cannot read.
+    pub(crate) fn document(&self, name: &Name) -> Option<Document> {
+        match name {
+            // Deleted, its file not gone yet: its trace is what is sent.
+            Name::Meeting(id) if lock(&self.meetings).traced.contains(id) => None,
+            Name::Meeting(id) => self.store.sealed(id).ok().map(Document::Meeting),
+            Name::Deleted(id) => {
+                self.store.trace(id).ok().map(|trace| Document::Deleted { meeting: id.clone(), trace })
+            }
+            Name::Settings => self.store.settings().map(Document::Settings),
+        }
+    }
+
+    // Whether a meeting is kept here, which a deletion received would take away.
+    pub(crate) fn keeps(&self, id: &MeetingId) -> bool {
+        lock(&self.meetings).kept(id).is_some()
+    }
+
+    // Merged with what this device holds, by the path of a change made here: the meetings, the app told, then the
+    // files. A meeting nothing changed tells nothing. An error changes nothing: a file this app cannot read, written by
+    // a newer one, is never written over.
+    pub(crate) fn receive(&self, document: Document) -> Result<Received, LibraryError> {
+        // First: a write made here after it comes after every date it tells, the day's bound aside.
+        let now = self.now();
+        match &document {
+            Document::Meeting(meeting) => self.stamper.saw(meeting.ticks(), now),
+            Document::Deleted { trace, .. } => self.stamper.saw(trace.ticks(), now),
+            Document::Settings(settings) => self.stamper.saw(settings.marks.ticks(), now),
+        }
+        match document {
+            Document::Meeting(meeting) => self.changing(|told| self.receive_meeting(meeting, told)),
+            Document::Deleted { meeting, trace } => self.changing(|told| self.receive_trace(meeting, trace, told)),
+            // Under its own lock, never with another.
+            Document::Settings(settings) => Ok(self.receive_settings(settings)),
+        }
+    }
+
+    fn receive_meeting(&self, received: Meeting, told: &mut Told) -> Result<Received, LibraryError> {
+        let id = received.id.clone();
+        match self.held(&id)? {
+            // A deletion wins over every copy, sent before or after it.
+            Held::Deleted(mut trace) => {
+                let here = trace.clone();
+                let conflicts = trace.took(&received);
+                // Rewritten with what the copy told, so that the copy, sent again, tells nothing more.
+                if trace != here {
+                    *told = lock(&self.meetings).traced(id, trace);
+                }
+                Ok(Received { conflicts, deleted: true, shorter: false })
+            }
+            Held::Kept => {
+                let here = self.meeting(&id)?;
+                let Merged { meeting, conflicts } =
+                    merge::merge(here.clone(), received).ok_or(LibraryError::NotFound)?;
+                if meeting != here {
+                    *told = lock(&self.meetings).put(meeting);
+                }
+                Ok(Received { conflicts, ..Received::default() })
+            }
+            Held::Absent => {
+                *told = lock(&self.meetings).put(received);
+                Ok(Received::default())
+            }
+        }
+    }
+
+    fn receive_trace(&self, id: MeetingId, received: Trace, told: &mut Told) -> Result<Received, LibraryError> {
+        let held = self.held(&id)?;
+        let mut meetings = lock(&self.meetings);
+        let (trace, conflicts, gone) = match held {
+            Held::Deleted(here) => {
+                let joined = here.clone().join(received);
+                if joined == here {
+                    return Ok(Received { deleted: true, ..Received::default() });
+                }
+                (joined, Vec::new(), false)
+            }
+            // Lost: what was written here that the deletion had not seen. Its marks are all in memory, its lines
+            // carry none: the file is not read, and a deletion is never refused for lines that cannot be read.
+            Held::Kept => {
+                let mut trace = received;
+                let conflicts = meetings.kept(&id).map(|kept| trace.took(&kept.meeting)).unwrap_or_default();
+                meetings.entries.retain(|entry| entry.meeting.id != id);
+                (trace, conflicts, true)
+            }
+            Held::Absent => (received, Vec::new(), false),
+        };
+        *told = meetings.traced(id.clone(), trace);
+        if gone {
+            told.event = Some(Event::Removed { meetings: vec![id] });
+        }
+        Ok(Received { conflicts, deleted: true, shorter: false })
+    }
+
+    fn receive_settings(&self, received: Settings) -> Received {
+        let mut chosen = lock(&self.settings);
+        let (settings, conflicts) = settings::merge(chosen.settings.clone(), received);
+        let shorter = settings != chosen.settings && self.settle(&mut chosen, settings);
+        Received { conflicts, deleted: false, shorter }
+    }
+
+    fn held(&self, id: &MeetingId) -> Result<Held, LibraryError> {
+        let meetings = lock(&self.meetings);
+        if meetings.traced.contains(id) {
+            // Waiting to be written, or on the disk. One that cannot be read is never written over, and its meeting
+            // stays deleted.
+            let pending = meetings.traces.get(id).cloned();
+            drop(meetings);
+            let trace = pending.map_or_else(|| self.store.trace(id), Ok).map_err(|_| LibraryError::Unreadable)?;
+            return Ok(Held::Deleted(trace));
+        }
+        if meetings.kept(id).is_some() {
+            return Ok(Held::Kept);
+        }
+        drop(meetings);
+        if self.store.has_file(id) {
+            return Err(LibraryError::Unreadable);
+        }
+        Ok(Held::Absent)
+    }
+}
+
+impl Meetings {
+    // Kept in a file: not a sample.
+    fn kept(&self, id: &MeetingId) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.meeting.id == *id && entry.file().is_some())
+    }
+
+    // In place of what the list holds under its name, a sample included: the user's own meeting wins over it. Its lines
+    // held until written.
+    fn put(&mut self, mut meeting: Meeting) -> Told {
+        self.entries.retain(|entry| entry.meeting.id != meeting.id);
+        let lines = std::mem::take(&mut meeting.transcript);
+        let (event, files) = self.insert(Entry { meeting, transcript: Transcript::Unwritten(lines) });
+        Told { event: Some(event), files }
+    }
+
+    // Deleted for good, its trace to be written before its file goes.
+    fn traced(&mut self, id: MeetingId, trace: Trace) -> Told {
+        self.traced.insert(id.clone());
+        self.traces.insert(id.clone(), trace);
+        Told { event: None, files: vec![id] }
+    }
+}
+
+#[cfg(test)]
+mod history;
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use tempfile::TempDir;
+    use time::macros::utc_datetime;
+    use time::{Duration, UtcDateTime};
+
+    use super::*;
+    use crate::library::sealed::{self, Kind};
+    use crate::library::store::Store;
+    use crate::library::{Choice, Clock, Listener};
+    use crate::meeting::stamps::{mark, marks, stamp};
+    use crate::meeting::testing::{heard, id, meeting};
+    use crate::meeting::{ActionId, Change, Edit, KeepAudio, MinutesState, key};
+    use crate::secret::testing::key as sealing;
+    use crate::testing::each_damaged;
+
+    pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
+    // What a launch tells: the list, then the choices of the user.
+    const AT_LAUNCH: usize = 2;
+
+    #[derive(Default)]
+    pub(super) struct App(Mutex<Vec<Event>>);
+
+    impl Listener for App {
+        fn on_event(&self, event: &Event) {
+            self.0.lock().unwrap().push(event.clone());
+        }
+    }
+
+    // A device of the user: its folder, its key, its hour.
+    pub(super) struct Device {
+        pub folder: TempDir,
+        pub library: Library,
+        pub hour: Arc<Mutex<UtcDateTime>>,
+        app: Arc<App>,
+        key: u8,
+    }
+
+    impl Device {
+        pub(super) fn new(key: u8, now: UtcDateTime, stored: &[Meeting]) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let store = Store::open(folder.path().into(), Some(sealing(key))).unwrap();
+            stored.iter().for_each(|meeting| store.write(meeting).unwrap());
+            Self::open(folder, key, Arc::new(Mutex::new(now)))
+        }
+
+        fn open(folder: TempDir, key: u8, hour: Arc<Mutex<UtcDateTime>>) -> Self {
+            let app = Arc::new(App::default());
+            let read = hour.clone();
+            let clock: Clock = Box::new(move || *read.lock().unwrap());
+            let library = Library::open_at(folder.path().into(), Some(sealing(key)), app.clone(), clock).unwrap();
+            Self { folder, library, hour, app, key }
+        }
+
+        // Killed, then opened again on its folder.
+        pub(super) fn relaunched(self) -> Self {
+            drop(self.library);
+            Self::open(self.folder, self.key, self.hour)
+        }
+
+        pub(super) fn name(&self) -> String {
+            fs::read_to_string(self.path("device")).unwrap()
+        }
+
+        pub(super) fn path(&self, file: &str) -> PathBuf {
+            self.folder.path().join(file)
+        }
+
+        pub(super) fn told(&self) -> Vec<Event> {
+            self.app.0.lock().unwrap().clone()
+        }
+
+        pub(super) fn ids(&self) -> Vec<String> {
+            self.library.view(|meetings| meetings.iter().map(|meeting| meeting.id.as_str().to_owned()).collect())
+        }
+
+        // As the link sends it: read from the disk, then through its bytes.
+        pub(super) fn sent(&self, name: &Name) -> Option<Document> {
+            let document = self.library.document(name)?;
+            let read = Document::read(name, &document.bytes().unwrap());
+            assert_eq!(read.as_ref(), Some(&document), "read as it was sent");
+            read
+        }
+
+        pub(super) fn apply(&self, change: Change) {
+            self.library.apply(change);
+        }
+
+        fn rename(&self, meeting: &str, title: &str) {
+            self.apply(Change::Edit { meeting: id(meeting), edit: Edit::Rename { title: title.into() } });
+        }
+
+        fn check(&self, meeting: &str) {
+            let edit = Edit::SetDone { action: ActionId::of_rank(0), done: true };
+            self.apply(Change::Edit { meeting: id(meeting), edit });
+        }
+
+        fn delete(&self, meeting: &str) {
+            self.apply(Change::Delete { meetings: vec![id(meeting)] });
+        }
+    }
+
+    fn named(meeting: &str) -> Name {
+        Name::Meeting(id(meeting))
+    }
+
+    fn deleted(meeting: &str) -> Name {
+        Name::Deleted(id(meeting))
+    }
+
+    fn lost(what: &str, kept: &Device, lost: &Device) -> Conflict {
+        Conflict { what: what.into(), kept: kept.name(), lost: lost.name() }
+    }
+
+    fn taken(conflicts: Vec<Conflict>) -> Received {
+        Received { conflicts, deleted: true, shorter: false }
+    }
+
+    #[test]
+    fn a_document_is_read_as_it_was_sent_and_refused_damaged_or_under_another_name() {
+        let mut linked = heard("recorded-1");
+        linked.marks = marks(&[(key::TITLE, mark(stamp(NOW, 0, "phone-1"), &[]))]);
+        let trace = Trace::of(&linked, stamp(NOW, 1, "phone-1"));
+        let settings = Settings { keep_audio: KeepAudio::Week, ..Settings::default() };
+        let documents = [
+            Document::Meeting(linked),
+            Document::Deleted { meeting: id("recorded-1"), trace },
+            Document::Settings(settings),
+        ];
+        let sent: Vec<Vec<u8>> = documents.iter().map(|document| document.bytes().unwrap()).collect();
+        for (document, bytes) in documents.iter().zip(&sent) {
+            assert_eq!(Document::read(&document.name(), bytes).as_ref(), Some(document));
+        }
+        assert_eq!(Document::read(&named("recorded-2"), &sent[0]), None);
+        assert_eq!(Document::read(&named("recorded-1"), &sent[1]), None);
+        assert_eq!(Document::read(&deleted("recorded-1"), &sent[0]), None);
+        let names = [named("recorded-1"), deleted("recorded-1"), Name::Settings];
+        let all: Vec<&[u8]> = sent.iter().map(Vec::as_slice).collect();
+        each_damaged(&all, 2_000, |bytes| {
+            for name in &names {
+                if let Some(read) = Document::read(name, bytes) {
+                    assert_eq!(Document::read(name, &read.bytes().unwrap()), Some(read));
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_meeting_received_is_listed_at_its_place_written_sealed_and_sent_on() {
+        let later = Meeting { started_at: utc_datetime!(2026-11-11 9:30), ..heard("recorded-1") };
+        let (phone, computer) =
+            (Device::new(1, NOW, &[meeting("recorded-2")]), Device::new(2, NOW, std::slice::from_ref(&later)));
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        assert_eq!(phone.library.receive(copy.clone()), Ok(Received::default()));
+        let listed = Meeting { transcript: Vec::new(), ..later.clone() };
+        assert_eq!(phone.told().last(), Some(&Event::Changed { meeting: listed, at: 0 }));
+        assert_eq!(
+            (phone.ids(), phone.library.meeting(&id("recorded-1"))),
+            (vec!["recorded-1".into(), "recorded-2".into()], Ok(later.clone()))
+        );
+        let store = Store::open(phone.folder.path().into(), Some(sealing(1))).unwrap();
+        assert_eq!(store.sealed(&id("recorded-1")).unwrap(), later, "sealed by the phone's own key");
+        assert_eq!(phone.sent(&named("recorded-1")), Some(copy.clone()));
+        assert_eq!(phone.library.names(), [named("recorded-1"), named("recorded-2"), Name::Settings]);
+        let told = phone.told().len();
+        assert_eq!(phone.library.receive(copy), Ok(Received::default()));
+        assert_eq!(phone.told().len(), told, "the same copy again tells nothing");
+    }
+
+    #[test]
+    fn a_meeting_received_is_merged_with_the_one_kept_its_lines_and_all() {
+        let phone = Device::new(1, NOW, &[heard("recorded-1")]);
+        let computer = Device::new(2, NOW + Duration::minutes(1), &[heard("recorded-1")]);
+        phone.rename("recorded-1", "Revue");
+        computer.check("recorded-1");
+        computer.rename("recorded-1", "Point produit");
+        let (from_phone, from_computer) = (phone.sent(&named("recorded-1")), computer.sent(&named("recorded-1")));
+        let title = Received { conflicts: vec![lost(key::TITLE, &computer, &phone)], ..Received::default() };
+        assert_eq!(phone.library.receive(from_computer.unwrap()).as_ref(), Ok(&title));
+        assert_eq!(computer.library.receive(from_phone.unwrap()), Ok(title));
+        let both = phone.library.meeting(&id("recorded-1")).unwrap();
+        assert_eq!(computer.library.meeting(&id("recorded-1")).as_ref(), Ok(&both));
+        assert_eq!((both.title.as_deref(), both.transcript), (Some("Point produit"), heard("recorded-1").transcript));
+        let MinutesState::Written { minutes } = both.minutes else { panic!("not written") };
+        assert!(minutes.actions[0].done);
+        assert_eq!(phone.relaunched().library.meeting(&id("recorded-1")).unwrap().transcript.len(), 1);
+    }
+
+    #[test]
+    fn a_meeting_received_under_the_name_of_a_sample_takes_its_place_and_a_sample_is_never_sent() {
+        let phone = Device::new(1, NOW, &[]);
+        phone.apply(Change::Lend { meetings: vec![meeting("sample-1")] });
+        assert_eq!((phone.library.names(), phone.library.document(&named("sample-1"))), (vec![Name::Settings], None));
+        let computer = Device::new(2, NOW, &[heard("sample-1")]);
+        assert_eq!(phone.library.receive(computer.sent(&named("sample-1")).unwrap()), Ok(Received::default()));
+        assert_eq!(
+            (phone.ids(), phone.library.meeting(&id("sample-1"))),
+            (vec!["sample-1".into()], Ok(heard("sample-1")))
+        );
+        assert!(phone.path("sample-1.notitia").exists());
+    }
+
+    // As a newer app writes it, and this one cannot read: it may hold what this one would lose.
+    #[test]
+    fn a_file_this_app_cannot_read_is_never_written_over_nor_deleted() {
+        let phone = Device::new(1, NOW, &[]);
+        let newer = sealed::seal(&sealing(1), Kind::Meeting(&id("recorded-1")), br#"{"version":99}"#).unwrap();
+        fs::write(phone.path("recorded-1.notitia"), &newer).unwrap();
+        let phone = phone.relaunched();
+        let computer = Device::new(2, NOW, &[heard("recorded-1")]);
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        assert_eq!(phone.library.receive(copy), Err(LibraryError::Unreadable));
+        computer.delete("recorded-1");
+        assert_eq!(
+            phone.library.receive(computer.sent(&deleted("recorded-1")).unwrap()),
+            Err(LibraryError::Unreadable)
+        );
+        assert_eq!(fs::read(phone.path("recorded-1.notitia")).unwrap(), newer);
+        assert!(!phone.path("recorded-1.deleted").exists() && phone.ids().is_empty());
+        assert_eq!(phone.told().len(), AT_LAUNCH);
+    }
+
+    #[test]
+    fn a_deletion_received_takes_its_meeting_away_and_tells_what_it_had_not_seen() {
+        let stored = [heard("recorded-1"), meeting("recorded-2")];
+        let (phone, computer) = (Device::new(1, NOW, &stored), Device::new(2, NOW, &stored));
+        computer.rename("recorded-1", "Point produit");
+        phone.delete("recorded-1");
+        let deletion = phone.sent(&deleted("recorded-1")).unwrap();
+        assert_eq!(computer.library.receive(deletion), Ok(taken(vec![lost(key::TITLE, &phone, &computer)])));
+        assert_eq!(computer.told().last(), Some(&Event::Removed { meetings: vec![id("recorded-1")] }));
+        assert_eq!(computer.ids(), ["recorded-2"]);
+        assert!(!computer.path("recorded-1.notitia").exists() && computer.path("recorded-1.deleted").exists());
+        // What the computer wrote goes back with the deletion: the two traces are one.
+        let back = computer.sent(&deleted("recorded-1")).unwrap();
+        assert_eq!(phone.library.receive(back), Ok(taken(Vec::new())));
+        assert_eq!(phone.sent(&deleted("recorded-1")), computer.sent(&deleted("recorded-1")));
+        assert_eq!(computer.relaunched().ids(), ["recorded-2"]);
+    }
+
+    #[test]
+    fn a_copy_received_after_its_deletion_is_refused_and_what_it_held_unseen_told_once() {
+        let (phone, computer) =
+            (Device::new(1, NOW, &[heard("recorded-1")]), Device::new(2, NOW, &[heard("recorded-1")]));
+        phone.delete("recorded-1");
+        computer.rename("recorded-1", "Point produit");
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        assert_eq!(phone.library.receive(copy.clone()), Ok(taken(vec![lost(key::TITLE, &phone, &computer)])));
+        let trace = fs::read(phone.path("recorded-1.deleted")).unwrap();
+        let phone = phone.relaunched();
+        assert_eq!(phone.library.receive(copy), Ok(taken(Vec::new())));
+        assert_eq!(fs::read(phone.path("recorded-1.deleted")).unwrap(), trace, "nothing new to keep");
+        assert_eq!(phone.told().len(), AT_LAUNCH);
+        assert!(phone.ids().is_empty() && !phone.path("recorded-1.notitia").exists());
+    }
+
+    #[test]
+    fn a_deletion_received_before_its_meeting_refuses_it_when_it_comes() {
+        let (computer, tablet) = (Device::new(2, NOW, &[heard("recorded-1")]), Device::new(3, NOW, &[]));
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        computer.delete("recorded-1");
+        assert_eq!(tablet.library.receive(computer.sent(&deleted("recorded-1")).unwrap()), Ok(taken(Vec::new())));
+        assert_eq!(tablet.library.names(), [deleted("recorded-1"), Name::Settings]);
+        assert_eq!(tablet.library.receive(copy), Ok(taken(Vec::new())));
+        assert_eq!((tablet.ids(), tablet.told().len()), (Vec::<String>::new(), AT_LAUNCH));
+    }
+
+    #[test]
+    fn a_trace_this_app_cannot_read_keeps_its_meeting_deleted_and_is_never_written_over() {
+        let phone = Device::new(1, NOW, &[heard("recorded-1")]);
+        let copy = phone.sent(&named("recorded-1")).unwrap();
+        phone.delete("recorded-1");
+        let newer = sealed::seal(&sealing(1), Kind::Deleted(&id("recorded-1")), br#"{"version":2}"#).unwrap();
+        fs::write(phone.path("recorded-1.deleted"), &newer).unwrap();
+        let phone = phone.relaunched();
+        let trace = Trace::of(&heard("recorded-1"), stamp(NOW, 0, "computer-1"));
+        assert_eq!(phone.library.receive(copy), Err(LibraryError::Unreadable));
+        let deletion = Document::Deleted { meeting: id("recorded-1"), trace };
+        assert_eq!(phone.library.receive(deletion), Err(LibraryError::Unreadable));
+        phone.apply(Change::Begin { id: id("recorded-1"), started_at: NOW, offset_minutes: 60 });
+        assert_eq!((phone.ids(), phone.library.document(&deleted("recorded-1"))), (Vec::<String>::new(), None));
+        assert_eq!(fs::read(phone.path("recorded-1.deleted")).unwrap(), newer);
+    }
+
+    #[test]
+    fn settings_received_are_merged_applied_and_told() {
+        let (phone, computer) = (Device::new(1, NOW, &[]), Device::new(2, NOW, &[]));
+        assert_eq!(phone.library.document(&Name::Settings), None, "nothing chosen yet");
+        let choose = |device: &Device, keep_audio| device.library.choose(Choice { keep_audio: Some(keep_audio) });
+        choose(&computer, KeepAudio::Week);
+        let chosen = computer.sent(&Name::Settings).unwrap();
+        assert_eq!(phone.library.receive(chosen.clone()), Ok(Received { shorter: true, ..Received::default() }));
+        assert_eq!(phone.told().last(), Some(&Event::Settings { keep_audio: KeepAudio::Week }));
+        assert_eq!(phone.sent(&Name::Settings), Some(chosen.clone()));
+        let told = phone.told().len();
+        assert_eq!(phone.library.receive(chosen), Ok(Received::default()));
+        assert_eq!(phone.told().len(), told);
+        // Chosen on both, the later choice wins.
+        choose(&phone, KeepAudio::Day);
+        *computer.hour.lock().unwrap() += Duration::minutes(1);
+        choose(&computer, KeepAudio::Month);
+        let longer = phone.library.receive(computer.sent(&Name::Settings).unwrap());
+        let conflict = vec![lost(key::KEEP_AUDIO, &computer, &phone)];
+        assert_eq!(longer, Ok(Received { conflicts: conflict, ..Received::default() }));
+        assert_eq!(phone.told().last(), Some(&Event::Settings { keep_audio: KeepAudio::Month }));
+    }
+
+    #[test]
+    fn the_clock_moves_with_what_is_received_never_past_a_day_ahead() {
+        for (ahead, moved) in [(Duration::hours(2), Duration::hours(2)), (Duration::days(26_663), Duration::DAY)] {
+            let phone = Device::new(1, NOW, &[meeting("recorded-1")]);
+            let computer = Device::new(2, NOW + ahead, &[meeting("recorded-1")]);
+            computer.rename("recorded-1", "Revue");
+            phone.library.receive(computer.sent(&named("recorded-1")).unwrap()).unwrap();
+            phone.check("recorded-1");
+            let MinutesState::Written { minutes } = phone.library.meeting(&id("recorded-1")).unwrap().minutes else {
+                panic!("not written")
+            };
+            assert_eq!(minutes.actions[0].marks.ticks().max(), Some(stamp(NOW + moved, 1, "").tick()));
+        }
+    }
+
+    #[test]
+    fn only_a_meeting_written_and_sealed_is_sent() {
+        let phone = Device::new(1, NOW, &[meeting("recorded-1")]);
+        fs::create_dir(phone.path("recorded-1.notitia.tmp")).unwrap();
+        phone.rename("recorded-1", "Revue");
+        assert_eq!(phone.sent(&named("recorded-1")), Some(Document::Meeting(meeting("recorded-1"))), "as written");
+        // Without the key, a meeting in clear never left the device: it is not sent, nor traced when deleted.
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("recorded-1.notitia"), crate::format::encode(&meeting("recorded-1")).unwrap())
+            .unwrap();
+        let app = Arc::new(App::default());
+        let keyless = Library::open_at(folder.path().into(), None, app, Box::new(|| NOW)).unwrap();
+        assert_eq!(keyless.document(&named("recorded-1")), None);
+        keyless.apply(Change::Delete { meetings: vec![id("recorded-1")] });
+        let left: Vec<_> = fs::read_dir(folder.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert!(left.iter().all(|name| !name.to_string_lossy().starts_with("recorded-1")));
+    }
+
+    // Killed between the trace and the file: deleted all the same, never sent as a meeting.
+    #[test]
+    fn a_deletion_left_half_done_is_finished_at_launch_and_sends_its_trace() {
+        let phone = Device::new(1, NOW, &[heard("recorded-1"), meeting("recorded-2")]);
+        let store = Store::open(phone.folder.path().into(), Some(sealing(1))).unwrap();
+        let trace = Trace::of(&heard("recorded-1"), stamp(NOW, 0, &phone.name()));
+        store.keep_trace(&id("recorded-1"), &trace).unwrap();
+        let phone = phone.relaunched();
+        assert_eq!(phone.ids(), ["recorded-2"]);
+        assert!(!phone.path("recorded-1.notitia").exists());
+        assert_eq!(phone.library.names(), [named("recorded-2"), deleted("recorded-1"), Name::Settings]);
+        assert_eq!(phone.sent(&deleted("recorded-1")), Some(Document::Deleted { meeting: id("recorded-1"), trace }));
+    }
+}

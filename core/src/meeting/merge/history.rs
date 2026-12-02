@@ -10,8 +10,9 @@ use time::macros::{date, utc_datetime};
 use time::{Duration, UtcDateTime};
 
 use super::{Conflict, Merged, merge};
+use crate::meeting::stamps::stamp;
 use crate::meeting::testing::{id, line, meeting, written};
-use crate::meeting::{ActionDraft, ActionId, Edit, Here, Meeting, MinutesDraft, MinutesState, Stamp, Stamper};
+use crate::meeting::{ActionDraft, ActionId, Edit, Here, Meeting, MinutesDraft, MinutesState, Stamp, Stamper, Trace};
 use crate::testing::{Draw, cases};
 
 const START: UtcDateTime = utc_datetime!(2026-12-02 10:00);
@@ -245,6 +246,10 @@ fn merged(x: &Device, y: &Device, third: Option<&Meeting>) -> Merged {
         let dated = minutes.actions.iter().all(|action| !action.reminder || action.due.is_some());
         assert!(dated, "a reminder has a date");
     }
+    // What a deletion keeps of two copies is what it would keep of their merge: the trace holds the marks the merge
+    // would, the actions of other minutes left out alike.
+    let deleted = |meeting: &Meeting| Trace::of(meeting, stamp(START, 0, "phone-1"));
+    assert_eq!(deleted(x.meeting()).join(deleted(y.meeting())), deleted(&merged.meeting), "a trace joins as the merge");
     check(x, y, &merged);
     merged
 }

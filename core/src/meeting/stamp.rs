@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time::{Duration, UtcDateTime};
 
-use super::{Extra, Meeting, MinutesState, instant};
+use super::{Action, Extra, Meeting, MinutesState, instant};
 
 // The values a device writes on its own, each marked apart, so that two devices that changed two of them keep both
 // (docs/adr/0020-lien-entre-appareils.md).
@@ -22,6 +22,13 @@ pub(crate) mod key {
     pub(crate) const DUE: &str = "due";
     // Of the settings.
     pub(crate) const KEEP_AUDIO: &str = "keepAudio";
+
+    // Where the values of the actions are named, in a conflict or a trace: `actions/<id>/done`.
+    pub(crate) const ACTIONS: &str = "actions/";
+
+    pub(crate) fn action(id: &str) -> String {
+        format!("{ACTIONS}{id}/")
+    }
 }
 
 // A tick holds the milliseconds since 1970 above, and below them the count of the stamps given within that
@@ -57,6 +64,10 @@ fn is_zero(stamp: &Stamp) -> bool {
 impl Stamp {
     pub(crate) fn device(&self) -> &str {
         &self.device
+    }
+
+    pub(crate) fn tick(&self) -> u64 {
+        self.tick
     }
 }
 
@@ -100,13 +111,45 @@ impl<'de> Deserialize<'de> for Stamp {
 // title of another.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
+#[serde(from = "Read")]
 pub(crate) struct Mark {
     at: Stamp,
-    #[serde(default, skip_serializing_if = "Seen::is_empty")]
+    #[serde(skip_serializing_if = "Seen::is_empty")]
     seen: Seen,
     // What a newer app says of this write: it goes with the next write of the value.
     #[serde(flatten)]
     extra: Extra,
+}
+
+// A mark as another app or device wrote it, made canonical once read.
+#[derive(Deserialize)]
+struct Read {
+    at: Stamp,
+    #[serde(default)]
+    seen: Seen,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+impl From<Read> for Mark {
+    fn from(Read { at, seen, extra }: Read) -> Self {
+        Self { at, seen, extra }.canonical()
+    }
+}
+
+impl Mark {
+    #[cfg(test)]
+    pub(crate) fn at(&self) -> &Stamp {
+        &self.at
+    }
+
+    // Its own device is seen by its stamp, up to it: one way to write a mark, so that two marks that say the same are
+    // equal, and a merge gives the same whatever the order, even of a mark another app wrote otherwise.
+    fn canonical(mut self) -> Self {
+        let at = &self.at;
+        self.seen.0.retain(|device, tick| *device != at.device || *tick > at.tick);
+        self
+    }
 }
 
 // Device by device, the latest stamp of a value its writer had seen. Never its own device, which its stamp speaks
@@ -181,7 +224,6 @@ impl Marks {
 
 // How two versions of a value become one (ADR 0020, rules 12 and 13). Here, beside the fields of a mark; which value
 // goes with which key is the merge's.
-#[cfg_attr(not(test), expect(dead_code, reason = "Library merges what it receives from T-132 on"))]
 pub(crate) mod register {
     use std::cmp::Ordering;
 
@@ -231,6 +273,14 @@ pub(crate) mod register {
         pub(crate) fn keys(&self) -> impl Iterator<Item = &String> {
             self.0.keys()
         }
+
+        pub(crate) fn get(&self, key: &str) -> Option<&Mark> {
+            self.0.get(key)
+        }
+
+        pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+            self.0.retain(|key, _| keep(key));
+        }
     }
 
     impl Mark {
@@ -239,6 +289,22 @@ pub(crate) mod register {
             let own = if at.device == self.at.device { self.at.tick } else { 0 };
             at.tick <= self.seen.of(&at.device).max(own)
         }
+
+        // Whether this write is one the writer of `known` had not seen: never a value without a mark.
+        pub(crate) fn unseen_by(&self, known: Option<&Mark>) -> bool {
+            !is_zero(&self.at) && !known.is_some_and(|known| known.saw(&self.at))
+        }
+
+        pub(crate) fn device(&self) -> &str {
+            &self.at.device
+        }
+    }
+
+    // Two marks of one value as one, whatever the values: the later stamp, and all that either had seen.
+    pub(crate) fn joined(a: Option<Mark>, b: Option<Mark>) -> Option<Mark> {
+        let unit = |mark| Version { value: (), mark };
+        let same = |_: &(), _: &()| Ordering::Equal;
+        unit(a).join(unit(b), same, same).0.mark
     }
 
     impl<T: PartialEq + Serialize> Version<T> {
@@ -296,9 +362,7 @@ pub(crate) mod register {
             if !is_zero(&gone.at) {
                 kept.seen.see(gone.at);
             }
-            // Its own device is seen by its stamp: one way to write a mark.
-            let at = &kept.at;
-            kept.seen.0.retain(|device, tick| *device != at.device || *tick > at.tick);
+            let kept = kept.canonical();
             let unmarked = is_zero(&kept.at) && kept.seen.is_empty() && kept.extra.is_empty();
             (Self { value, mark: (!unmarked).then_some(kept) }, lost)
         }
@@ -306,14 +370,27 @@ pub(crate) mod register {
 }
 
 impl Meeting {
+    fn actions(&self) -> &[Action] {
+        match &self.minutes {
+            MinutesState::Written { minutes } => &minutes.actions,
+            _ => &[],
+        }
+    }
+
     // Every tick the meeting tells of: when it last changed, and when each of its values was written.
     pub(crate) fn ticks(&self) -> impl Iterator<Item = u64> + '_ {
-        let actions = match &self.minutes {
-            MinutesState::Written { minutes } => minutes.actions.as_slice(),
-            _ => &[],
-        };
-        let marks = actions.iter().map(|action| &action.marks).chain([&self.marks]);
+        let marks = self.actions().iter().map(|action| &action.marks).chain([&self.marks]);
         marks.flat_map(Marks::ticks).chain([tick_of(self.modified_at)])
+    }
+
+    // The mark of each value, under the path that names it in a conflict: `title`, `actions/<id>/done`.
+    pub(crate) fn marked(&self) -> impl Iterator<Item = (String, &Mark)> {
+        let own = self.marks.0.iter().map(|(key, mark)| (key.clone(), mark));
+        let actions = self.actions().iter().flat_map(|action| {
+            let within = key::action(action.id.as_str());
+            action.marks.0.iter().map(move |(key, mark)| (format!("{within}{key}"), mark))
+        });
+        own.chain(actions)
     }
 }
 
@@ -359,10 +436,11 @@ pub(crate) mod testing {
         Stamp { tick: tick_of(at) | u64::from(count), device: device.into() }
     }
 
+    // Canonical, as every mark read or written.
     pub fn mark(at: Stamp, seen: &[Stamp]) -> Mark {
         let mut mark = Mark { at, seen: Seen::default(), extra: Extra::new() };
         seen.iter().cloned().for_each(|stamp| mark.seen.see(stamp));
-        mark
+        mark.canonical()
     }
 
     pub fn marks(marks: &[(&str, Mark)]) -> Marks {
@@ -480,6 +558,16 @@ mod tests {
         let read: Mark = serde_json::from_str(text).unwrap();
         assert_eq!(read.seen, mark(stamp(NOW, 0, "a"), &[stamp(NOW, 3, "b")]).seen);
         assert_eq!(read.extra.get("by"), Some(&json!("Lucas")));
+    }
+
+    // As a newer app, or a device of another version, could write it: the same mark as without the entry.
+    #[test]
+    fn a_mark_read_with_its_own_device_seen_up_to_its_stamp_is_read_without_it() {
+        let text = "{\"at\":\"2026-12-02T10:00:00.000Z/5/a\",\"seen\":[\"2026-12-02T10:00:00.000Z/3/a\",\
+                    \"2026-12-02T10:00:00.000Z/1/b\"]}";
+        let read: Mark = serde_json::from_str(text).unwrap();
+        assert_eq!(read, mark(stamp(NOW, 5, "a"), &[stamp(NOW, 1, "b")]));
+        assert_eq!(read.seen.0.len(), 1);
     }
 
     #[test]

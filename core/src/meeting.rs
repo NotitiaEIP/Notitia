@@ -1,9 +1,9 @@
 mod change;
 mod id;
-#[cfg_attr(not(test), expect(dead_code, reason = "Library merges the meetings it receives from T-132 on"))]
 pub(crate) mod merge;
 mod retention;
 mod stamp;
+mod trace;
 
 use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
@@ -17,6 +17,7 @@ pub use stamp::Marks;
 #[cfg(test)]
 pub(crate) use stamp::testing as stamps;
 pub(crate) use stamp::{Stamp, Stamper, key, register};
+pub(crate) use trace::Trace;
 
 // What a newer app wrote and this one does not know: kept, so rewriting a file loses nothing of it.
 pub type Extra = serde_json::Map<String, serde_json::Value>;

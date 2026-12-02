@@ -1,10 +1,12 @@
 mod index;
+#[cfg_attr(not(test), expect(dead_code, reason = "the link sends and receives through it from T-124 on"))]
+pub(crate) mod link;
 mod sealed;
 mod settings;
 mod store;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fmt, io, mem};
@@ -14,7 +16,7 @@ use time::UtcDateTime;
 
 use crate::audio::{self, AudioError};
 use crate::meeting::{
-    self, Change, Due, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, TranscriptLine, key,
+    self, Change, Due, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
 use crate::secret::Key;
 pub use settings::Choice;
@@ -86,12 +88,23 @@ struct Entry {
 struct Meetings {
     // The latest first.
     entries: Vec<Entry>,
-    // For as long as the app runs: a meeting deleted comes back neither with the samples lent again nor from the
-    // recorder.
-    deleted: HashSet<MeetingId>,
+    // The meetings deleted for good, here and on every linked device: each has its trace, read at launch by its name.
+    traced: BTreeSet<MeetingId>,
+    // Traces not written yet: each is, before the file of its meeting goes.
+    traces: BTreeMap<MeetingId, Trace>,
+    // Samples deleted, for as long as the app runs, never shared: they come back at the next launch. A meeting deleted
+    // comes back neither with the samples lent again nor from the recorder.
+    put_away: HashSet<MeetingId>,
 }
 
 pub(crate) type Clock = Box<dyn Fn() -> UtcDateTime + Send + Sync>;
+
+// What a change tells the app, and the meetings whose file must follow it.
+#[derive(Default)]
+struct Told {
+    event: Option<Event>,
+    files: Vec<MeetingId>,
+}
 
 // The choices of the user, and whether their file is behind them: a full disk, say.
 struct Chosen {
@@ -143,7 +156,7 @@ impl Library {
         let held = store.hold().map_err(|_| LibraryError::Busy)?;
         let device = store.device().map_err(read)?;
         let now = clock();
-        let Loaded { meetings: stored, index, clear } = store.load(now).map_err(read)?;
+        let Loaded { meetings: stored, index, clear, deleted, unfinished } = store.load(now).map_err(read)?;
         // A file this app cannot read is not rewritten until the user chooses: a newer app may have written it.
         let settings = store.settings().unwrap_or_default();
         // From where the files say the clock was: nothing else is kept of it, so a launch never sets it back.
@@ -166,7 +179,8 @@ impl Library {
             })
             .collect();
         let entries = stored.into_iter().map(|meeting| Entry { meeting, transcript: Transcript::Written });
-        let mut meetings = Meetings { entries: entries.collect(), deleted: HashSet::new() };
+        let mut meetings =
+            Meetings { entries: entries.collect(), traced: deleted, traces: BTreeMap::new(), put_away: HashSet::new() };
         meetings.sort();
         let mut behind: BTreeSet<MeetingId> = lasted
             .into_iter()
@@ -178,6 +192,7 @@ impl Library {
         if store.key().is_some() {
             behind.extend(clear);
         }
+        behind.extend(unfinished);
         listener.on_event(&Event::Listed { meetings: meetings.list() });
         listener.on_event(&Event::Settings { keep_audio: settings.keep_audio });
         // After the list: the first screen does not wait for a cache, nor for the meetings that lasted, to reach the
@@ -212,22 +227,33 @@ impl Library {
 
     // Whether the meetings changed: the pipeline learns so that a window it heard was kept.
     pub(crate) fn change(&self, change: Change) -> bool {
+        self.changing(|told| {
+            let reads = lock(&self.meetings).reads_lines(&change).cloned();
+            if let Some(meeting) = reads {
+                self.hold_lines(&meeting);
+            }
+            let now = self.now();
+            let changed = lock(&self.meetings).apply(change, &Here { now, stamp: self.stamper.next(now) });
+            let Some((event, files)) = changed else { return false };
+            *told = Told { event: Some(event), files };
+            true
+        })
+    }
+
+    // One change at a time, made here or received: `make` changes the meetings and says in `told` what the app hears
+    // of it and which files follow. Then the app is told, then the files are written.
+    fn changing<T>(&self, make: impl FnOnce(&mut Told) -> T) -> T {
         let mut behind = lock(&self.behind);
         let were_behind = behind.clone();
-        let reads = lock(&self.meetings).reads_lines(&change).cloned();
-        if let Some(meeting) = reads {
-            self.hold_lines(&meeting);
-        }
-        let now = self.now();
-        let changed = lock(&self.meetings).apply(change, &Here { now, stamp: self.stamper.next(now) });
-        let applied = changed.is_some();
-        if let Some((event, files)) = changed {
-            // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
-            behind.extend(files);
+        let mut told = Told::default();
+        let made = make(&mut told);
+        // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
+        behind.extend(told.files);
+        if let Some(event) = told.event {
             self.listener.on_event(&event);
         }
         self.catch_up(&mut behind, &were_behind);
-        applied
+        made
     }
 
     // Heard lines are added to those of the file, never to a copy the pipeline read before: a line corrected meanwhile
@@ -337,11 +363,23 @@ impl Library {
         let mut chosen = lock(&self.settings);
         let before = chosen.settings.keep_audio;
         let Some(keep_audio) = choice.keep_audio.filter(|keep_audio| *keep_audio != before) else { return false };
-        chosen.settings.keep_audio = keep_audio;
-        chosen.settings.marks.wrote(key::KEEP_AUDIO, &self.stamper.next(self.now()));
+        let mut settings = chosen.settings.clone();
+        settings.keep_audio = keep_audio;
+        settings.marks.wrote(key::KEEP_AUDIO, &self.stamper.next(self.now()));
+        self.settle(&mut chosen, settings)
+    }
+
+    // The choices as they now stand, chosen here or received: written, and told when the app shows them otherwise.
+    // Whether the audio is now kept less long.
+    fn settle(&self, chosen: &mut Chosen, settings: Settings) -> bool {
+        let before = chosen.settings.keep_audio;
         // Held for the session all the same, and written again at the next tidy-up.
-        chosen.unwritten = self.store.keep_settings(&chosen.settings).is_err();
-        self.listener.on_event(&Event::Settings { keep_audio });
+        chosen.unwritten = self.store.keep_settings(&settings).is_err();
+        chosen.settings = settings;
+        let keep_audio = chosen.settings.keep_audio;
+        if keep_audio != before {
+            self.listener.on_event(&Event::Settings { keep_audio });
+        }
         keep_audio < before
     }
 
@@ -390,7 +428,18 @@ impl Library {
                 lock(&self.meetings).written(id);
                 Ok(())
             }
-            None => self.store.remove(id),
+            None => {
+                // Its trace first: Store::keep_trace says why. Without a key nothing is sealed, nor needs to be: only a
+                // meeting sealed leaves this device (Store::sealed).
+                let trace = lock(&self.meetings).traces.remove(id);
+                if let Some(trace) = trace.filter(|_| self.has_key())
+                    && let Err(error) = self.store.keep_trace(id, &trace)
+                {
+                    lock(&self.meetings).traces.insert(id.clone(), trace);
+                    return Err(error);
+                }
+                self.store.remove(id)
+            }
         }
     }
 
@@ -437,13 +486,19 @@ impl Meetings {
                 let (gone, kept): (Vec<Entry>, Vec<Entry>) =
                     mem::take(&mut self.entries).into_iter().partition(|entry| meetings.contains(&entry.meeting.id));
                 self.entries = kept;
-                self.deleted.extend(meetings);
+                for entry in gone.iter().filter(|entry| entry.file().is_some()) {
+                    let id = &entry.meeting.id;
+                    self.traces.insert(id.clone(), Trace::of(&entry.meeting, here.stamp.clone()));
+                    self.traced.insert(id.clone());
+                }
+                let put_away = meetings.into_iter().filter(|id| !self.traced.contains(id));
+                self.put_away.extend(put_away.collect::<Vec<_>>());
                 let files = gone.iter().filter_map(Entry::file).collect();
                 let meetings: Vec<MeetingId> = gone.into_iter().map(|entry| entry.meeting.id).collect();
                 (!meetings.is_empty()).then_some((Event::Removed { meetings }, files))
             }
             Change::Begin { id, started_at, offset_minutes } => {
-                if self.deleted.contains(&id) || self.find(&id).is_some() {
+                if self.deleted(&id) || self.find(&id).is_some() {
                     return None;
                 }
                 let meeting = Meeting::begun(id, started_at, Some(offset_minutes), here);
@@ -489,9 +544,7 @@ impl Meetings {
                 let known = self.entries.len();
                 for mut meeting in meetings {
                     // The user's own meeting wins over a sample of the same name, and a sample deleted stays so.
-                    if !self.deleted.contains(&meeting.id)
-                        && self.entries.iter().all(|entry| entry.meeting.id != meeting.id)
-                    {
+                    if !self.deleted(&meeting.id) && self.entries.iter().all(|entry| entry.meeting.id != meeting.id) {
                         let lines = mem::take(&mut meeting.transcript);
                         self.entries.push(Entry { meeting, transcript: Transcript::Lent(lines) });
                     }
@@ -504,6 +557,10 @@ impl Meetings {
 
     fn sort(&mut self) {
         self.entries.sort_by(|a, b| latest_first(&a.meeting, &b.meeting));
+    }
+
+    fn deleted(&self, id: &MeetingId) -> bool {
+        self.traced.contains(id) || self.put_away.contains(id)
     }
 
     fn find(&mut self, id: &MeetingId) -> Option<(usize, &mut Entry)> {
@@ -1377,7 +1434,51 @@ mod tests {
         let removed = Event::Removed { meetings: vec![id("recorded-1"), id("recorded-3"), id("sample-1")] };
         assert_eq!(phone.app.events.lock().unwrap().last(), Some(&removed));
         assert_eq!(phone.unsaved(), []);
-        assert_eq!(phone.relaunched().ids(), ["recorded-2"]);
+        // A sample leaves no trace: it is deleted for the session alone, and comes back with the next one.
+        let mut left: Vec<String> = fs::read_dir(phone.folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.retain(|name| name.ends_with(".deleted"));
+        left.sort();
+        assert_eq!(left, ["recorded-1.deleted", "recorded-3.deleted"]);
+        phone.library.apply(Change::Lend { meetings: vec![meeting("sample-1")] });
+        assert_eq!(phone.ids(), ["recorded-2"]);
+        let phone = phone.relaunched();
+        assert_eq!(phone.ids(), ["recorded-2"]);
+        phone.library.apply(Change::Lend { meetings: vec![meeting("sample-1"), meeting("recorded-1")] });
+        assert_eq!(phone.ids(), ["recorded-2", "sample-1"]);
+    }
+
+    #[test]
+    fn a_deletion_leaves_a_sealed_trace_and_its_meeting_never_comes_back() {
+        let phone = phone(&[heard("recorded-1"), meeting("recorded-2")]);
+        phone.rename("recorded-1", "Revue de sprint");
+        let renamed = phone.library.meeting(&id("recorded-1")).unwrap();
+        phone.delete(&["recorded-1"]);
+        let trace = fs::read(phone.path("recorded-1.deleted")).unwrap();
+        assert!(trace.starts_with(b"NTTDELE1") && !trace.windows(6).any(|window| window == b"Revue "));
+        assert_eq!((phone.file("recorded-1"), phone.unsaved()), (None, vec![]));
+        let phone = phone.relaunched();
+        phone.begin("recorded-1");
+        phone.library.apply(Change::Lend { meetings: vec![meeting("recorded-1")] });
+        assert_eq!(phone.ids(), ["recorded-2"]);
+        // What it holds is what the phone had of the meeting: the copy deleted, sent late, tells nothing.
+        let mut kept = Store::open(phone.folder.path().into(), Some(key(1))).unwrap().trace(&id("recorded-1")).unwrap();
+        assert_eq!(kept.took(&renamed), []);
+    }
+
+    #[test]
+    fn a_trace_that_cannot_be_written_keeps_the_file_of_its_meeting_and_is_told() {
+        let phone = phone(&[meeting("recorded-1"), meeting("recorded-2")]);
+        fs::create_dir(phone.path("recorded-1.deleted.tmp")).unwrap();
+        phone.delete(&["recorded-1"]);
+        assert_eq!((phone.ids(), phone.unsaved()), (vec!["recorded-2".to_owned()], vec![id("recorded-1")]));
+        assert!(phone.file("recorded-1").is_some(), "never gone without its trace");
+        fs::remove_dir(phone.path("recorded-1.deleted.tmp")).unwrap();
+        phone.rename("recorded-2", "Point produit");
+        assert_eq!(phone.unsaved(), []);
+        assert!(phone.path("recorded-1.deleted").exists() && phone.file("recorded-1").is_none());
     }
 
     #[test]
