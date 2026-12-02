@@ -14,7 +14,7 @@ use time::UtcDateTime;
 
 use crate::audio::{self, AudioError};
 use crate::meeting::{
-    self, Change, Due, Here, KeepAudio, Meeting, MeetingId, MinutesDraft, MinutesState, Stamper, TranscriptLine, key,
+    self, Change, Due, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, TranscriptLine, key,
 };
 use crate::secret::Key;
 pub use settings::Choice;
@@ -451,79 +451,37 @@ impl Meetings {
             }
             Change::Lasted { meeting, duration_ms } => {
                 let (at, entry) = self.find(&meeting)?;
-                if entry.meeting.duration_ms == duration_ms {
-                    return None;
-                }
-                entry.meeting.duration_ms = duration_ms;
-                here.wrote(&mut entry.meeting, key::RECORDING);
-                Some(entry.told(at))
+                entry.meeting.lasted(duration_ms, here).then(|| entry.told(at))
             }
             Change::Heard { meeting, lines, from_ms, until_ms } => {
                 let (at, entry) = self.find(&meeting)?;
                 // In memory by now, unless the meeting is a sample or its file could not be read.
                 let Transcript::Unwritten(held) = &mut entry.transcript else { return None };
-                if entry.meeting.transcribed_ms != Some(from_ms) {
-                    return None;
-                }
-                held.extend(lines);
-                entry.meeting.transcribed_ms = until_ms;
-                here.wrote(&mut entry.meeting, key::RECORDING);
-                if until_ms.is_none() {
-                    // The transcript whole, its minutes are owed: written as soon as a writer is there, now or once
-                    // a model comes. Never unavailable, which says what this device lacks, not what the meeting is.
-                    MinutesDraft::owed(held).settle(&mut entry.meeting, &here.stamp);
-                }
-                Some(entry.told(at))
+                entry.meeting.heard(held, lines, from_ms, until_ms, here).then(|| entry.told(at))
             }
             Change::Drafted { meeting, minutes } => {
                 let (at, entry) = self.find(&meeting)?;
-                // Compared, then written: minutes settled meanwhile, or a meeting heard again, are not settled by a
-                // draft of the transcript before. A draft still writing leaves them as they are.
-                if !entry.owes_minutes() || !minutes.settle(&mut entry.meeting, &here.stamp) {
-                    return None;
-                }
-                here.changed(&mut entry.meeting);
-                Some(entry.told(at))
+                (entry.owes_minutes() && entry.meeting.drafted(minutes, here)).then(|| entry.told(at))
             }
             Change::Rehear { meeting } => {
                 let (at, entry) = self.find(&meeting)?;
-                if !entry.owes_minutes() || entry.meeting.audio_erased_at.is_some() {
-                    return None;
-                }
-                entry.meeting.transcribed_ms = Some(0);
-                here.wrote(&mut entry.meeting, key::RECORDING);
-                Some(entry.told(at))
+                (entry.owes_minutes() && entry.meeting.rehear(here)).then(|| entry.told(at))
             }
             Change::Rewrite { meeting } => {
                 let (at, entry) = self.find(&meeting)?;
-                // Only minutes that ended without being written, of a transcript whole: minutes written were perhaps
-                // corrected, and a sample has no writer.
-                let ended = matches!(entry.meeting.minutes, MinutesState::Failed | MinutesState::Unavailable);
-                if !ended || entry.meeting.transcribed_ms.is_some() || entry.file().is_none() {
-                    return None;
-                }
-                entry.meeting.minutes = MinutesState::Writing;
-                here.wrote(&mut entry.meeting, key::MINUTES);
-                Some(entry.told(at))
+                // A sample has no writer.
+                entry.file()?;
+                entry.meeting.rewrite(here).then(|| entry.told(at))
             }
             Change::Erased { meeting } => {
                 let (at, entry) = self.find(&meeting)?;
-                if entry.meeting.audio_erased_at.is_some() || entry.file().is_none() {
-                    return None;
-                }
-                entry.meeting.audio_erased_at = Some(here.now);
-                here.changed(&mut entry.meeting);
-                if entry.meeting.transcribed_ms.take().is_some() {
-                    // Closed on what was heard, as the end of its audio would close it. Lines that could not be read
-                    // leave its minutes owed, settled by the writer once they can.
-                    let owed = match &entry.transcript {
-                        Transcript::Unwritten(lines) => MinutesDraft::owed(lines),
-                        Transcript::Written | Transcript::Lent(_) => MinutesDraft::Writing,
-                    };
-                    here.wrote(&mut entry.meeting, key::RECORDING);
-                    owed.settle(&mut entry.meeting, &here.stamp);
-                }
-                Some(entry.told(at))
+                entry.file()?;
+                // Lines that could not be read leave its minutes owed, settled by the writer once they can.
+                let heard = match &entry.transcript {
+                    Transcript::Unwritten(lines) => Some(lines.as_slice()),
+                    Transcript::Written | Transcript::Lent(_) => None,
+                };
+                entry.meeting.erased(heard, here).then(|| entry.told(at))
             }
             // The session's: it reaches the meetings as one Erased each, the meeting being recorded spared.
             Change::Tidy => None,

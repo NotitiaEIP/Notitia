@@ -1,5 +1,7 @@
 mod change;
 mod id;
+#[cfg_attr(not(test), expect(dead_code, reason = "Library merges the meetings it receives from T-132 on"))]
+pub(crate) mod merge;
 mod retention;
 mod stamp;
 
@@ -14,7 +16,7 @@ pub(crate) use retention::{Due, due};
 pub use stamp::Marks;
 #[cfg(test)]
 pub(crate) use stamp::testing as stamps;
-pub(crate) use stamp::{Stamp, Stamper, key};
+pub(crate) use stamp::{Stamp, Stamper, key, register};
 
 // What a newer app wrote and this one does not know: kept, so rewriting a file loses nothing of it.
 pub type Extra = serde_json::Map<String, serde_json::Value>;
