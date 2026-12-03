@@ -97,6 +97,8 @@ mod tests {
     const VERSION_2: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // The same meeting once its values are marked (docs/adr/0020-lien-entre-appareils.md): what two devices exchange.
     const LINKED: &str = include_str!("../tests/fixtures/meeting-v2-linked.notitia");
+    // The same once it says which device recorded it: what a device sends, the linked meeting always with it.
+    const RECORDED: &str = include_str!("../tests/fixtures/meeting-v2-recorded.notitia");
 
     fn line(at_ms: u64, text: Option<&str>) -> TranscriptLine {
         TranscriptLine { at_ms, text: text.map(String::from), speaker: None, extra: Extra::new() }
@@ -112,6 +114,7 @@ mod tests {
             audio_erased_at: None,
             modified_at: utc_datetime!(2026-11-10 10:15),
             device: "phone-1".into(),
+            recorded_on: None,
             marks: Marks::default(),
             title: Some("Revue de sprint".into()),
             speakers: vec!["Lucas".into(), "Nathan".into()],
@@ -241,6 +244,16 @@ mod tests {
         assert_eq!(written(&linked()), LINKED);
     }
 
+    #[test]
+    fn a_meeting_that_says_where_it_was_recorded_is_read_and_written_back_to_the_byte() {
+        let recorded = Meeting { recorded_on: Some("phone-1".into()), ..linked() };
+        assert_eq!(read(RECORDED), recorded);
+        assert_eq!(written(&recorded), RECORDED);
+        // After the device, before the marks: the older witnesses, which say nothing of it, keep their bytes.
+        assert!(RECORDED.contains("\"device\":\"phone-1\",\"recordedOn\":\"phone-1\",\"marks\":"));
+        assert!(!LINKED.contains("recordedOn") && !VERSION_2.contains("recordedOn"));
+    }
+
     // Added to version 2 without raising it: an older app keeps them among the fields it does not know, and an app
     // that never marked a value writes the same bytes as before.
     #[test]
@@ -367,7 +380,7 @@ mod tests {
     // change to it would last.
     #[test]
     fn a_damaged_file_is_refused_or_read_then_written_back_alike() {
-        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2, LINKED].map(str::as_bytes);
+        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2, LINKED, RECORDED].map(str::as_bytes);
         each_damaged(&good, 3_000, |file| {
             if let Ok(meeting) = decode(file) {
                 let written = encode(&meeting).expect("a meeting read is written back");

@@ -111,6 +111,7 @@ impl From<Meeting> for meeting::Meeting {
             audio_erased_at: None,
             modified_at: file.modified_at,
             device: file.device,
+            recorded_on: None,
             marks: Marks::default(),
             title: file.title,
             speakers: file.speakers,

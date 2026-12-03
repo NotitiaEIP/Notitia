@@ -206,8 +206,8 @@ impl Session {
     }
 
     // What a linked device sent, once the link has read it: merged with what this device holds, then written, the app
-    // told as for a change made here. What was lost for it is said back, for the link to tell (US-103). A meeting
-    // received wakes no pipeline: only the device that recorded it hears it (T-133).
+    // told as for a change made here. What was lost for it is said back, for the link to tell (US-103). Only the
+    // device that recorded a meeting hears it: a meeting recorded elsewhere wakes no pipeline (T-133).
     #[cfg_attr(not(test), expect(dead_code, reason = "the link hands the session what it receives from T-124 on"))]
     pub(crate) fn receive(&self, document: Document) -> Result<Received, LibraryError> {
         if let Document::Deleted { meeting, .. } = &document
@@ -219,8 +219,12 @@ impl Session {
             self.pipeline.forget(&meetings);
         }
         let received = self.library.receive(document)?;
-        if received.shorter {
+        if received.shorter || received.erased {
             self.tidy();
+        }
+        // Minutes asked again elsewhere, or a transcript closed by an audio erased there: owed here, where it was heard.
+        if received.ours {
+            self.pipeline.changed();
         }
         Ok(received)
     }
@@ -276,9 +280,9 @@ mod tests {
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
     use crate::library::link::Name;
     use crate::meeting::Trace;
-    use crate::meeting::stamps::stamp;
+    use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::testing::id;
-    use crate::meeting::{ActionId, KeepAudio, MinutesState};
+    use crate::meeting::{ActionId, KeepAudio, MinutesState, key};
     use crate::recorder::testing::sound;
     use crate::recorder::{Problem, Progress};
     use crate::secret::testing::key;
@@ -634,6 +638,57 @@ mod tests {
         drop(session);
         let (_, session) = opened(&folder);
         assert_eq!(session.meeting(&meeting).err(), Some(LibraryError::NotFound));
+    }
+
+    // Asked again on another device, the minutes of a meeting are owed here, where it was heard.
+    #[test]
+    fn minutes_asked_again_on_another_device_are_written_here_where_the_meeting_was_heard() {
+        let folder = tempfile::tempdir().unwrap();
+        let failed = Meeting {
+            minutes: MinutesState::Failed,
+            transcript: vec![crate::meeting::testing::line(0, "Bonjour à tous.")],
+            ..crate::meeting::testing::meeting("recorded-1")
+        };
+        fs::write(folder.path().join("recorded-1.notitia"), crate::format::encode(&failed).unwrap()).unwrap();
+        let (_, session) = opened(&folder);
+        let pen = r#"[{"kind":"text","name":"pen","remote":false,"contextTokens":4096,"replyTokens":1024}]"#;
+        let lender = Lending::answering(&[r#"{"type":"written","text":"SUMMARY: Un point rapide."}"#]);
+        session.offer(Offer::read(pen).unwrap(), lender.clone());
+        session.settled();
+        let asked_on_the_computer =
+            marks(&[(key::MINUTES, mark(stamp(utc_datetime!(2026-12-03 10:00), 0, "computer-1"), &[]))]);
+        let device = fs::read_to_string(folder.path().join("device")).unwrap();
+        let again = Meeting {
+            minutes: MinutesState::Writing,
+            recorded_on: Some(device),
+            marks: asked_on_the_computer,
+            ..failed
+        };
+        let received = session.receive(Document::Meeting(again)).unwrap();
+        session.settled();
+        assert!(received.ours);
+        let MinutesState::Written { minutes } = session.meeting(&id("recorded-1")).unwrap().minutes else {
+            panic!("not written")
+        };
+        assert_eq!(minutes.summary, "Un point rapide.");
+    }
+
+    // The meeting is not due here, and no copy is kept past what the device that heard it erased.
+    #[test]
+    fn an_audio_erased_elsewhere_goes_from_here_as_soon_as_the_meeting_says_so() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, session) = opened(&folder);
+        let copy = Meeting {
+            started_at: utc_datetime!(2026-12-03 9:00),
+            recorded_on: Some("computer-1".into()),
+            ..crate::meeting::testing::heard("recorded-9")
+        };
+        session.receive(Document::Meeting(copy.clone())).unwrap();
+        fs::write(folder.path().join("recorded-9.audio"), b"as far as it has come").unwrap();
+        let erased = Meeting { audio_erased_at: Some(utc_datetime!(2026-12-03 10:00)), ..copy };
+        let received = session.receive(Document::Meeting(erased)).unwrap();
+        assert!(received.erased);
+        assert_eq!(audios(&folder), 0);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 // What the link asks of the libraries, proved on histories: three devices, each with its own folder, key and hour,
-// change, record, delete and send to each other in any order, late, twice or never, and are killed between two. Then
-// each sends all it holds to all. As many as wished, in release:
+// change, record, delete and send to each other in any order, late, twice or never, and are killed between two. Only
+// the phone records, hears and writes minutes; a copy of its audio travels with the meeting, goes when the meeting says
+// it was erased and at 30 days on its own. Then each sends all it holds to all. As many as wished, in release:
 // NOTITIA_CASES=20000 cargo test --release -p notitia link::history
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 
 use time::macros::{date, utc_datetime};
@@ -81,13 +83,31 @@ struct Sent {
     to: usize,
     document: Document,
     known: BTreeSet<Write>,
+    // Whether the sender held the audio of the meeting: a copy of it goes with the meeting, to a device that has not
+    // got the meeting yet (T-124 will send it).
+    audio: bool,
 }
 
 impl Linked {
     fn new(key: u8, hour: fn(UtcDateTime) -> UtcDateTime, stored: &[Meeting]) -> Self {
         let device = Device::new(key, hour(START), stored);
         let known = stored.iter().map(|meeting| (meeting.id.clone(), writes(meeting))).collect();
-        Self { device: Some(device), hour, known, traced: BTreeMap::new() }
+        let linked = Self { device: Some(device), hour, known, traced: BTreeMap::new() };
+        stored.iter().for_each(|meeting| linked.give_audio(&meeting.id));
+        linked
+    }
+
+    fn audio_file(&self, meeting: &MeetingId) -> std::path::PathBuf {
+        self.device().path(&format!("{}.audio", meeting.as_str()))
+    }
+
+    fn has_audio(&self, meeting: &MeetingId) -> bool {
+        self.audio_file(meeting).exists()
+    }
+
+    // A sound that is not one: only its file matters here, and when it goes.
+    fn give_audio(&self, meeting: &MeetingId) {
+        fs::write(self.audio_file(meeting), b"sound").unwrap();
     }
 
     fn device(&self) -> &Device {
@@ -116,6 +136,26 @@ impl Linked {
         }
     }
 
+    // Whatever `act` does, each value it writes is known from now on.
+    fn track(&mut self, act: impl FnOnce(&Device)) {
+        let before: Vec<(MeetingId, BTreeSet<Write>)> =
+            self.held().iter().map(|copy| (copy.id.clone(), writes(copy))).collect();
+        act(self.device());
+        for (meeting, before) in before {
+            if let Some(after) = self.whole(&meeting) {
+                self.known.entry(meeting).or_default().extend(writes(&after).difference(&before).cloned());
+            }
+        }
+    }
+
+    // The audio past what the user keeps, as the session does it: the meetings recorded here are marked erased, and
+    // the copies lose theirs at 30 days.
+    fn tidy(&mut self) {
+        self.track(|device| {
+            device.library.erase_audio(None, || {});
+        });
+    }
+
     fn delete(&mut self, meeting: &MeetingId) {
         let Some(copy) = self.whole(meeting) else { return };
         self.device().apply(Change::Delete { meetings: vec![meeting.clone()] });
@@ -138,7 +178,8 @@ impl Linked {
             Document::Deleted { meeting, trace } => carried(&self.traced[meeting], &trace.minutes_written()),
             Document::Settings(_) => BTreeSet::new(),
         };
-        Some(Sent { to, document, known })
+        let audio = matches!(&document, Document::Meeting(copy) if self.has_audio(&copy.id));
+        Some(Sent { to, document, known, audio })
     }
 
     // Received, and checked against what each side knew: a deletion tells exactly the values it had not seen.
@@ -173,9 +214,21 @@ impl Linked {
         }
     }
 
-    // Never refused here: no file of another app, none damaged.
-    fn take(&self, sent: &Sent) -> Received {
-        self.device().library.receive(sent.document.clone()).unwrap()
+    // Never refused here: no file of another app, none damaged. What the session does with what it receives is done
+    // here: the audio goes when it is shorter kept or erased, and the audio of a meeting new here comes with it.
+    fn take(&mut self, sent: &Sent) -> Received {
+        let new = matches!(&sent.document, Document::Meeting(copy) if self.whole(&copy.id).is_none());
+        let received = self.device().library.receive(sent.document.clone()).unwrap();
+        if let Document::Meeting(copy) = &sent.document {
+            let kept = self.whole(&copy.id);
+            if new && sent.audio && kept.is_some_and(|kept| kept.audio_erased_at.is_none()) {
+                self.give_audio(&copy.id);
+            }
+        }
+        if received.erased || received.shorter {
+            self.tidy();
+        }
+        received
     }
 
     fn relaunch(&mut self) {
@@ -193,11 +246,14 @@ fn check(received: Received, lost: BTreeSet<Conflict>) {
 
 fn devices(draw: &mut Draw) -> [Linked; 3] {
     // Minutes written, and minutes failed that any device may ask again and the phone write anew.
+    let on_the_phone = |meeting: Meeting| Meeting { recorded_on: Some(Device::called(1)), ..meeting };
     let recorded = [
-        Meeting { minutes: written(&["Préparer la démo", "Réserver la salle"]), ..heard("recorded-1") },
-        Meeting { minutes: MinutesState::Failed, ..heard("recorded-0") },
+        on_the_phone(Meeting {
+            minutes: written(&["Préparer la démo", "Réserver la salle"]), ..heard("recorded-1")
+        }),
+        on_the_phone(Meeting { minutes: MinutesState::Failed, ..heard("recorded-0") }),
     ];
-    // On the phone alone, or copied on each device as they were before the link.
+    // On the phone alone, or copied on each device, as a meeting is that was sent before.
     let copied: &[Meeting] = if draw.below(2) == 0 { &[] } else { &recorded };
     [
         Linked::new(1, |now| now, &recorded),
@@ -232,6 +288,7 @@ fn record(draw: &mut Draw, phone: &mut Linked, recorded: &mut usize) {
         let meeting = id(&format!("recorded-{recorded}"));
         let started_at = *phone.device().hour.lock().unwrap();
         phone.change(&meeting, Change::Begin { id: meeting.clone(), started_at, offset_minutes: 60 });
+        phone.give_audio(&meeting);
         return;
     }
     let copy = &heard[draw.below(heard.len())];
@@ -241,8 +298,7 @@ fn record(draw: &mut Draw, phone: &mut Linked, recorded: &mut usize) {
     phone.change(&copy.id, Change::Heard { meeting: copy.id.clone(), lines, from_ms, until_ms });
 }
 
-// Minutes written where they are owed: on any device until T-133 leaves them to the one that recorded, so that one
-// meeting may have two minutes written, each with its actions.
+// Minutes written where they are owed: the phone's, which recorded the meetings.
 fn draft(draw: &mut Draw, device: &mut Linked) {
     let owed =
         device.held().into_iter().filter(|copy| copy.minutes == MinutesState::Writing && copy.transcribed_ms.is_none());
@@ -261,6 +317,65 @@ fn draft(draw: &mut Draw, device: &mut Linked) {
         },
     };
     device.change(&copy.id, Change::Drafted { meeting: copy.id.clone(), minutes });
+}
+
+// What only the device that records and hears a meeting changes, asked of another: refused, whatever it is.
+fn refused(draw: &mut Draw, device: &Linked) {
+    let held = device.held();
+    if held.is_empty() {
+        return;
+    }
+    let copy = &held[draw.below(held.len())];
+    let meeting = copy.id.clone();
+    let change = match draw.below(5) {
+        0 => Change::Lasted { meeting, duration_ms: 99_000 },
+        1 => Change::Heard {
+            meeting,
+            lines: vec![line(0, "Hors sujet.")],
+            from_ms: copy.transcribed_ms.unwrap_or_default(),
+            until_ms: None,
+        },
+        2 => Change::Drafted { meeting, minutes: MinutesDraft::Failed },
+        3 => Change::Rehear { meeting },
+        _ => Change::Erased { meeting },
+    };
+    device.device().apply(change);
+    assert_eq!(device.whole(&copy.id).as_ref(), Some(copy), "refused: it is not the device that recorded it");
+}
+
+// A copy of an audio is gone once its meeting is 30 days old by the clock of its device, marked or not.
+fn no_audio_is_kept_past_30_days(devices: &[Linked], now: UtcDateTime) {
+    for linked in devices {
+        let today = (linked.hour)(now);
+        for copy in linked.held() {
+            let aged = today - copy.started_at >= Duration::days(30);
+            assert!(!aged || !linked.has_audio(&copy.id), "an audio of 30 days is kept");
+        }
+    }
+}
+
+// The audio of a meeting marked erased is gone from every device, and so is any past 30 days.
+fn no_audio_is_kept_past_what_was_said(devices: &[Linked; 3], now: UtcDateTime) {
+    no_audio_is_kept_past_30_days(devices, now);
+    for linked in devices {
+        for copy in linked.held().iter().filter(|copy| copy.audio_erased_at.is_some()) {
+            assert!(!linked.has_audio(&copy.id), "the audio of a meeting erased is kept");
+        }
+    }
+}
+
+// Whoever wrote a value of the recording is the device that recorded the meeting, and no other.
+fn only_the_recorder_writes_what_it_heard(devices: &[Linked; 3]) {
+    for linked in devices {
+        for copy in linked.held() {
+            let recorder = copy.recorded_on.as_deref().expect("a meeting says where it was recorded");
+            let mark = copy.marks.get(key::RECORDING);
+            assert!(
+                mark.is_none_or(|mark| mark.device() == recorder || mark.at().tick() == 0),
+                "recording marked by {recorder}"
+            );
+        }
+    }
 }
 
 // Each device holds the same documents, each meeting it lists and no other, and never one deleted.
@@ -287,17 +402,15 @@ fn converged(devices: &[Linked; 3]) {
 fn history(case: u64) {
     let mut draw = Draw(case);
     let mut devices = devices(&mut draw);
-    let (mut now, mut recorded, mut on_the_way) = (START, 1, Vec::<Sent>::new());
+    let (mut now, mut recorded, mut on_the_way, mut jumped) = (START, 1, Vec::<Sent>::new(), false);
     for _ in 0..STEPS {
         now += Duration::milliseconds(draw.below(3_000) as i64);
-        for linked in &devices {
-            *linked.device().hour.lock().unwrap() = (linked.hour)(now);
-        }
+        set_hours(&devices, now);
         let at = draw.below(3);
         let ids = devices[at].ids();
         let meeting = (!ids.is_empty()).then(|| ids[draw.below(ids.len())].clone());
         let device = &mut devices[at];
-        match (draw.below(16), meeting) {
+        match (draw.below(20), meeting) {
             (0..=3, Some(meeting)) => {
                 let edit = edit(&mut draw, &device.whole(&meeting).unwrap());
                 device.change(&meeting, Change::Edit { meeting: meeting.clone(), edit });
@@ -309,7 +422,8 @@ fn history(case: u64) {
                 device.device().library.choose(Choice { keep_audio: Some(keep_audio) });
             }
             (6..=7, _) => record(&mut draw, &mut devices[0], &mut recorded),
-            (8, _) => draft(&mut draw, device),
+            (8, _) if at == 0 => draft(&mut draw, device),
+            (8, _) => refused(&mut draw, device),
             (9, Some(meeting)) => device.change(&meeting, Change::Rewrite { meeting: meeting.clone() }),
             (10..=12, _) => {
                 let to = draw.below(3);
@@ -328,13 +442,43 @@ fn history(case: u64) {
                 devices[sent.to].receive(&sent);
             }
             (15, _) => device.relaunch(),
+            (16, _) => device.tidy(),
+            // All the devices a month on, once: the audio of the meetings made so far is past what is kept.
+            (17, _) if !jumped && draw.below(4) == 0 => {
+                jumped = true;
+                now += Duration::days(31);
+            }
             _ => {}
         }
     }
+    set_hours(&devices, now);
     for sent in on_the_way {
         devices[sent.to].receive(&sent);
     }
-    // Each sends all it holds to all, until all hold the same.
+    // Each sends all it holds to all, until all hold the same; then the audio goes where it is due, which marks the
+    // meetings of the phone, which are sent again.
+    exchange(&mut devices);
+    // The phone not heard from again, its copies go at 30 days all the same, without a mark of its own.
+    devices[1..].iter_mut().for_each(Linked::tidy);
+    no_audio_is_kept_past_30_days(&devices[1..], now);
+    devices.iter_mut().for_each(Linked::tidy);
+    exchange(&mut devices);
+    converged(&devices);
+    devices.iter_mut().for_each(Linked::tidy);
+    converged(&devices);
+    no_audio_is_kept_past_what_was_said(&devices, now);
+    only_the_recorder_writes_what_it_heard(&devices);
+    devices.iter_mut().for_each(Linked::relaunch);
+    converged(&devices);
+}
+
+fn set_hours(devices: &[Linked; 3], now: UtcDateTime) {
+    for linked in devices {
+        *linked.device().hour.lock().unwrap() = (linked.hour)(now);
+    }
+}
+
+fn exchange(devices: &mut [Linked; 3]) {
     for _ in 0..3 {
         for from in 0..3 {
             for to in (0..3).filter(|to| *to != from) {
@@ -346,9 +490,6 @@ fn history(case: u64) {
             }
         }
     }
-    converged(&devices);
-    devices.iter_mut().for_each(Linked::relaunch);
-    converged(&devices);
 }
 
 #[test]

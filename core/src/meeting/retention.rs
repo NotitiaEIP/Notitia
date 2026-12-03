@@ -50,6 +50,26 @@ pub(crate) fn due(meeting: &Meeting, now: UtcDateTime, keep: KeepAudio) -> Optio
     (meeting.transcribed_ms.is_none() && past).then_some(Due::Heard)
 }
 
+// What is to be done with the audio of a meeting this device holds, if anything (product rule 5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Erase {
+    // Marked erased, here or on the device that recorded it: only its file is left.
+    Marked,
+    // Recorded here, and due as the user chose: marked first, as only this device marks.
+    Due(Due),
+    // A copy of a meeting recorded elsewhere, 30 days old: deleted without a mark, so that a clock set ahead erases only
+    // its own copies.
+    Copy,
+}
+
+pub(crate) fn erase(meeting: &Meeting, device: &str, now: UtcDateTime, keep: KeepAudio) -> Option<Erase> {
+    if meeting.audio_erased_at.is_some() {
+        return Some(Erase::Marked);
+    }
+    let due = due(meeting, now, keep);
+    if meeting.recorded_by(device) { due.map(Erase::Due) } else { (due == Some(Due::Aged)).then_some(Erase::Copy) }
+}
+
 impl Meeting {
     // No edge left to hear from, yet not a line although it lasts, its audio still there: an app before the core's, or
     // one without an engine, left it so. Heard from its start before its minutes are written (src/pipeline/write.rs),
@@ -70,6 +90,7 @@ mod tests {
     use super::*;
     use crate::meeting::testing::{heard, line, meeting};
 
+    const DEVICE: &str = "phone-1";
     const STARTED: UtcDateTime = utc_datetime!(2026-11-10 9:30);
     const CHOICES: [KeepAudio; 4] = [KeepAudio::UntilHeard, KeepAudio::Day, KeepAudio::Week, KeepAudio::Month];
     const SECOND: Duration = Duration::seconds(1);
@@ -179,5 +200,41 @@ mod tests {
         for meeting in heard {
             assert!(!meeting.never_heard(), "{:?}", (meeting.transcribed_ms, meeting.duration_ms, meeting.minutes));
         }
+    }
+
+    fn recorded_on(device: &str, meeting: Meeting) -> Meeting {
+        Meeting { recorded_on: Some(device.into()), ..meeting }
+    }
+
+    #[test]
+    fn the_audio_of_a_meeting_recorded_here_goes_as_the_user_chose() {
+        let ours = recorded_on(DEVICE, whole());
+        let week = Duration::days(7);
+        assert_eq!(erase(&ours, DEVICE, STARTED + week - SECOND, KeepAudio::Week), None);
+        assert_eq!(erase(&ours, DEVICE, STARTED + week, KeepAudio::Week), Some(Erase::Due(Due::Heard)));
+        assert_eq!(erase(&ours, DEVICE, STARTED + Duration::days(30), KeepAudio::Month), Some(Erase::Due(Due::Aged)));
+    }
+
+    #[test]
+    fn a_copy_goes_at_30_days_whatever_the_user_chose_and_never_before() {
+        let copy = recorded_on("computer-1", whole());
+        for keep in CHOICES {
+            assert_eq!(erase(&copy, DEVICE, STARTED + Duration::days(30) - SECOND, keep), None, "{keep:?}");
+            assert_eq!(erase(&copy, DEVICE, STARTED + Duration::days(30), keep), Some(Erase::Copy), "{keep:?}");
+        }
+    }
+
+    #[test]
+    fn a_meeting_marked_erased_has_only_its_file_left_wherever_it_was_recorded() {
+        for recorder in [DEVICE, "computer-1"] {
+            let erased = Meeting { audio_erased_at: Some(STARTED), ..recorded_on(recorder, whole()) };
+            assert_eq!(erase(&erased, DEVICE, STARTED, KeepAudio::Month), Some(Erase::Marked), "{recorder}");
+        }
+    }
+
+    #[test]
+    fn a_meeting_with_no_recorder_is_nobodys_and_keeps_its_audio_until_30_days() {
+        assert_eq!(erase(&whole(), DEVICE, STARTED + Duration::days(8), KeepAudio::Week), None);
+        assert_eq!(erase(&whole(), DEVICE, STARTED + Duration::days(30), KeepAudio::Week), Some(Erase::Copy));
     }
 }

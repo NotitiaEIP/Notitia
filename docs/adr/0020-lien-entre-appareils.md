@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 2 décembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 2 décembre 2026 par T-122 (#326) : la fusion est écrite, ses règles précisées (règles 12 et 13) et sa longue course mesurée. Le même jour par T-132 (#336) : la réception (point 9), la trace d'une suppression (règle 14) et leur simulation |
+| Modifiée | Le 2 décembre 2026 par T-122 (#326) : la fusion est écrite, ses règles précisées (règles 12 et 13) et sa longue course mesurée. Le même jour par T-132 (#336) : la réception (point 9), la trace d'une suppression (règle 14) et leur simulation. Le 3 décembre 2026 par T-133 (#337) : `recordedOn`, qui traite et qui efface l'audio, et les réglages reçus sur un fichier illisible refusés (règle 15) |
 | Proposée par | Clément |
 | Relue par | Nathan pour E10, Amine pour l'ordinateur |
 | Tâche d'origine | T-131 (#335), première pièce de l'epic E10 (#14) |
@@ -112,7 +112,19 @@ Le 2 décembre 2026, Clément a choisi la synchro complète tout de suite, sans 
     - Une trace que l'app ne sait pas lire n'est jamais réécrite, et sa réunion reste supprimée. Une copie ou une trace reçue pour elle est refusée, comme pour un `.notitia` illisible : on n'écrase jamais un fichier qu'on ne sait pas lire.
     - Une réunion d'exemple supprimée ne laisse pas de trace. Elle ne quitte jamais l'appareil, et revient au lancement suivant.
     - `Library` reçoit aussi une réunion, fusionnée avec la sienne lignes comprises, et des réglages. Son horloge avance avec chaque date reçue, d'un jour au plus (règle 9).
-15. **Seul l'appareil qui a enregistré une réunion la traite, et marque son audio effacé.** Le traitement d'un autre appareil la laisse. S'il reçoit « effacé » alors qu'il l'entend encore, il la clôt comme son propre effacement le ferait, et efface son fichier audio (T-133).
+15. **Seul l'appareil qui a enregistré une réunion l'entend, écrit son compte rendu et marque son audio effacé** (T-133).
+    - `recordedOn` est un champ facultatif de la réunion, de la version 2, écrit après `device` et omis quand il est vide : les témoins d'avant gardent leurs octets, et `meeting-v2-recorded.notitia` est celui du champ. Le cœur le pose au début de l'enregistrement, avec l'appareil qui enregistre. Il n'a pas de marque, car rien ne le change. À la fusion, celui qui est là l'emporte, et de deux le plus petit identifiant : le même résultat dans tous les ordres.
+    - Une réunion d'avant T-133 est à l'appareil qui la tient : aucune autre copie n'a pu exister, puisqu'une réunion n'arrive ailleurs que par le lien, qui lui apporte `recordedOn`. Le cœur la lui attribue en mémoire au lancement, sans réécrire le fichier, qui reçoit le nom avec sa prochaine écriture, et à l'envoi. Une réunion reçue sans `recordedOn` est refusée.
+    - Une seule règle, « enregistrée ici » (`Meeting::recorded_by`), à deux étages. Le traitement ne tire ses tâches que de ces réunions (`Library::ours`). Et `Meetings::apply` refuse `Heard`, `Lasted`, `Drafted`, `Rehear` et `Erased` pour une autre : une écriture égarée ne pose jamais une marque `recording`, la plus récente, qui gagnerait sur l'appareil qui entend encore. La réparation de la durée au lancement ne touche que ces réunions, car l'audio d'une copie n'est pas entier.
+    - `Rewrite` reste permis partout, car c'est l'utilisateur qui redemande. L'appareil qui a enregistré écrit le compte rendu, réveillé par ce qu'il reçoit (`Received.ours`).
+    - Un fichier audio part (`Library::erase_where`) quand il existe et que :
+      - la réunion est marquée effacée, ici ou reçue ainsi ;
+      - ou elle est enregistrée ici et due selon le choix de l'utilisateur : elle est d'abord marquée, seul cas où une marque se pose ;
+      - ou c'est la copie d'une réunion enregistrée ailleurs, commencée depuis 30 jours : elle part sans marquer la réunion. Une horloge réglée en 2099 n'efface ainsi que ses propres copies, et un téléphone perdu ne laisse pas sur l'ordinateur des copies pour toujours (règle produit 5).
+    - Jamais avant que la réunion soit écrite, marque ou non (ADR 0015, point 4), et jamais celle qu'on enregistre. Le choix de la durée ne vaut que sur l'appareil qui a enregistré.
+    - Recevoir « effacé » (`Received.erased`) fait passer le `tidy` à la session, comme un choix plus court. Si la réunion est enregistrée ici et encore entendue, la réception la clôt comme un effacement fait ici (`Meeting::closed`) : lignes gardées, `transcribedMs` à `None`, compte rendu dû, marque `recording` de cet appareil. Tant que seul l'appareil qui enregistre marque, ce cas n'arrive pas. Il protège la marche 3 (T-130), où un autre appareil marquera.
+    - Les réglages reçus sur un fichier de réglages illisible, écrit par une app plus récente, sont refusés comme une réunion : seul un choix de l'utilisateur réécrit le fichier.
+    - Conditions laissées à T-124 : ne rien envoyer d'une réunion pendant son enregistrement (point 8), et ne pas renvoyer l'audio d'une réunion que le destinataire a déjà laissé partir à 30 jours.
 
 ## Options écartées
 
@@ -160,6 +172,13 @@ Mesuré le 2 décembre 2026 sur l'ordinateur de Clément, pour T-132 :
 - 300 histoires passent à chaque test. La longue course, `NOTITIA_CASES=20000 cargo test --release -p notitia link::history`, passe en 84 s.
 - Avec une seule date par appareil dans la trace, la longue course échoue au cas 2 560 : une action cochée sur un autre appareil serait perdue sans conflit. Un test unitaire prend ce cas à chaque fois. Les actions de deux comptes rendus mêlées dans une trace sont prises par un autre test unitaire : aujourd'hui, une réunion n'a qu'un compte rendu écrit, et le hasard n'y arrive presque jamais.
 
+Mesuré le 3 décembre 2026 sur l'ordinateur de Clément, pour T-133 :
+- `recordedOn` pèse environ 52 octets avec un identifiant d'appareil UUID, dans le fichier et dans chaque événement `changed`, que les apps ignorent. Le témoin `meeting-v2-recorded.notitia` se relit et se réécrit à l'octet près, et les autres témoins gardent leurs octets.
+- La simulation de T-132 compte maintenant l'audio : un fichier factice par réunion, qui voyage avec elle vers un appareil qui ne l'a pas encore, une étape de `tidy` sur n'importe quel appareil, et un saut de 31 jours pour tous. Seul le téléphone enregistre, entend et écrit un compte rendu : les mêmes demandes faites à un autre appareil sont tirées au hasard, et doivent laisser la réunion telle quelle.
+- À la fin, après un second tour de `tidy` et de tout envoyer à tous, aucun appareil ne garde l'audio d'une réunion marquée effacée, ni une copie de plus de 30 jours selon son horloge, et toute marque `recording` porte l'appareil qui a enregistré. Les copies sont aussi vérifiées avant que le téléphone ne marque quoi que ce soit : elles partent à 30 jours sans lui.
+- 20 000 histoires passent en 169 s (`NOTITIA_CASES=20000 cargo test --release -p notitia link::history`).
+- Chaque règle a été retirée pour voir échouer la simulation, dès les sept premiers des 300 cas de chaque test : sans la règle des copies à 30 jours, sans celle des réunions marquées, sans le refus des écritures d'un autre appareil. Le réveil du traitement à la réception et le `tidy` après un « effacé » reçu sont pris par des tests de la session, car la simulation appelle `Library`, non `Session`.
+
 ## Conséquences
 
 **Ce qu'on gagne.**
@@ -175,8 +194,7 @@ Mesuré le 2 décembre 2026 sur l'ordinateur de Clément, pour T-132 :
 **Ce qui reste ouvert.**
 - La fusion et la réception sont écrites (T-122, T-132), mais aucune app ne les appelle encore : le lien les branche avec T-124. Les lois de la fusion sont prouvées par 2 000 histoires de trois appareils à chaque test. Sa longue course, `NOTITIA_CASES=200000 cargo test --release -p notitia history`, passe en 5 min 40 s sur l'ordinateur de Clément (le 2 décembre 2026).
 - Les traces ne sont jamais ramassées : une par réunion supprimée, quelques centaines d'octets. « Mes appareils » (T-123) dira quand chaque appareil relié a la sienne, et permettra de les retirer.
-- Une réunion reçue ne réveille pas le traitement. Mais le traitement d'un appareil qui ne l'a pas enregistrée peut encore écrire son compte rendu en se réveillant pour autre chose. T-133 le réserve à l'appareil qui l'a enregistrée, avant que T-124 branche le lien.
-- `recordedOn` et l'audio effacé partout : T-133 (#337).
+- Qui a enregistré une réunion tient à l'identifiant de l'appareil, tiré une fois par installation. Si le fichier `device` était tiré de nouveau, ce que seul un fichier laissé vide par l'app Kotlin provoquait, les réunions déjà nommées compteraient comme des copies : jamais entendues, et leur audio effacé à 30 jours sans marque.
 - Les appareils reliés et Noise : T-123 (#327). Le protocole sans entrées-sorties et sa simulation : T-124 (#328).
 - Le QR : US-102 (#62). Le lien sur le réseau, l'état affiché et les conflits dits à l'utilisateur : US-103 (#63), qui note ici la durée d'une synchro de 100 réunions, le débit de l'audio et la mémoire du téléphone pendant un transfert.
 - L'organisation de l'ordinateur dans le cœur : T-125 (#329). L'envoi par fichier : US-101 (#54).

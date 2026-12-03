@@ -12,7 +12,7 @@ pub(crate) use change::Here;
 pub use change::{ActionDraft, Change, Edit, MinutesDraft};
 pub use id::{ActionId, InvalidId, MeetingId};
 pub use retention::KeepAudio;
-pub(crate) use retention::{Due, due};
+pub(crate) use retention::{Due, Erase, erase};
 pub use stamp::Marks;
 #[cfg(test)]
 pub(crate) use stamp::testing as stamps;
@@ -143,6 +143,11 @@ pub struct Meeting {
     #[serde(with = "instant")]
     pub modified_at: UtcDateTime,
     pub device: String,
+    // The device that recorded it, which alone hears it, writes its minutes and marks its audio erased. Set once and
+    // never changed, so it has no mark. None only for a meeting from before the link, which the device that holds it
+    // claims (`claimed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_on: Option<String>,
     // When and where each value was last written, and what its writer had seen of it (E10).
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
@@ -161,6 +166,18 @@ pub struct Meeting {
 }
 
 impl Meeting {
+    // Whether `device` recorded it: the only rule that decides who hears a meeting, writes its minutes, or marks its
+    // audio erased. A meeting with no recorder, a sample say, is nobody's.
+    pub(crate) fn recorded_by(&self, device: &str) -> bool {
+        self.recorded_on.as_deref() == Some(device)
+    }
+
+    // A meeting from before the link is held by the device that recorded it: no other copy of it can exist, as a
+    // meeting only reaches another device through the link, which sends the recorder's name with it.
+    pub(crate) fn claimed(&mut self, device: &str) {
+        self.recorded_on.get_or_insert_with(|| device.to_owned());
+    }
+
     // The text an app receives, written here so that no app writes it on its own. None only for a date outside the
     // years 0 to 9999, which neither a file nor a change can bring in.
     pub fn json(&self) -> Option<String> {
@@ -269,6 +286,7 @@ pub(crate) mod testing {
             audio_erased_at: None,
             modified_at: utc_datetime!(2026-11-10 10:00),
             device: "phone-1".into(),
+            recorded_on: None,
             marks: Marks::default(),
             title: None,
             speakers: Vec::new(),

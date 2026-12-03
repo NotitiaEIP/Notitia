@@ -84,6 +84,7 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                 audio_erased_at: None,
                 modified_at: started_at,
                 device: "phone-1".into(),
+                recorded_on: None,
                 marks: Marks::default(),
                 title: None,
                 speakers: Vec::new(),
