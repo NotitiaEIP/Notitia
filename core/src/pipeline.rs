@@ -287,8 +287,9 @@ impl Worker {
                 }
                 (signal.generation, signal.offers, signal.held.clone(), signal.cause.take())
             };
+            // A listener that panics when told of a refused model leaves it refused, and the thread goes on.
             if cause.is_some() {
-                self.judge(cause);
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| self.judge(cause)));
             }
             if held.is_none() {
                 self.deferred.clear();

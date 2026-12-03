@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::compiled::Compiled;
 use super::{
-    About, Catalogue, EmbeddingEngine, Engine, EngineError, Hint, LONGEST_MS, SHORTEST_MS, SHORTEST_PROMPT, Segment,
-    SpeechEngine, Stop, TextEngine, Window, bounded,
+    About, Catalogue, EmbeddingEngine, Engine, EngineError, Hint, LONGEST_CONTEXT, LONGEST_MS, SHORTEST_MS,
+    SHORTEST_PROMPT, Segment, SpeechEngine, Stop, TextEngine, Window, bounded,
 };
 use crate::audio::SAMPLES_PER_MS;
 
@@ -91,7 +91,8 @@ impl Offered {
             Kind::Text => {
                 let (context_tokens, reply_tokens) = context_tokens.zip(reply_tokens)?;
                 let room = context_tokens.checked_sub(reply_tokens).is_some_and(|room| room >= SHORTEST_PROMPT);
-                (reply_tokens > 0 && room).then_some(Offered::Text { name, remote, context_tokens, reply_tokens })
+                let held = reply_tokens > 0 && context_tokens <= LONGEST_CONTEXT && room;
+                held.then_some(Offered::Text { name, remote, context_tokens, reply_tokens })
             }
             Kind::Embedding => Some(Offered::Embedding { name, remote }),
         }
@@ -563,6 +564,8 @@ mod tests {
             json!([text(0, 0)]),
             json!([text(2_047, 1_024)]),
             json!([text(1_023, 1)]),
+            json!([text(1_048_577, 1_024)]),
+            json!([text(u64::MAX, 1_024)]),
         ];
         for offer in refused {
             assert!(Offer::read(&offer.to_string()).is_none(), "{offer}");
@@ -571,6 +574,7 @@ mod tests {
             json!([]),
             json!([speech(&"é".repeat(64), 1_000), speech("s", 600_000), text(2_048, 1_024)]),
             json!([text(1_025, 1)]),
+            json!([text(1_048_576, 1_024)]),
             json!([{"kind": "embedding", "name": "e", "remote": true, "dimension": 384}]),
         ];
         for offer in held {

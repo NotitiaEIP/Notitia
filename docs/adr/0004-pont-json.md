@@ -58,7 +58,7 @@ fun interface CoreListener { fun onEvent(event: String) }                       
 
 | Commande (`type`) | Champs |
 | --- | --- |
-| `start` | `tracks` (1 sur un téléphone), `offsetMinutes` : l'avance du fuseau de l'appareil sur UTC |
+| `start` | `tracks` (1 sur un téléphone, 2 sur un ordinateur, jamais plus), `offsetMinutes` : l'avance du fuseau de l'appareil sur UTC |
 | `pause`, `resume`, `stop`, `dismiss` | aucun |
 | `cut` | `problem` : `denied`, `busy` ou `unavailable` |
 

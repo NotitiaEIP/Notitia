@@ -6,6 +6,7 @@
 | Modifiée | Le 20 novembre 2026 par T-58 (#189) : les apps passent par l'enregistreur, mesuré sur un téléphone |
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : le cœur entend lui-même chaque réunion, `transcribed` part |
 | Modifiée | Le 30 novembre 2026 par T-85 (#250) : le cœur comble de silence une piste en retard sur le micro (point 11) |
+| Modifiée | Le 3 décembre 2026 par T-134 (#342) : un enregistrement de 0 ou de plus de 2 pistes est refusé |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-81 (#241), troisième étape de T-58 (#189) |
@@ -38,7 +39,7 @@ Le micro ne doit jamais attendre : un téléphone qui rate des lectures perd du 
 
 | Commande (`type`) | Depuis | Vers |
 | --- | --- | --- |
-| `start` (`tracks`, `offsetMinutes`) | `idle`, `failed` | `recording`, sans réunion. Sans clé : `failed(storage)`. Déjà actif : rien |
+| `start` (`tracks`, `offsetMinutes`) | `idle`, `failed` | `recording`, sans réunion. Sans clé : `failed(storage)`. 0 ou plus de 2 pistes (`MOST_TRACKS`) : `failed(unavailable)`, car chaque piste est comblée jusqu'au micro et 255 réclameraient des gigaoctets. Déjà actif : rien |
 | `pause` | `recording` | `paused` |
 | `resume` | `paused`, `interrupted` | `recording` |
 | `stop` | un état actif | `idle`, audio fini, durée finale écrite |
