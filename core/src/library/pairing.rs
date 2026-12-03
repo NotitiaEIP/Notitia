@@ -504,7 +504,8 @@ mod tests {
         let (folder, library) = launched();
         let (_, secret) = library.invite("Bureau").unwrap();
         let text = secret.hex();
-        for name in files(folder.path()) {
+        // Windows refuses to read the lock file while the library holds it, and it is empty.
+        for name in files(folder.path()).into_iter().filter(|name| name != "lock") {
             let bytes = fs::read(folder.path().join(&name)).unwrap();
             let text = text.as_bytes();
             assert!(!bytes.windows(text.len()).any(|window| window == text), "{name}");
