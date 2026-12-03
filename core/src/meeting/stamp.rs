@@ -407,6 +407,10 @@ impl Stamper {
         Self { last: AtomicU64::new(0), device }
     }
 
+    pub(crate) fn device(&self) -> &str {
+        &self.device
+    }
+
     // At the end of the year 9999 the clock stops, and a stamp of the format is always written.
     pub(crate) fn next(&self, now: UtcDateTime) -> Stamp {
         let now = tick_of(now);

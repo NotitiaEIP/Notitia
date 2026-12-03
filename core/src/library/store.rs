@@ -109,6 +109,11 @@ impl Store {
         settings::decode(&self.read_file(SETTINGS).ok()?)
     }
 
+    // Whether the file of the choices is there, read or not: one a newer app wrote is never written over.
+    pub fn has_settings(&self) -> bool {
+        self.directory.join(SETTINGS).try_exists().unwrap_or(true)
+    }
+
     // In clear, as the device is: a choice holds no word of a meeting, so it is kept without a key too.
     pub fn keep_settings(&self, settings: &Settings) -> io::Result<()> {
         let bytes = settings::encode(settings).ok_or(io::ErrorKind::InvalidData)?;

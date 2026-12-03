@@ -252,4 +252,14 @@ class BridgeContractTest {
         }
         assertEquals(read("meeting-v2.notitia"), read("meeting-v2-linked.notitia"))
     }
+
+    // And once it says which device recorded it (ADR 0020, rule 15): a field the app does not read.
+    @Test
+    fun aMeetingThatSaysWhereItWasRecordedIsReadAsTheSame() {
+        val read = { name: String ->
+            val file = CoreJson.parseToJsonElement(fixtures.resolve(name).readText()).jsonObject
+            CoreJson.decodeFromJsonElement(Meeting.serializer(), file.getValue("meeting"))
+        }
+        assertEquals(read("meeting-v2.notitia"), read("meeting-v2-recorded.notitia"))
+    }
 }

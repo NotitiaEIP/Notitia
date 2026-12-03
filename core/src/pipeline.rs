@@ -278,8 +278,9 @@ impl Worker {
     fn run(mut self) {
         loop {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
-            // it, so a meeting listed and still recorded is never taken for one that ended.
-            let owed = self.library.kept(Job::owed);
+            // it, so a meeting listed and still recorded is never taken for one that ended. Only the meetings this
+            // device recorded: the audio of a copy is not whole, and what it would hear would win over the recorder's.
+            let owed = self.library.ours(Job::owed);
             let (generation, offers, held, cause) = {
                 let mut signal = lock(&self.shared.signal);
                 if signal.closing {
@@ -570,6 +571,7 @@ mod tests {
 
     use super::*;
     use crate::engine::{About, Engine, Segment};
+    use crate::library::link::Document;
     use crate::library::{Event, LibraryError, Listener};
     use crate::meeting::testing::{id, meeting};
     use crate::meeting::{MinutesDraft, TranscriptLine};
@@ -1018,6 +1020,31 @@ mod tests {
         let waiting = library.meeting(&starting).unwrap();
         assert_eq!((waiting.transcribed_ms, waiting.minutes), (Some(0), MinutesState::Writing));
         assert_eq!(ear.calls(), []);
+    }
+
+    // Being heard on the phone, its audio only partly here: heard from here, its transcript would end where the audio
+    // does, and its mark, the later, would win over the device that is still hearing it.
+    #[test]
+    fn a_meeting_recorded_elsewhere_is_never_heard_here_and_is_left_as_it_came() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let elsewhere = Meeting {
+            recorded_on: Some("phone-1".into()),
+            transcribed_ms: Some(0),
+            minutes: MinutesState::Writing,
+            ..meeting("recorded-1")
+        };
+        library.receive(Document::Meeting(elsewhere.clone())).unwrap();
+        // Its audio, as far as it has come: enough for an engine to be called, were the meeting heard here.
+        let mut writer = library.record(&id("recorded-1"), 1).unwrap();
+        frames(&sentences(&[5_000])).iter().for_each(|frame| writer.write(&[*frame]).unwrap());
+        writer.finish().unwrap();
+        let ear = Ear::new(30_000, vec![]);
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        pipeline.changed();
+        pipeline.settled();
+        assert_eq!(ear.calls(), []);
+        assert_eq!(library.meeting(&id("recorded-1")), Ok(elsewhere));
     }
 
     #[test]

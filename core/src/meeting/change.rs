@@ -267,6 +267,7 @@ impl Meeting {
             audio_erased_at: None,
             modified_at: here.now,
             device: String::new(),
+            recorded_on: Some(here.stamp.device().to_owned()),
             marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
@@ -346,18 +347,34 @@ impl Meeting {
         true
     }
 
-    // Closed on what was heard, as the end of its audio would close it: `heard` None when its lines could not be read,
-    // which leaves its minutes owed.
+    // Its audio erased: marked, and its transcript closed on what was heard, as the end of its audio would close it.
+    // `heard` None when its lines could not be read, which leaves its minutes owed.
     pub(crate) fn erased(&mut self, heard: Option<&[TranscriptLine]>, here: &Here) -> bool {
         if self.audio_erased_at.is_some() {
             return false;
         }
         self.audio_erased_at = Some(here.now);
         here.changed(self);
-        if self.transcribed_ms.take().is_some() {
-            here.wrote(self, key::RECORDING);
-            heard.map_or(MinutesDraft::Writing, MinutesDraft::owed).settle(self, &here.stamp);
+        self.closed(heard, here);
+        true
+    }
+
+    // `closed` on the lines the meeting holds, which is whole: what a merge gives.
+    pub(crate) fn closed_on_its_lines(&mut self, here: &Here) -> bool {
+        let lines = std::mem::take(&mut self.transcript);
+        let closed = self.closed(Some(&lines), here);
+        self.transcript = lines;
+        closed
+    }
+
+    // A transcript still heard ends where it is: what was heard is all it will hold. Also what the audio erased on
+    // another device leaves of a meeting this one was still hearing.
+    pub(crate) fn closed(&mut self, heard: Option<&[TranscriptLine]>, here: &Here) -> bool {
+        if self.transcribed_ms.take().is_none() {
+            return false;
         }
+        here.wrote(self, key::RECORDING);
+        heard.map_or(MinutesDraft::Writing, MinutesDraft::owed).settle(self, &here.stamp);
         true
     }
 }
@@ -367,7 +384,7 @@ mod tests {
     use time::macros::{date, utc_datetime};
 
     use super::*;
-    use crate::meeting::stamps::{mark, marks, stamp};
+    use crate::meeting::stamps::{keys, mark, marks, stamp};
     use crate::meeting::testing::{heard, id, line, meeting, written};
 
     // One change of each kind, as the apps write them.
@@ -508,6 +525,30 @@ mod tests {
         assert!(!Edit::SetDone { action: ActionId::of_rank(7), done: true }.apply(&mut written_minutes, &here()));
         let mut writing = Meeting { minutes: MinutesState::Writing, ..meeting("recorded-1") };
         assert!(!Edit::SetDone { action: first(), done: true }.apply(&mut writing, &here()));
+    }
+
+    #[test]
+    fn a_meeting_begun_says_which_device_recorded_it_and_nothing_else_does_after() {
+        let mut begun = Meeting::begun(id("recorded-2"), NOW, Some(60), &here());
+        assert_eq!(begun.recorded_on.as_deref(), Some("phone-2"));
+        let elsewhere = Here { now: NOW, stamp: stamp(NOW, 5, "computer-1") };
+        assert!(Edit::Rename { title: "Revue".into() }.apply(&mut begun, &elsewhere));
+        assert!(begun.lasted(9_000, &elsewhere) && begun.erased(None, &elsewhere));
+        assert_eq!(begun.recorded_on.as_deref(), Some("phone-2"));
+    }
+
+    #[test]
+    fn an_audio_erased_elsewhere_closes_a_transcript_still_heard_and_only_one_still_heard() {
+        let still_heard =
+            Meeting { transcribed_ms: Some(30_000), minutes: MinutesState::Writing, ..heard("recorded-1") };
+        let mut closed = still_heard.clone();
+        assert!(closed.closed(Some(&still_heard.transcript), &here()));
+        assert_eq!((closed.transcribed_ms, closed.minutes.clone()), (None, MinutesState::Writing));
+        assert_eq!(keys(&closed.marks), [key::RECORDING]);
+        // Whole already: nothing left to close, and nothing is marked.
+        let mut whole = Meeting { minutes: MinutesState::Writing, ..heard("recorded-1") };
+        assert!(!whole.closed(Some(&whole.transcript.clone()), &here()));
+        assert!(whole.marks.is_empty());
     }
 
     #[test]

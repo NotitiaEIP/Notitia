@@ -121,6 +121,12 @@ impl Merger {
             },
             modified_at,
             device,
+            // Never changed once set: the one that is there, and between two the smaller, which is the same whichever
+            // is merged first.
+            recorded_on: match (a.recorded_on, b.recorded_on) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
             marks,
             title: title.value,
             speakers: speakers.value,
@@ -261,6 +267,7 @@ struct Parts {
     minutes: Minutes,
     erased: Option<UtcDateTime>,
     changed: (UtcDateTime, String),
+    recorded_on: Option<String>,
     // What a newer app added, and the marks of what this one does not know.
     unknown: (Extra, Marks),
 }
@@ -277,6 +284,7 @@ impl From<Meeting> for Parts {
             audio_erased_at,
             modified_at,
             device,
+            recorded_on,
             mut marks,
             title,
             speakers,
@@ -293,6 +301,7 @@ impl From<Meeting> for Parts {
             minutes: Minutes::split(minutes, marks.take(key::MINUTES)),
             erased: audio_erased_at,
             changed: (modified_at, device),
+            recorded_on,
             unknown: (extra, marks),
         }
     }
@@ -332,6 +341,20 @@ mod tests {
 
     fn conflict(what: &str, kept: &str, lost: &str) -> Conflict {
         Conflict { what: what.into(), kept: kept.into(), lost: lost.into() }
+    }
+
+    #[test]
+    fn the_device_that_recorded_a_meeting_is_the_one_that_is_known_and_the_smaller_of_two_whatever_the_order() {
+        let recorded = |device: Option<&str>| Meeting { recorded_on: device.map(Into::into), ..meeting("recorded-1") };
+        let (nobody, one, two) = (recorded(None), recorded(Some("phone-1")), recorded(Some("phone-2")));
+        let kept = |a: &Meeting, b: &Meeting| merged(a, b).meeting.recorded_on;
+        for (a, b, expected) in [(&nobody, &one, &one), (&one, &two, &one), (&nobody, &nobody, &nobody)] {
+            assert_eq!(kept(a, b), expected.recorded_on);
+            assert_eq!(kept(b, a), expected.recorded_on);
+        }
+        let left = merged(&merged(&two, &nobody).meeting, &one).meeting;
+        let right = merged(&two, &merged(&nobody, &one).meeting).meeting;
+        assert_eq!((left.recorded_on.as_deref(), right.recorded_on.as_deref()), (Some("phone-1"), Some("phone-1")));
     }
 
     #[test]
