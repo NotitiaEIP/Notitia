@@ -1,4 +1,6 @@
+use super::devices::{self, Devices};
 use super::settings::{self, Settings};
+use super::store::{Decoded, Found};
 use super::{Entry, Event, Library, LibraryError, Meetings, Told, Transcript, lock};
 use crate::format;
 use crate::meeting::merge::{self, Conflict, Merged};
@@ -11,6 +13,7 @@ pub(crate) enum Name {
     Meeting(MeetingId),
     Deleted(MeetingId),
     Settings,
+    Devices,
 }
 
 // As it travels: in clear, the link seals it on the way (T-124).
@@ -21,6 +24,7 @@ pub(crate) enum Document {
     Meeting(Meeting),
     Deleted { meeting: MeetingId, trace: Trace },
     Settings(Settings),
+    Devices(Devices),
 }
 
 impl Document {
@@ -34,6 +38,10 @@ impl Document {
                 .map(Self::Meeting),
             Name::Deleted(id) => Trace::decode(bytes).map(|trace| Self::Deleted { meeting: id.clone(), trace }),
             Name::Settings => settings::decode(bytes).map(Self::Settings),
+            Name::Devices => match devices::decode(bytes) {
+                Decoded::Read(devices) => Some(Self::Devices(devices)),
+                Decoded::Damaged | Decoded::Foreign => None,
+            },
         }
     }
 
@@ -43,6 +51,7 @@ impl Document {
             Self::Meeting(meeting) => format::encode(meeting).ok(),
             Self::Deleted { trace, .. } => trace.encode(),
             Self::Settings(settings) => settings::encode(settings),
+            Self::Devices(devices) => devices::encode(devices),
         }
     }
 
@@ -51,6 +60,7 @@ impl Document {
             Self::Meeting(meeting) => Name::Meeting(meeting.id.clone()),
             Self::Deleted { meeting, .. } => Name::Deleted(meeting.clone()),
             Self::Settings(_) => Name::Settings,
+            Self::Devices(_) => Name::Devices,
         }
     }
 }
@@ -84,7 +94,7 @@ impl Library {
         let meetings = lock(&self.meetings);
         let kept = meetings.entries.iter().filter_map(Entry::file).map(Name::Meeting);
         let deleted = meetings.traced.iter().cloned().map(Name::Deleted);
-        kept.chain(deleted).chain([Name::Settings]).collect()
+        kept.chain(deleted).chain([Name::Settings, Name::Devices]).collect()
     }
 
     // As its file holds it, never ahead: a change is sent once written (ADR 0020, rule 10), and a meeting only once
@@ -102,6 +112,10 @@ impl Library {
                 self.store.trace(id).ok().map(|trace| Document::Deleted { meeting: id.clone(), trace })
             }
             Name::Settings => self.store.settings().map(Document::Settings),
+            Name::Devices => match self.store.devices() {
+                Ok(Found::Read(devices)) => Some(Document::Devices(devices)),
+                _ => None,
+            },
         }
     }
 
@@ -120,12 +134,14 @@ impl Library {
             Document::Meeting(meeting) => self.stamper.saw(meeting.ticks(), now),
             Document::Deleted { trace, .. } => self.stamper.saw(trace.ticks(), now),
             Document::Settings(settings) => self.stamper.saw(settings.marks.ticks(), now),
+            Document::Devices(devices) => self.stamper.saw(devices.ticks(), now),
         }
         match document {
             Document::Meeting(meeting) => self.changing(|told| self.receive_meeting(meeting, told)),
             Document::Deleted { meeting, trace } => self.changing(|told| self.receive_trace(meeting, trace, told)),
             // Under its own lock, never with another.
             Document::Settings(settings) => self.receive_settings(settings),
+            Document::Devices(devices) => self.receive_devices(devices),
         }
     }
 
@@ -205,6 +221,20 @@ impl Library {
         let (settings, conflicts) = settings::merge(chosen.settings.clone(), received);
         let shorter = settings != chosen.settings && self.settle(&mut chosen, settings);
         Ok(Received { conflicts, shorter, ..Received::default() })
+    }
+
+    // Under its own lock, as the settings are. A document this app cannot read is never written over.
+    fn receive_devices(&self, received: Devices) -> Result<Received, LibraryError> {
+        let mut known = self.known();
+        if !known.is_open() {
+            return Err(LibraryError::Unreadable);
+        }
+        let (devices, conflicts) = devices::merge(known.devices.clone(), received);
+        if devices != known.devices {
+            known.devices = devices;
+            self.settle_devices(&mut known);
+        }
+        Ok(Received { conflicts, ..Received::default() })
     }
 
     fn held(&self, id: &MeetingId) -> Result<Held, LibraryError> {
@@ -403,7 +433,7 @@ mod tests {
         // A meeting that does not say who recorded it is not one a device sent.
         let nameless = Document::Meeting(Meeting { recorded_on: None, ..heard("recorded-1") });
         assert_eq!(Document::read(&named("recorded-1"), &nameless.bytes().unwrap()), None);
-        let names = [named("recorded-1"), deleted("recorded-1"), Name::Settings];
+        let names = [named("recorded-1"), deleted("recorded-1"), Name::Settings, Name::Devices];
         let all: Vec<&[u8]> = sent.iter().map(Vec::as_slice).collect();
         each_damaged(&all, 2_000, |bytes| {
             for name in &names {
@@ -434,7 +464,7 @@ mod tests {
         let store = Store::open(phone.folder.path().into(), Some(sealing(1))).unwrap();
         assert_eq!(store.sealed(&id("recorded-1")).unwrap(), later, "sealed by the phone's own key");
         assert_eq!(phone.sent(&named("recorded-1")), Some(copy.clone()));
-        assert_eq!(phone.library.names(), [named("recorded-1"), named("recorded-2"), Name::Settings]);
+        assert_eq!(phone.library.names(), [named("recorded-1"), named("recorded-2"), Name::Settings, Name::Devices]);
         let told = phone.told().len();
         assert_eq!(phone.library.receive(copy), Ok(Received::default()));
         assert_eq!(phone.told().len(), told, "the same copy again tells nothing");
@@ -466,7 +496,10 @@ mod tests {
     fn a_meeting_received_under_the_name_of_a_sample_takes_its_place_and_a_sample_is_never_sent() {
         let phone = Device::new(1, NOW, &[]);
         phone.apply(Change::Lend { meetings: vec![meeting("sample-1")] });
-        assert_eq!((phone.library.names(), phone.library.document(&named("sample-1"))), (vec![Name::Settings], None));
+        assert_eq!(
+            (phone.library.names(), phone.library.document(&named("sample-1"))),
+            (vec![Name::Settings, Name::Devices], None)
+        );
         let computer = Device::new(2, NOW, &[heard("sample-1")]);
         assert_eq!(phone.library.receive(computer.sent(&named("sample-1")).unwrap()), Ok(Received::default()));
         let recorded = Meeting { recorded_on: Some(Device::called(2)), ..heard("sample-1") };
@@ -534,7 +567,7 @@ mod tests {
         let copy = computer.sent(&named("recorded-1")).unwrap();
         computer.delete("recorded-1");
         assert_eq!(tablet.library.receive(computer.sent(&deleted("recorded-1")).unwrap()), Ok(taken(Vec::new())));
-        assert_eq!(tablet.library.names(), [deleted("recorded-1"), Name::Settings]);
+        assert_eq!(tablet.library.names(), [deleted("recorded-1"), Name::Settings, Name::Devices]);
         assert_eq!(tablet.library.receive(copy), Ok(taken(Vec::new())));
         assert_eq!((tablet.ids(), tablet.told().len()), (Vec::<String>::new(), AT_LAUNCH));
     }
@@ -589,7 +622,8 @@ mod tests {
         assert_eq!(phone.library.receive(chosen), Err(LibraryError::Unreadable));
         assert_eq!(fs::read(phone.path("settings")).unwrap(), newer);
         let told = phone.told().len();
-        assert_eq!(phone.library.names().last(), Some(&Name::Settings));
+        let names = phone.library.names();
+        assert_eq!(names[names.len() - 2..], [Name::Settings, Name::Devices], "the settings are still listed");
         assert_eq!(phone.told().len(), told);
     }
 
@@ -688,7 +722,7 @@ mod tests {
         let phone = phone.relaunched();
         assert_eq!(phone.ids(), ["recorded-2"]);
         assert!(!phone.path("recorded-1.notitia").exists());
-        assert_eq!(phone.library.names(), [named("recorded-2"), deleted("recorded-1"), Name::Settings]);
+        assert_eq!(phone.library.names(), [named("recorded-2"), deleted("recorded-1"), Name::Settings, Name::Devices]);
         assert_eq!(phone.sent(&deleted("recorded-1")), Some(Document::Deleted { meeting: id("recorded-1"), trace }));
     }
 }

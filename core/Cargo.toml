@@ -5,13 +5,17 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The cipher of what the core keeps, with getrandom, hkdf, sha2 and zeroize: only src/secret.rs knows the five, but for
-# sha2, which engine/known.rs also uses to check a model.
+# The cipher of what the core keeps, with getrandom, hkdf, sha2 and zeroize: only the files of src/secret/ know the five
+# (secret.rs seals, secret/noise.rs opens a channel), but for sha2, which engine/known.rs also uses to check a model, and
+# zeroize, which the files of the keys of the link wipe their text with.
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 getrandom = "0.4.3"
 hkdf = "0.13.0"
 # Exact: a port of libopus that is not 1.0 yet, measured at this version (docs/adr/0005-audio.md).
 opus-rs = "=0.1.42"
+# The handshake and the channel between two devices (docs/adr/0020-lien-entre-appareils.md), with only the crates the core
+# already has: src/secret/noise.rs alone knows it.
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # raw_value: the version of a file is read before the meeting it wraps is.
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -76,9 +80,9 @@ dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
 
-# Opus and the cipher of the audio are optimised even in debug: the tests of the core, and those of Kotlin through
-# the bridge built for the host, encode, seal and decode real sound, several times slower without it. The code of the
-# core itself stays in debug.
+# Opus, the cipher of the audio and the curve of the link are optimised even in debug: the tests of the core, and those
+# of Kotlin through the bridge built for the host, encode, seal and decode real sound and open hundreds of connections,
+# several times slower without it. The code of the core itself stays in debug.
 [profile.dev.package.opus-rs]
 opt-level = 3
 
@@ -86,4 +90,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.poly1305]
+opt-level = 3
+
+[profile.dev.package.curve25519-dalek]
 opt-level = 3

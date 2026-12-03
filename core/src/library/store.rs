@@ -5,13 +5,17 @@ use std::path::{Path, PathBuf};
 
 use time::UtcDateTime;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+use super::devices::{self, Devices};
+use super::identity;
 use super::index::{Index, Stat};
 use super::sealed::{self, Kind};
 use super::settings::{self, Settings};
-use crate::format;
+use crate::format::{self, versioned};
 use crate::meeting::{Meeting, MeetingId, Trace};
 use crate::secret::Key;
+use crate::secret::noise::Identity;
 
 // The names the Kotlin app gave: the core takes over the folder of a phone as it stands.
 const EXTENSION: &str = ".notitia";
@@ -22,6 +26,9 @@ const TRACE: &str = ".deleted";
 const DEVICE: &str = "device";
 const INDEX: &str = "index";
 const SETTINGS: &str = "settings";
+// The key pair of this device, and the devices it is linked to (docs/adr/0020-lien-entre-appareils.md).
+const LINK: &str = "link";
+const DEVICES: &str = "devices";
 // The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
 const CALL: &str = "call";
 // Locked by the one session that keeps the meetings of the folder (Library::open_at), tried for half a second.
@@ -35,6 +42,37 @@ pub(super) struct Store {
     directory: PathBuf,
     // The key of the app. Without one nothing that holds a meeting is written: none ever reaches the disk in clear.
     key: Option<Key>,
+}
+
+// What the bytes of a small sealed file say, once opened.
+pub(super) enum Decoded<T> {
+    Read(T),
+    Damaged,
+    // A newer app wrote it.
+    Foreign,
+}
+
+impl<T> Decoded<T> {
+    // What the bytes say of themselves: a newer version's, or of ours and then read by `read`, or damaged. The one rule
+    // of every small file of the link.
+    pub(super) fn of(bytes: &[u8], version: u32, read: impl FnOnce(&[u8]) -> Option<T>) -> Self {
+        match versioned::version(bytes) {
+            Some(found) if found > version => Self::Foreign,
+            Some(found) if found == version => read(bytes).map_or(Self::Damaged, Self::Read),
+            _ => Self::Damaged,
+        }
+    }
+}
+
+// What a small sealed file of the link is, as the folder holds it.
+pub(super) enum Found<T> {
+    Absent,
+    Read(T),
+    // Does not open or does not read: sealed by a key that was lost, or damaged, or not a seal at all. It is replaced.
+    Lost,
+    // A newer app's seal, or JSON of a newer version: never written over, and nothing is linked until the app is
+    // updated.
+    Foreign,
 }
 
 // What the folder holds, as a launch finds it.
@@ -118,6 +156,23 @@ impl Store {
     pub fn keep_settings(&self, settings: &Settings) -> io::Result<()> {
         let bytes = settings::encode(settings).ok_or(io::ErrorKind::InvalidData)?;
         self.write_file(SETTINGS, &bytes)
+    }
+
+    // The key pair of this device: an error without the key of the app, which seals it.
+    pub fn link(&self) -> io::Result<Found<Identity>> {
+        self.found(LINK, Kind::Link, identity::decode)
+    }
+
+    pub fn keep_link(&self, identity: &Identity) -> io::Result<()> {
+        self.write_sealed(LINK, Kind::Link, &identity::encode(identity))
+    }
+
+    pub fn devices(&self) -> io::Result<Found<Devices>> {
+        self.found(DEVICES, Kind::Devices, devices::decode)
+    }
+
+    pub fn keep_devices(&self, devices: &Devices) -> io::Result<()> {
+        self.write_sealed(DEVICES, Kind::Devices, &devices::encode(devices).ok_or(io::ErrorKind::InvalidData)?)
     }
 
     // None when there is no file, or it cannot be read: the guard then starts afresh.
@@ -314,6 +369,27 @@ impl Store {
         let json = if sealed { self.unsealed(Kind::Meeting(id), &file)? } else { file };
         let meeting = format::decode(&json).map_err(|_| io::ErrorKind::InvalidData)?;
         Ok((meeting, sealed))
+    }
+
+    // The key is looked for before the file is read: the system says `PermissionDenied` too when it refuses to read
+    // it, and a file that cannot be read now is not one that is not there.
+    fn found<T>(&self, name: &str, kind: Kind, decode: impl FnOnce(&[u8]) -> Decoded<T>) -> io::Result<Found<T>> {
+        let key = self.key.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
+        let file = match self.read_file(name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Absent),
+            Err(error) => return Err(error),
+        };
+        Ok(match sealed::open(key, kind, &file) {
+            // What is read is wiped when it is dropped: a private key is in it.
+            Ok(json) => match decode(&Zeroizing::new(json)) {
+                Decoded::Read(read) => Found::Read(read),
+                Decoded::Damaged => Found::Lost,
+                Decoded::Foreign => Found::Foreign,
+            },
+            Err(_) if sealed::newer(kind, &file) => Found::Foreign,
+            Err(_) => Found::Lost,
+        })
     }
 
     fn unsealed(&self, kind: Kind, file: &[u8]) -> io::Result<Vec<u8>> {

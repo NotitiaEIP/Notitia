@@ -7,7 +7,10 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 // What the core keeps is sealed here, and this is the only file that knows which libraries do it: XChaCha20-Poly1305
-// under a key drawn by HKDF-SHA256, both standard, so another library opens what this one sealed.
+// under a key drawn by HKDF-SHA256, both standard, so another library opens what this one sealed. The channel between
+// two devices has its own file, noise.rs, and the only one to know `snow`: each library of this module is known by one
+// file.
+pub(crate) mod noise;
 
 pub const KEY_BYTES: usize = 32;
 pub(crate) const SALT_BYTES: usize = 32;

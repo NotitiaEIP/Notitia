@@ -9,6 +9,8 @@ pub mod format;
 pub mod library;
 pub mod meeting;
 pub mod minutes;
+#[cfg_attr(not(test), expect(dead_code, reason = "the link opens its connections through it from T-124 on"))]
+mod opening;
 pub mod pipeline;
 pub mod recorder;
 pub mod secret;
