@@ -22,6 +22,8 @@ pub(crate) mod key {
     pub(crate) const DUE: &str = "due";
     // Of the settings.
     pub(crate) const KEEP_AUDIO: &str = "keepAudio";
+    // Of a linked device: the name its owner gave it.
+    pub(crate) const NAME: &str = "name";
 
     // Where the values of the actions are named, in a conflict or a trace: `actions/<id>/done`.
     pub(crate) const ACTIONS: &str = "actions/";

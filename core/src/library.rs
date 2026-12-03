@@ -1,6 +1,9 @@
+pub(crate) mod devices;
+mod identity;
 mod index;
 #[cfg_attr(not(test), expect(dead_code, reason = "the link sends and receives through it from T-124 on"))]
 pub(crate) mod link;
+pub(crate) mod pairing;
 mod sealed;
 mod settings;
 mod store;
@@ -19,6 +22,7 @@ use crate::meeting::{
     self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
 use crate::secret::Key;
+use pairing::{Invitation, Known, Own};
 pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
@@ -132,6 +136,12 @@ pub struct Library {
     // Held from a choice to its file and its event, so two choices are written and told in the order they are made.
     // Never with another lock.
     settings: Mutex<Chosen>,
+    // The key pair of this device, drawn at its first pairing: under its own lock, never with another.
+    identity: Mutex<Own>,
+    // "My devices", shared by the devices that are linked. Same.
+    devices: Mutex<Known>,
+    // The QR being shown. Same.
+    invitation: Mutex<Option<Invitation>>,
 }
 
 impl Library {
@@ -162,9 +172,11 @@ impl Library {
         stored.iter_mut().for_each(|meeting| meeting.claimed(&device));
         // A file this app cannot read is not rewritten until the user chooses: a newer app may have written it.
         let settings = store.settings().unwrap_or_default();
+        let known = Known::read(store.devices());
         // From where the files say the clock was: nothing else is kept of it, so a launch never sets it back.
         let stamper = Stamper::new(device);
-        stamper.saw(stored.iter().flat_map(Meeting::ticks).chain(settings.marks.ticks()), now);
+        let ticks = stored.iter().flat_map(Meeting::ticks).chain(settings.marks.ticks()).chain(known.devices.ticks());
+        stamper.saw(ticks, now);
         // A recording the app did not live to stop lasts as long as its audio, when it is its own: the audio of a copy
         // is partly received, and says nothing of how long it lasted. Only an audio whose size tells another length
         // than its meeting's is opened: a launch deciphers none of three hundred meetings whose minutes wait for a
@@ -214,6 +226,9 @@ impl Library {
             behind: Mutex::new(behind),
             meetings: Mutex::new(meetings),
             settings: Mutex::new(Chosen { settings, unwritten: false }),
+            identity: Mutex::new(Own::Unread),
+            devices: Mutex::new(known),
+            invitation: Mutex::new(None),
         };
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
@@ -430,6 +445,11 @@ impl Library {
     // Without it nothing is recorded: no audio reaches the disk in clear.
     pub(crate) fn has_key(&self) -> bool {
         self.store.key().is_some()
+    }
+
+    // Which device this is, as the meetings it records say.
+    pub(crate) fn device(&self) -> &str {
+        self.stamper.device()
     }
 
     // A recording is dated by the clock its changes are.

@@ -182,6 +182,7 @@ impl Session {
             }
             Request::Meetings(Change::Tidy) => {
                 self.library.keep_settings();
+                self.library.keep_devices();
                 self.tidy();
             }
             Request::Meetings(change) => {

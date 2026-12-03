@@ -176,7 +176,7 @@ impl Linked {
         let known = match &document {
             Document::Meeting(copy) => carried(&self.known[&copy.id], &minutes(copy)),
             Document::Deleted { meeting, trace } => carried(&self.traced[meeting], &trace.minutes_written()),
-            Document::Settings(_) => BTreeSet::new(),
+            Document::Settings(_) | Document::Devices(_) => BTreeSet::new(),
         };
         let audio = matches!(&document, Document::Meeting(copy) if self.has_audio(&copy.id));
         Some(Sent { to, document, known, audio })
@@ -208,7 +208,7 @@ impl Linked {
                 }
                 self.traced.entry(meeting.clone()).or_default().extend(known);
             }
-            Document::Settings(_) => {
+            Document::Settings(_) | Document::Devices(_) => {
                 self.take(sent);
             }
         }

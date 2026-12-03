@@ -15,6 +15,10 @@ pub(super) enum Kind<'a> {
     // What a deletion leaves of a meeting (src/meeting/trace.rs): stamps and names, sealed all the same, as the meeting
     // was.
     Deleted(&'a MeetingId),
+    // The key pair of this device (src/library/identity.rs): the private half, sealed by the key of the app.
+    Link,
+    // Which devices are linked and which are forgotten (src/library/devices.rs): it holds their names and their keys.
+    Devices,
 }
 
 impl Kind<'_> {
@@ -24,6 +28,8 @@ impl Kind<'_> {
             Kind::Meeting(_) => b"NTTMEET1",
             Kind::Index => b"NTTINDX1",
             Kind::Deleted(_) => b"NTTDELE1",
+            Kind::Link => b"NTTLINK1",
+            Kind::Devices => b"NTTDEVS1",
         }
     }
 
@@ -33,6 +39,8 @@ impl Kind<'_> {
             Kind::Meeting(_) => "notitia meeting 1",
             Kind::Index => "notitia index 1",
             Kind::Deleted(_) => "notitia deleted 1",
+            Kind::Link => "notitia link 1",
+            Kind::Devices => "notitia devices 1",
         }
     }
 
@@ -41,7 +49,7 @@ impl Kind<'_> {
     fn about(self, header: &[u8]) -> Vec<u8> {
         match self {
             Kind::Meeting(id) | Kind::Deleted(id) => [header, id.as_str().as_bytes()].concat(),
-            Kind::Index => header.to_vec(),
+            Kind::Index | Kind::Link | Kind::Devices => header.to_vec(),
         }
     }
 }
@@ -62,6 +70,18 @@ pub(super) fn open(key: &Key, kind: Kind, file: &[u8]) -> Result<Vec<u8>, Secret
         return Err(SecretError::Forged);
     }
     key.derive(kind.purpose(), salt)?.open(&kind.about(header), sealed)
+}
+
+// Whether a file carries a newer seal of this kind: its mark, with a version above this app's. One a newer app wrote
+// is never written over. Anything else that does not open, a key lost, bytes damaged, a file that is no seal at all,
+// is replaced: the link would otherwise be locked for good by a file of three bytes.
+pub(super) fn newer(kind: Kind, file: &[u8]) -> bool {
+    let mark = kind.mark();
+    let (name, version) = mark.split_at(MARK_BYTES - 1);
+    file.len() > MARK_BYTES
+        && file.starts_with(name)
+        && file[MARK_BYTES - 1] > version[0]
+        && file[MARK_BYTES - 1].is_ascii_digit()
 }
 
 // Written before the files were sealed: the JSON of a meeting opens an object, and no mark begins with a brace.
@@ -85,6 +105,12 @@ mod tests {
     // app, or every meeting it deleted would come back from a linked device.
     const TRACE: &[u8] = include_bytes!("../../tests/fixtures/trace-sealed-v1.deleted");
     const TRACE_V1: &[u8] = include_bytes!("../../tests/fixtures/trace-v1.json");
+    // link-v1.json and devices-v1.json, sealed once by key(1) and never written again: the key pair of a device and
+    // its list of devices, opened by any later app, or every device would have to be linked again.
+    const LINK: &[u8] = include_bytes!("../../tests/fixtures/link-sealed-v1.key");
+    const LINK_V1: &[u8] = include_bytes!("../../tests/fixtures/link-v1.json");
+    const DEVICES: &[u8] = include_bytes!("../../tests/fixtures/devices-sealed-v1");
+    const DEVICES_V1: &[u8] = include_bytes!("../../tests/fixtures/devices-v1.json");
     const CLEAR: &[u8] = b"{\"made up\":\"for the tests\"}";
 
     fn meeting(named: &MeetingId) -> Kind<'_> {
@@ -111,7 +137,7 @@ mod tests {
     #[test]
     fn what_is_sealed_opens_with_its_key_as_its_kind_and_under_its_name() {
         let recorded = id("recorded-1");
-        for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded)] {
+        for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded), Kind::Link, Kind::Devices] {
             let sealed = seal(&key(1), kind, CLEAR).unwrap();
             assert_eq!(open(&key(1), kind, &sealed).unwrap(), CLEAR);
             assert!(!sealed.windows(CLEAR.len()).any(|window| window == CLEAR));
@@ -170,5 +196,42 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn the_witnesses_of_the_link_open_as_they_were_sealed() {
+        assert_eq!(open(&key(1), Kind::Link, LINK).unwrap(), LINK_V1);
+        assert_eq!(open(&key(1), Kind::Devices, DEVICES).unwrap(), DEVICES_V1);
+        assert_eq!((&LINK[..MARK_BYTES], &DEVICES[..MARK_BYTES]), (b"NTTLINK1".as_slice(), b"NTTDEVS1".as_slice()));
+        // What seals one opens neither the other nor a meeting, an index or a trace, whatever the key.
+        let recorded = id("recorded-1");
+        assert_eq!(open(&key(1), Kind::Devices, LINK), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Link, DEVICES), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), meeting(&recorded), LINK), Err(SecretError::Forged));
+        assert_eq!(open(&key(2), Kind::Link, LINK), Err(SecretError::Forged));
+    }
+
+    #[test]
+    fn a_seal_is_told_newer_by_its_mark_alone() {
+        for (kind, newer) in [(Kind::Link, b"NTTLINK2"), (Kind::Devices, b"NTTDEVS2"), (Kind::Link, b"NTTLINK9")] {
+            assert!(super::newer(kind, &[newer.as_slice(), &[0; 40]].concat()));
+        }
+        let ours = [LINK, DEVICES, WITNESS, b"NTTLINK1".as_slice()];
+        for not in [
+            b"".as_slice(),
+            b"NTTLINK",
+            b"NTTLINK2",
+            b"NTTLINK0",
+            b"NTTLINKx",
+            b"NTTDEVS2xx",
+            b"abcdefghijkl",
+            b"{\"version\":2}",
+        ] {
+            assert!(!super::newer(Kind::Link, not), "{not:?}");
+        }
+        for file in ours {
+            assert!(!super::newer(Kind::Link, file) && !super::newer(Kind::Devices, file));
+        }
+        assert!(!super::newer(Kind::Link, b"NTTDEVS2xxxx"), "the mark of another kind is not this kind's");
     }
 }

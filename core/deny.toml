@@ -32,7 +32,7 @@ multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
-skip = [{ crate = "syn:2", reason = "the macros of UniFFI: they run when the bridge is built, and ship in no app" }]
+skip = [{ crate = "syn:2", reason = "the macros of UniFFI and the derive of curve25519-dalek: they run when the crate is built, and ship in no app" }]
 deny = [
     # Nothing leaves the device (product rule 1), and the core has no async runtime: no socket, no event loop, no
     # HTTP, no TLS. The link between devices (E10) will bring its exception in a pull request of its own.

@@ -16,6 +16,12 @@ struct File<T> {
     value: T,
 }
 
+// The version a file says it is, if it says one: a file of a newer version is told from a damaged one, which is
+// replaced, where a newer one is never written over.
+pub(crate) fn version(bytes: &[u8]) -> Option<u32> {
+    serde_json::from_slice(bytes).ok().map(|Read { version }| version)
+}
+
 // None for a file damaged or of another version: the version is read first, a newer file may give a field another
 // meaning.
 pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8], version: u32) -> Option<T> {
