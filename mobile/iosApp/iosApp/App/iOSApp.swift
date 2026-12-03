@@ -3,6 +3,8 @@ import Shared
 
 @main
 struct iOSApp: App {
+    @State private var store: PhoneStore
+
     // Before launch ends, so a touched reminder that starts the app opens its action.
     init() {
         #if DEBUG
@@ -17,11 +19,12 @@ struct iOSApp: App {
         }
         #endif
         NotificationRemindersKt.listenToReminders()
+        _store = State(initialValue: PhoneStore(phone: Phone(core: RustCore())))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView(store: store)
         }
     }
 }

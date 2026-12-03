@@ -14,7 +14,7 @@ private var notitia: Notitia? = null
 
 // Once per process, like the Android Application: SwiftUI may build the view controller again. Only the main
 // thread comes here.
-private fun notitia(core: NotitiaCore): Notitia = notitia ?: Notitia(
+internal fun notitia(core: NotitiaCore): Notitia = notitia ?: Notitia(
     core = core,
     meetingsDirectory = meetingsDirectory(),
     reminderScheduler = NotificationReminderScheduler(),
