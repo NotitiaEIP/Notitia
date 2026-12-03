@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use serde::{Deserialize, Serialize};
 use time::UtcDateTime;
 
-use crate::audio::{self, AudioError, FRAME_MS, FRAME_SAMPLES, FRAMES_PER_SECOND, Frame, SAMPLE_RATE};
+use crate::audio::{self, AudioError, FRAME_MS, FRAME_SAMPLES, FRAMES_PER_SECOND, Frame, MOST_TRACKS, SAMPLE_RATE};
 use crate::library::Library;
 use crate::meeting::{Change, MeetingId, instant};
 
@@ -316,10 +316,11 @@ impl Actor {
         if !self.library.has_key() {
             return self.set(State::Failed { problem: Problem::Storage });
         }
-        if tracks == 0 {
+        let tracks = usize::from(tracks);
+        // Each track is padded to the microphone's length: 255 of them would ask for gigabytes, past any unwinding.
+        if !(1..=MOST_TRACKS).contains(&tracks) {
             return self.set(State::Failed { problem: Problem::Unavailable });
         }
-        let tracks = usize::from(tracks);
         self.queue.bound.store(self.bytes_per_track * tracks, Ordering::Release);
         self.take = Some(Take::new(tracks, offset_minutes));
         let progress = Progress { meeting: None, started_at: self.library.now(), recorded_ms: 0 };
@@ -779,6 +780,18 @@ mod tests {
         desk.order(start());
         desk.hear(1_000);
         assert_eq!(desk.settled(), State::Failed { problem: Problem::Storage });
+        assert!(desk.files().is_empty());
+    }
+
+    #[test]
+    fn a_recording_of_no_track_or_of_too_many_is_refused() {
+        let desk = desk();
+        for tracks in [0, 3, u8::MAX] {
+            desk.order(Command::Start { tracks, offset_minutes: 0 });
+            desk.hear(1_000);
+            assert_eq!(desk.settled(), State::Failed { problem: Problem::Unavailable });
+            desk.order(Command::Dismiss);
+        }
         assert!(desk.files().is_empty());
     }
 

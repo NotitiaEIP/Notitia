@@ -7,6 +7,7 @@
 | Modifiée | Le 25 novembre 2026 par T-95 (#262) : la marge sous la fenêtre d'un moteur de texte est fixée, et une offre laisse au moins 1 024 jetons à l'invite |
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : Kotlin relit `engines.json`, le rappel `run` traverse Swift sur le simulateur |
 | Modifiée | Le 28 novembre 2026 par T-83 (#248) : le cœur fait tourner ses propres modèles, nommés dans l'offre par leur runtime et leur fichier, et l'événement `engines` dit ce qui est refusé ([ADR 0018](0018-modeles-du-coeur.md)) |
+| Modifiée | Le 3 décembre 2026 par T-134 (#342) : une fenêtre de texte de plus de 1 048 576 jetons est refusée (point 7) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-89 (#256) |
@@ -45,7 +46,7 @@ Les uns tournent dans l'app, les autres seront compilés dans le cœur. Le cœur
    - **L'offre** est un tableau JSON. Elle remplace la précédente, et une offre vide reprend tous les moteurs.
    - **L'objet `engines`** n'a qu'une méthode, `run(engine, request, sound)`. La demande et la réponse sont du JSON, et le son est en octets. Ajouter un moteur ne touche donc ni `RustCore.kt` ni `RustCore.swift`.
    - **Le fichier témoin** `core/tests/fixtures/bridge/engines.json` garde un exemple de chaque partie.
-7. **Une offre que le cœur devrait corriger est refusée en entier** (`Invalid`). C'est le cas d'un nom vide, trop long ou en double, d'un `longestMs` hors de 1 s à 10 min, ou d'une réponse de texte qui ne tient pas dans sa fenêtre. C'est une faute de l'app : les tests la montrent tout de suite, alors qu'une correction silencieuse cacherait un moteur changé.
+7. **Une offre que le cœur devrait corriger est refusée en entier** (`Invalid`). C'est le cas d'un nom vide, trop long ou en double, d'un `longestMs` hors de 1 s à 10 min, d'une réponse de texte qui ne tient pas dans sa fenêtre, ou d'une fenêtre de plus de 1 048 576 jetons (`LONGEST_CONTEXT`), dont les calculs déborderaient. C'est une faute de l'app : les tests la montrent tout de suite, alors qu'une correction silencieuse cacherait un moteur changé.
 8. **Ce que vaut la réponse d'un moteur prêté :**
    - **Une réponse illisible, ou d'une autre sorte que la demande**, donne `Failed`.
    - **Des segments qui sortent de la fenêtre** y sont ramenés et rangés : un Whisper qui déborde de quelques millisecondes ne perd aucun texte.
