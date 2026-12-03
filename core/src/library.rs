@@ -323,8 +323,9 @@ impl Library {
 
     // Each meeting `among` those whose audio is due is marked first, then its file deleted once `let_go` returns, when
     // nothing reads it any more. Killed in between, the next call finds it marked, its audio still there, and deletes
-    // it. A file that cannot be deleted stays marked, and the next call tries again. Without the key, nothing: the mark
-    // could not be written, and the next launch would find a meeting without its audio nor the day it went.
+    // it. A file that cannot be deleted stays marked, and the next call tries again. A mark the disk refused keeps the
+    // audio until its file is written, and so does the lack of a key: the next launch would otherwise find a meeting
+    // without its audio nor the day it went.
     fn erase_where(&self, among: impl Fn(&Meeting) -> bool, let_go: impl FnOnce()) -> bool {
         if !self.has_key() {
             return false;
@@ -351,9 +352,10 @@ impl Library {
             changed |= self.change(Change::Erased { meeting: id.clone() });
         }
         let_go();
-        // Held as a change holds it: no audio is made again in between.
-        let _changes = lock(&self.behind);
-        self.store.erase_audio(&erasing);
+        // Held as a change holds it: no audio is made again in between, and no file is written meanwhile.
+        let behind = lock(&self.behind);
+        let marked: Vec<MeetingId> = erasing.into_iter().filter(|id| !behind.contains(id)).collect();
+        self.store.erase_audio(&marked);
         changed
     }
 
@@ -1648,6 +1650,25 @@ mod tests {
             let_go.push((marked, has_audio(&phone, "recorded-1")));
         });
         assert_eq!(let_go, [(true, true)]);
+        assert!(!has_audio(&phone, "recorded-1"));
+    }
+
+    #[test]
+    fn an_audio_stays_until_its_mark_is_written() {
+        let phone = phone(&[aged("recorded-1")]);
+        with_audio(&phone, "recorded-1");
+        // A folder where the draft goes: the disk refuses the mark, whoever runs the tests.
+        fs::create_dir(phone.path("recorded-1.notitia.tmp")).unwrap();
+        assert!(tidy(&phone, None));
+        assert_eq!(phone.unsaved(), [id("recorded-1")]);
+        assert!(has_audio(&phone, "recorded-1"));
+        // Killed before the mark could be written: the launch finds the meeting unmarked, its audio beside it.
+        fs::remove_dir(phone.path("recorded-1.notitia.tmp")).unwrap();
+        let phone = phone.relaunched();
+        assert_eq!(phone.file("recorded-1"), Some(aged("recorded-1")));
+        assert!(has_audio(&phone, "recorded-1"));
+        assert!(tidy(&phone, None));
+        assert_eq!(phone.file("recorded-1").unwrap().audio_erased_at, Some(NOW));
         assert!(!has_audio(&phone, "recorded-1"));
     }
 
