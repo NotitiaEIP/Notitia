@@ -6,10 +6,13 @@ import { contact, home } from "../site";
 interface Props {
   title?: string;
   description?: string;
+  // Full-width bands, each with its own background and spacing, instead of one column.
+  bands?: boolean;
 }
 
 const {
   title,
+  bands = false,
   description = "Notitia enregistre vos réunions, les transcrit et en tire un compte rendu, sans que rien ne quitte votre téléphone.",
 } = Astro.props;
 const page = Astro.url.pathname.replace(/\/$/, "");
@@ -26,39 +29,43 @@ const onDownload = page.endsWith("/telecharger");
     <title>{title ? `${title} · Notitia` : "Notitia"}</title>
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f3f2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0a0f" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" href={`${home}favicon.png`} />
     <link rel="apple-touch-icon" href={`${home}apple-touch-icon.png`} />
   </head>
   <body>
     <a class="skip-link" href="#contenu">Aller au contenu</a>
-    <header class="wrap site-header">
-      <a class="brand" href={home}>
-        <img src={`${home}apple-touch-icon.png`} alt="" width="32" height="32" />
-        <span class="brand-name">Notitia</span>
-      </a>
-      <nav class="site-nav" aria-label="Principale">
-        <a class="nav-link" href={`${home}telecharger/`} aria-current={onDownload ? "page" : undefined}>Télécharger</a>
-        {
-          !onBeta && (
-            <a class="button compact" href={`${home}beta/`}>
-              Rejoindre la bêta
-            </a>
-          )
-        }
-      </nav>
+    <header class="site-header">
+      <div class="page site-bar">
+        <a class="brand" href={home}>
+          <img src={`${home}apple-touch-icon.png`} alt="" width="32" height="32" />
+          <span class="brand-name">Notitia</span>
+        </a>
+        <nav class="site-nav" aria-label="Principale">
+          <a class="nav-link" href={`${home}telecharger/`} aria-current={onDownload ? "page" : undefined}>Télécharger</a>
+          {
+            !onBeta && (
+              <a class="button compact" href={`${home}beta/`}>
+                Rejoindre la bêta
+              </a>
+            )
+          }
+        </nav>
+      </div>
     </header>
-    <main id="contenu" class="wrap">
+    <main id="contenu" class={bands ? "bands" : "wrap"}>
       <slot />
     </main>
-    <footer class="wrap site-footer">
-      <p>Notitia, un projet EIP d’Epitech Nice, promotion 2028.</p>
-      <nav aria-label="Informations">
-        <a href={`${home}confidentialite/`}>Confidentialité</a>
-        <a href={`${home}confidentialite/#mentions-legales`}>Mentions légales</a>
-        <a href={`mailto:${contact}`}>Nous écrire</a>
-      </nav>
+    <footer class="site-footer">
+      <div class="page">
+        <p>Notitia, un projet EIP d’Epitech Nice, promotion 2028.</p>
+        <nav aria-label="Informations">
+          <a href={`${home}confidentialite/`}>Confidentialité</a>
+          <a href={`${home}confidentialite/#mentions-legales`}>Mentions légales</a>
+          <a href={`mailto:${contact}`}>Nous écrire</a>
+        </nav>
+      </div>
     </footer>
   </body>
 </html>
