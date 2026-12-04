@@ -1,0 +1,59 @@
+---
+import type { ImageMetadata } from "astro";
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  alt: string;
+  caption: string;
+}
+
+const { light, dark, alt, caption } = Astro.props;
+---
+
+<!-- One link per theme, so the full size opens in the colors on screen; the hidden one is never loaded. -->
+<figure class="screen">
+  <a class="light" href={light.src}>
+    <img src={light.src} width={light.width / 2} height={light.height / 2} alt={alt} loading="lazy" decoding="async" />
+  </a>
+  <a class="dark" href={dark.src}>
+    <img src={dark.src} width={dark.width / 2} height={dark.height / 2} alt={alt} loading="lazy" decoding="async" />
+  </a>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  .screen {
+    display: grid;
+    gap: var(--space-m);
+    margin: 0;
+  }
+
+  .dark {
+    display: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .light {
+      display: none;
+    }
+
+    .dark {
+      display: block;
+    }
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-card);
+    box-shadow: var(--card-shadow);
+  }
+
+  figcaption {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+</style>
