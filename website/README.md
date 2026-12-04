@@ -29,9 +29,23 @@ Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro 
 | --- | --- |
 | `src/pages/` | Une page par fichier : `index.astro` est l'accueil, `404.astro` la page introuvable |
 | `src/layouts/Base.astro` | L'en-tête, le pied de page et les balises communes à toutes les pages |
+| `src/components/` | Les morceaux de page réutilisés, comme `Screen.astro` pour une capture de l'app |
 | `src/styles/` | Les variables de la charte (`tokens.css`) et les styles communs (`global.css`) |
 | `src/assets/fonts/` | La police, en WOFF2, et sa licence |
+| `src/assets/screens/` | Les captures de l'app, en clair et en sombre |
+| `scripts/screens.mjs` | Ce qui refait ces captures |
 | `public/` | Les fichiers servis tels quels : l'icône de l'onglet et celle de l'écran d'accueil |
+
+## Les captures de l'app
+
+Ce sont de vraies captures, pas des maquettes : l'app Windows et Linux, dans son mode démo, sur des réunions d'exemple. Pour les refaire quand l'app change :
+
+```
+cd desktop && npx vite
+cd website && npm run screens
+```
+
+Le script pilote Chrome sans fenêtre : il ouvre une réunion, puis les actions, en clair et en sombre, et remplace les fichiers de `src/assets/screens/`. Si Chrome n'est pas à sa place habituelle, donne son chemin dans `CHROME`.
 
 ## La mise en ligne
 
