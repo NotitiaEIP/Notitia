@@ -7,4 +7,6 @@ export default defineConfig({
   // On its own, the dev server may listen on IPv6 only, where a browser asking for 127.0.0.1 (or a VPN that cuts IPv6)
   // finds nothing.
   server: { host: "127.0.0.1", port: 4321 },
+  // The 3D of the home page is one large piece on purpose: Three.js, fetched only when the stage comes into view.
+  vite: { build: { chunkSizeWarningLimit: 700 } },
 });

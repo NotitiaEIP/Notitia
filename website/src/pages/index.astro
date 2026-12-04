@@ -1,11 +1,10 @@
 ---
 import Screen from "../components/Screen.astro";
+import Showcase from "../components/Showcase.astro";
 import Base from "../layouts/Base.astro";
 import { home } from "../site";
 import actionsDark from "../assets/screens/actions-sombre.webp";
 import actionsLight from "../assets/screens/actions-clair.webp";
-import minutesDark from "../assets/screens/compte-rendu-sombre.webp";
-import minutesLight from "../assets/screens/compte-rendu-clair.webp";
 ---
 
 <Base bands>
@@ -22,16 +21,10 @@ import minutesLight from "../assets/screens/compte-rendu-clair.webp";
         <a class="more" href={`${home}telecharger/`}>Télécharger <span aria-hidden="true">›</span></a>
       </div>
       <p class="note">La bêta arrive en février, sur Android et iPhone.</p>
-      <div class="hero-media">
-        <Screen
-          light={minutesLight}
-          dark={minutesDark}
-          alt="Le compte rendu d’une revue de sprint : un résumé, deux décisions et trois actions, chacune avec son responsable, son échéance et la phrase de la réunion d’où elle vient."
-          caption="Le compte rendu d’une réunion, et la phrase d’où vient chaque action."
-        />
-      </div>
     </div>
   </section>
+
+  <Showcase />
 
   <section class="band" aria-labelledby="bref">
     <div class="page chapter">
@@ -153,16 +146,6 @@ import minutesLight from "../assets/screens/compte-rendu-clair.webp";
   .note {
     color: var(--text-secondary);
     font: var(--callout);
-  }
-
-  /* The product comes right under its words, with nothing around it. */
-  .hero-media {
-    width: 100%;
-    margin-top: var(--space-xxl);
-  }
-
-  .hero-media :global(figcaption) {
-    text-align: center;
   }
 
   .statement {
