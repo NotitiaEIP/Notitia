@@ -4,6 +4,7 @@
 
   --background: #f3f2f7;
   --surface: #ffffff;
+  --track: #e5e3ea;
   --divider: #e5e3ea;
   --outline: #8a8895;
   --text: #121117;
@@ -24,6 +25,7 @@
   --callout: 400 0.9375rem / 1.375rem var(--font);
   --label: 600 1rem / 1.25rem var(--font);
   --label-small: 600 0.875rem / 1.125rem var(--font);
+  --badge: 600 0.8125rem / 1rem var(--font);
   --caption: 400 0.8125rem / 1.125rem var(--font);
   --font: "Schibsted Grotesk", system-ui, sans-serif;
 
@@ -52,6 +54,7 @@
   :root {
     --background: #0b0a0f;
     --surface: #1e1d25;
+    --track: #16151c;
     --divider: #2c2b36;
     --outline: #6f6d7a;
     --text: #f4f3f7;
