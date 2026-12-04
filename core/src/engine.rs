@@ -83,6 +83,10 @@ pub(crate) fn bounded(said: impl IntoIterator<Item = (u64, u64, String)>, end_ms
 // and a few lines of a transcript do not fit one call.
 pub const SHORTEST_PROMPT: usize = 1_024;
 
+// The largest window a text engine may say it has: past the models that run on a phone or a computer by far, and far
+// from the sums of `usize` that would overflow.
+pub const LONGEST_CONTEXT: usize = 1_048_576;
+
 pub trait TextEngine: Engine {
     fn window(&self) -> Window;
 

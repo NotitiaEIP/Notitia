@@ -264,7 +264,8 @@ pub mod testing {
 mod tests {
     use std::fs;
     use std::sync::Mutex;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     use serde_json::json;
     use tempfile::TempDir;
@@ -473,6 +474,48 @@ mod tests {
         pipeline.settled();
         assert_eq!((fake.loads.load(Ordering::SeqCst), fake.calls.load(Ordering::SeqCst)), (0, 0));
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0), "aside until the next launch");
+    }
+
+    #[test]
+    fn a_listener_that_panics_when_a_launch_refuses_a_model_does_not_end_the_pipeline() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        let path = model_file(folder.path(), "model.bin");
+        let model = key_of(&Session::new(&Fake::new()), &path);
+        for edge in [100, 200] {
+            died_during(&library, &hear_call(&model, "recorded-1", edge));
+            Guard::open(library.clone()).judge(Some(Cause::Crash));
+        }
+        // The third death, judged once the app says how it ended: the model is then refused, and the app told.
+        died_during(&library, &hear_call(&model, "recorded-1", 300));
+        drop(library);
+        let (_, library) = open(&folder);
+        let panicking = Arc::new(AtomicBool::new(false));
+        let session = Session::new(&Fake::new());
+        let (told, panics) = (session.told.clone(), panicking.clone());
+        let engines = Arc::new(Engines::new(Runtimes::of(vec![session.fake.clone()]), move |catalogue: &Catalogue| {
+            told.lock().unwrap().push(serde_json::to_value(catalogue).unwrap());
+            assert!(!panics.swap(false, Ordering::AcqRel), "a fault of the app's listener");
+        }));
+        let session = Session { engines, ..session };
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        session.offer(&path);
+        panicking.store(true, Ordering::Release);
+        pipeline.exited(Cause::Crash);
+        // Settled, or its thread gone: a dead thread would never settle. At most 30 s.
+        for _ in 0..3_000 {
+            assert!(!pipeline.thread.as_ref().unwrap().is_finished(), "the pipeline's thread ended");
+            let signal = lock(&pipeline.shared.signal);
+            if signal.idle == Some(signal.generation) {
+                break;
+            }
+            drop(signal);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!panicking.load(Ordering::Acquire), "told of the refusal");
+        assert_eq!(session.refused(), json!([{"name": "model", "why": "crashed"}]));
+        assert_eq!(transcript(&library, &meeting)[0].text.as_deref(), Some("Par la gateway."));
     }
 
     #[test]

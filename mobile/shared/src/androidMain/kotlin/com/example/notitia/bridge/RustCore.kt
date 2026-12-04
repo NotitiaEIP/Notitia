@@ -1,9 +1,11 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.core.Bridge
+import com.example.notitia.core.BridgeConnection
 import com.example.notitia.core.BridgeEngines
 import com.example.notitia.core.BridgeException
 import com.example.notitia.core.BridgeListener
+import com.example.notitia.core.ConnectionTurn
 import com.example.notitia.core.InternalException
 import com.example.notitia.core.uniffiEnsureInitialized
 
@@ -54,6 +56,16 @@ class RustCore : NotitiaCore {
         }.failure
     }
 
+    override fun invite(name: String, address: String): String? = opened { it.invite(name, address) }.value
+
+    override fun scanned(text: String): String? = opened { it.scanned(text) }.value
+
+    override fun dial(key: String): CoreConnection? = opened { RustConnection(it.dial(key)) }.value
+
+    override fun join(text: String, name: String): CoreConnection? = opened { RustConnection(it.join(text, name)) }.value
+
+    override fun answer(): CoreConnection? = opened { RustConnection(it.answer()) }.value
+
     private class Answer<T>(val value: T?, val failure: CoreFailure?)
 
     private inline fun <T> opened(ask: (Bridge) -> T): Answer<T> {
@@ -78,5 +90,19 @@ class RustCore : NotitiaCore {
         )
     } catch (_: InternalException) {
         Answer(null, CoreFailure.Broken)
+    }
+}
+
+// A connection as the shared code holds it. Any failure of a call, a panic of the core say, ends the connection as
+// broken: the app has nothing else to do with it.
+private class RustConnection(private val connection: BridgeConnection) : CoreConnection {
+    override fun receive(bytes: ByteArray) = turn { connection.receive(bytes) }
+
+    override fun closed() = turn { connection.closed() }
+
+    private inline fun turn(ask: () -> ConnectionTurn): CoreTurn = try {
+        ask().let { CoreTurn(it.send, it.more, it.end) }
+    } catch (_: Exception) {
+        brokenTurn()
     }
 }

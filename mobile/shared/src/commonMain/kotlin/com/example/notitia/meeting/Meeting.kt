@@ -23,7 +23,8 @@ data class Meeting(
     @SerialName("transcribedMs") @Serializable(Milliseconds::class) val transcribed: Duration? = null,
     // When its audio was erased, past the days it is kept: its lines and minutes stay. null while it is kept.
     val audioErasedAt: Instant? = null,
-    // When and where it last changed, so two devices can be reconciled later (E10).
+    // When and where it last changed, by the hour of that device. Two devices are reconciled from the marks of each
+    // value, which only the core reads (ADR 0020).
     val modifiedAt: Instant,
     val device: String,
     // null until the user names it: the list then shows the recording's date.

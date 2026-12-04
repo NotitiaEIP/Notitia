@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 27 novembre 2026, acceptée à la fusion de sa PR. Points 1 à 3 remplacés en partie par l'[ADR 0016](0016-reglages-du-coeur.md) le 27 novembre 2026 : l'utilisateur choisit combien de temps l'audio reste, 30 jours au plus, et le `tidy` passe toutes les heures |
+| Modifiée | Le 3 décembre 2026 par T-133 (#337) : seul l'appareil qui a enregistré une réunion marque son audio effacé, et un audio effacé ailleurs ou vieux de 30 jours est supprimé de chaque appareil ([ADR 0020](0020-lien-entre-appareils.md), règle 15) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-97 (#266), la partie cœur de US-82 (#38) |
