@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Connection;
 use crate::actions::{Ask, Board};
 use crate::audio::{self, AudioError};
 use crate::engine::compiled::Runtimes;
@@ -11,10 +12,12 @@ use crate::engine::{Catalogue, Engines};
 use crate::library::link::{Document, Received};
 use crate::library::{self, Choice, Library, LibraryError};
 use crate::meeting::{Change, Meeting, MeetingId};
+use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
 use crate::pipeline::guard::Cause;
 use crate::recorder::{Command, Recorder, State};
 use crate::secret::Key;
+use crate::secret::noise::PublicKey;
 
 // The core as a whole: what the bridge of the phones and the computer's app call, the same functions for both.
 
@@ -31,6 +34,8 @@ pub enum Request {
     Board(Ask),
     // How the app's previous process ended, said once at launch, before the engines are offered.
     Exited(Cause),
+    // The user forgets a linked device: for good, on every device after the next synchronisation.
+    ForgetDevice(PublicKey),
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -41,6 +46,7 @@ enum Asked {
     Settings(Choice),
     Board(Ask),
     Exited { cause: Cause },
+    ForgetDevice { key: PublicKey },
 }
 
 impl Request {
@@ -54,14 +60,15 @@ impl Request {
                 Asked::Settings(choice) => Request::Settings(choice),
                 Asked::Board(ask) => Request::Board(ask),
                 Asked::Exited { cause } => Request::Exited(cause),
+                Asked::ForgetDevice { key } => Request::ForgetDevice(key),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
     }
 }
 
-// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json, recorder.json and
-// board.json hold one of each kind, which every app reads in its own tests.
+// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json, recorder.json, board.json
+// and devices.json hold one of each kind, which every app reads in its own tests.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event<'a> {
@@ -120,7 +127,7 @@ impl Session {
 
     // The days a test lives through, in a few lines.
     #[cfg(test)]
-    fn open_at(
+    pub(crate) fn open_at(
         directory: &std::path::Path,
         key: Key,
         listener: Arc<dyn Listener>,
@@ -156,6 +163,43 @@ impl Session {
         let recorder = Recorder::spawn(library.clone(), tell).map_err(|_| LibraryError::Unreadable)?;
         engines.retell();
         Ok(Self { pipeline, recorder, library, engines, listener })
+    }
+
+    // The QR to show for a device to link to this one, as `name`, which will connect to `address`: where this device
+    // listens, which the app says and uses. None when nothing can be linked now.
+    pub fn invite(&self, name: &str, address: &str) -> Option<String> {
+        Opening::invite(&self.library, name, address)
+    }
+
+    // Where to connect, from the text of a QR: None for a text that is none.
+    pub fn scanned(text: &str) -> Option<String> {
+        Scanned::read(text).map(|scanned| scanned.address().to_owned())
+    }
+
+    // To a device that is linked, by its key: None for a text that is no key. A key that is not known, or forgotten, is
+    // told by the first turn of the connection.
+    pub fn dial(self: &Arc<Self>, key: &str) -> Option<Connection> {
+        Some(Connection::dial(self, PublicKey::parse(key)?))
+    }
+
+    // To the device of the QR just scanned, as `name`: None for a text that is no QR.
+    pub fn join(self: &Arc<Self>, text: &str, name: &str) -> Option<Connection> {
+        Some(Connection::join(self, &Scanned::read(text)?, name))
+    }
+
+    // For a device that connects: the connection that listens, which says nothing until it is spoken to.
+    pub fn answer(self: &Arc<Self>) -> Connection {
+        Connection::answer(self)
+    }
+
+    // The meetings, for what the link reads of them and writes to them.
+    pub(crate) fn library(&self) -> &Arc<Library> {
+        &self.library
+    }
+
+    // The meeting being recorded, whose audio and document are not the link's until it stops.
+    pub(crate) fn holding(&self) -> Option<MeetingId> {
+        self.recorder.holding()
     }
 
     // The engines of the app and the models it hands the core, in place of those it offered before.
@@ -198,6 +242,10 @@ impl Session {
                 }
             }
             Request::Exited(cause) => self.pipeline.exited(cause),
+            // Told as an event, to the app that asked and to the others.
+            Request::ForgetDevice(key) => {
+                self.library.forget_linked(key);
+            }
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             Request::Board(ask) => {
                 let board = self.library.view(|meetings| Board::of(meetings, &ask));
@@ -209,7 +257,6 @@ impl Session {
     // What a linked device sent, once the link has read it: merged with what this device holds, then written, the app
     // told as for a change made here. What was lost for it is said back, for the link to tell (US-103). Only the
     // device that recorded a meeting hears it: a meeting recorded elsewhere wakes no pipeline (T-133).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the link hands the session what it receives from T-124 on"))]
     pub(crate) fn receive(&self, document: Document) -> Result<Received, LibraryError> {
         if let Document::Deleted { meeting, .. } = &document
             && self.library.keeps(meeting)
@@ -279,6 +326,7 @@ mod tests {
     use crate::engine::compiled::Runtimes;
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
+    use crate::library::Linked;
     use crate::library::link::Name;
     use crate::meeting::Trace;
     use crate::meeting::stamps::{mark, marks, stamp};
@@ -294,6 +342,7 @@ mod tests {
     const RECORDER: &str = include_str!("../tests/fixtures/bridge/recorder.json");
     const CHANGES: &str = include_str!("../tests/fixtures/bridge/changes.json");
     const ENGINES: &str = include_str!("../tests/fixtures/bridge/engines.json");
+    const DEVICES: &str = include_str!("../tests/fixtures/bridge/devices.json");
     const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
     const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
@@ -376,13 +425,37 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_are_told_and_forgotten_as_the_apps_read_them() {
+        let fixture: Value = serde_json::from_str(DEVICES).unwrap();
+        let linked =
+            |key: &str, device: &str, name: &str| Linked { key: key.into(), device: device.into(), name: name.into() };
+        let told = library::Event::Devices {
+            devices: vec![
+                linked(
+                    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+                    "computer-1",
+                    "Ordinateur de Clément",
+                ),
+                linked("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
+            ],
+        };
+        assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
+        assert_eq!(serde_json::to_value(library::Event::Devices { devices: Vec::new() }).unwrap(), fixture["none"]);
+        let key = PublicKey::parse(fixture["forget"]["key"].as_str().unwrap()).unwrap();
+        assert_eq!(Request::read(&fixture["forget"].to_string()), Some(Request::ForgetDevice(key)));
+        // A key that is not one is a fault of the app, and so is any other type of change with its key.
+        assert_eq!(Request::read(r#"{"type":"forgetDevice","key":"abc"}"#), None);
+        assert_eq!(Request::read(r#"{"type":"forgetDevice"}"#), None);
+    }
+
+    #[test]
     fn the_engines_are_told_once_the_meetings_are_listed_then_at_each_offer() {
         let fixture: Value = serde_json::from_str(ENGINES).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["listed", "settings", "engines"]);
-        assert_eq!(app.told()[2], fixture["events"][0]);
+        assert_eq!(kinds, ["listed", "settings", "devices", "engines"]);
+        assert_eq!(app.told()[3], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();

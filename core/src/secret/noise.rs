@@ -72,7 +72,7 @@ fn unhex<const N: usize>(text: &str) -> Option<Zeroizing<[u8; N]>> {
 /// The public key of a device: what a QR carries, what "My devices" lists, and what a channel is proven to talk to.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(test, derive(Debug))]
-pub(crate) struct PublicKey([u8; PUBLIC_BYTES]);
+pub struct PublicKey([u8; PUBLIC_BYTES]);
 
 impl PublicKey {
     // Lower case, 64 digits: what the files hold. A QR upper-cases it to stay in its dense mode.
@@ -266,12 +266,10 @@ impl Handshake {
 pub(crate) struct Channel {
     state: TransportState,
     closed: bool,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the link tells who a channel talks to from T-124 on"))]
     peer: PublicKey,
 }
 
 impl Channel {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the link tells who a channel talks to from T-124 on"))]
     pub fn peer(&self) -> PublicKey {
         self.peer
     }

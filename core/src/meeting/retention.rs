@@ -40,12 +40,16 @@ pub(crate) enum Due {
 }
 
 // Told by the time since the meeting began, which never overflows, as adding days to a date of the year 9999 would.
+pub(crate) fn aged(meeting: &Meeting, now: UtcDateTime) -> bool {
+    now - meeting.started_at >= Duration::days(KEPT_DAYS)
+}
+
 // Until heard, whatever that time: a clock set before the meeting does not keep an audio the user no longer wants.
 pub(crate) fn due(meeting: &Meeting, now: UtcDateTime, keep: KeepAudio) -> Option<Due> {
-    let age = now - meeting.started_at;
-    if age >= Duration::days(KEPT_DAYS) {
+    if aged(meeting, now) {
         return Some(Due::Aged);
     }
+    let age = now - meeting.started_at;
     let past = keep == KeepAudio::UntilHeard || age >= Duration::days(keep.days());
     (meeting.transcribed_ms.is_none() && past).then_some(Due::Heard)
 }

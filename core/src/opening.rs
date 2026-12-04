@@ -11,7 +11,7 @@ use crate::secret::SecretError;
 use crate::secret::noise::{Channel, Handshake, Identity, Mode, PublicKey, Secret};
 
 // How two devices open a connection (docs/adr/0020-lien-entre-appareils.md, rules 20 to 25), with no input nor output:
-// messages go in, messages come out, and the app carries them on a socket, each with its length (T-124).
+// messages go in, messages come out, and a connection carries them on a socket, each with its length (src/connection.rs).
 //
 // Five messages, the first four from one to the other in turn:
 //   0 opens → answers  the header, in clear: its mark, its version and its mode
@@ -31,10 +31,11 @@ const MOST_QR_CHARS: usize = 1_024;
 const MOST_ADDRESS_CHARS: usize = 255;
 const QR_MARK: &str = "NOTITIA1";
 
-// Why a connection did not open.
-#[derive(Clone, Copy, PartialEq, Eq)]
+// Why a connection did not open, or ended as it did: what an app is told, in these words.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Debug))]
-pub(crate) enum Refused {
+#[serde(rename_all = "camelCase")]
+pub enum Refused {
     // The other device speaks a newer version: this app is the one to update. Told before anything is encrypted.
     Newer,
     // It speaks an older one.
@@ -54,7 +55,7 @@ pub(crate) enum Refused {
 }
 
 pub(crate) enum End {
-    // Both sides proved their key: the channel goes on from here (T-124).
+    // Both sides proved their key: the channel goes on from here.
     Opened(Channel),
     Refused(Refused),
 }
@@ -86,6 +87,7 @@ impl Scanned {
         Some(Self { key: PublicKey::parse(key)?, secret: Secret::parse(secret)?, address: address_of(address)? })
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "the tests read the key a QR aims at"))]
     pub fn key(&self) -> PublicKey {
         self.key
     }

@@ -1,7 +1,11 @@
 use std::fmt;
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use notitia::{AudioError, Event, Key, Lender, LibraryError, Listener, MeetingId, Offer, Request, Session};
+use notitia::{
+    AudioError, BROKEN, Connection, Event, Key, Lender, LibraryError, Listener, MeetingId, Offer, Request, Session,
+    Turn,
+};
 
 // The core as the phones reach it, and the only crate that speaks to UniFFI: the computer calls the core without it.
 // Text goes in and text comes out, the JSON of requests, events and meetings; only the sound and the key of the app
@@ -9,7 +13,31 @@ use notitia::{AudioError, Event, Key, Lender, LibraryError, Listener, MeetingId,
 // hand and, for Swift, compiled by the CI alone.
 #[derive(uniffi::Object)]
 pub struct Bridge {
-    session: Session,
+    // Shared with the connections it makes: one that lives holds the folder, and opening the core again is Busy.
+    session: Arc<Session>,
+}
+
+// One connection to another device, on a thread of its own: bytes of the socket in, bytes to write out
+// (docs/adr/0020-lien-entre-appareils.md, rule 35). The app calls one function at a time on it.
+#[derive(uniffi::Object)]
+pub struct BridgeConnection {
+    // None once a call panicked: nothing of it can be trusted, and it must let go of the session.
+    connection: Mutex<Option<Connection>>,
+}
+
+// What the app does next: write `send`, then pull the rest while `more`, otherwise read its socket. `end` is the JSON
+// of how the connection ended, which also means: write `send`, shut the socket and let the connection go.
+#[derive(Default, uniffi::Record)]
+pub struct ConnectionTurn {
+    pub send: Vec<u8>,
+    pub more: bool,
+    pub end: Option<String>,
+}
+
+impl From<Turn> for ConnectionTurn {
+    fn from(turn: Turn) -> Self {
+        Self { send: turn.send, more: turn.more, end: turn.end.map(|over| over.json()) }
+    }
 }
 
 // Held by the app. Called on the thread that asked for a change, before its file is written, or on the recorder's or
@@ -102,7 +130,7 @@ impl Bridge {
         listener: Arc<dyn BridgeListener>,
     ) -> Result<Self, BridgeError> {
         let key = key.map(Key::take).transpose().map_err(|_| BridgeError::Invalid)?;
-        Ok(Self { session: Session::open(directory, key, Arc::new(Told(listener)))? })
+        Ok(Self { session: Arc::new(Session::open(directory, key, Arc::new(Told(listener)))?) })
     }
 
     // The whole meeting, lines included, as its file holds it.
@@ -129,12 +157,76 @@ impl Bridge {
         Ok(())
     }
 
+    // The linking returns a Result throughout, though the core fails only by saying nothing: UniFFI unwraps an
+    // infallible function in Swift, and a panic of the core, on the text of a QR from anybody, would end the iPhone app.
+    //
+    // The QR to show for a device to link to this one, which will connect to `address`: where this device listens.
+    // None when nothing can be linked now.
+    pub fn invite(&self, name: String, address: String) -> Result<Option<String>, BridgeError> {
+        Ok(self.session.invite(&name, &address))
+    }
+
+    // Where to connect, from the text of a QR: None for a text that is none.
+    pub fn scanned(&self, text: String) -> Result<Option<String>, BridgeError> {
+        Ok(Session::scanned(&text))
+    }
+
+    // To a device that is linked, by its key. A key that is not known or was forgotten is told by the first turn.
+    pub fn dial(&self, key: String) -> Result<Arc<BridgeConnection>, BridgeError> {
+        self.session.dial(&key).map(BridgeConnection::of).ok_or(BridgeError::Invalid)
+    }
+
+    // To the device of the QR just scanned, as `name`.
+    pub fn join(&self, text: String, name: String) -> Result<Arc<BridgeConnection>, BridgeError> {
+        self.session.join(&text, &name).map(BridgeConnection::of).ok_or(BridgeError::Invalid)
+    }
+
+    // For a device that connects: it says nothing until it is spoken to.
+    pub fn answer(&self) -> Result<Arc<BridgeConnection>, BridgeError> {
+        Ok(BridgeConnection::of(self.session.answer()))
+    }
+
     // As the microphone gives it, 16-bit little-endian at 16 kHz, ready to play: a minute at most per call.
     pub fn sound(&self, id: String, from_ms: u64, length_ms: u64) -> Result<Vec<u8>, BridgeError> {
         let samples = self.session.sound(&named(id)?, from_ms, length_ms)?;
         let mut pcm = Vec::with_capacity(samples.len() * 2);
         samples.iter().for_each(|sample| pcm.extend_from_slice(&sample.to_le_bytes()));
         Ok(pcm)
+    }
+}
+
+impl BridgeConnection {
+    fn of(connection: Connection) -> Arc<Self> {
+        Arc::new(Self { connection: Mutex::new(Some(connection)) })
+    }
+
+    // A panic of the core ends the connection in the same call, told broken, and lets the session go: the app drops it
+    // then, and makes no other call. If it does, it is told nothing more.
+    fn turned(&self, call: impl FnOnce(&mut Connection) -> Turn) -> ConnectionTurn {
+        let mut held = self.connection.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(connection) = held.as_mut() else { return ConnectionTurn::default() };
+        match panic::catch_unwind(AssertUnwindSafe(|| call(connection))) {
+            Ok(turn) => turn.into(),
+            Err(_) => {
+                *held = None;
+                ConnectionTurn { end: Some(BROKEN.to_owned()), ..ConnectionTurn::default() }
+            }
+        }
+    }
+}
+
+#[uniffi::export]
+impl BridgeConnection {
+    // The bytes the app read from its socket, whatever their number and wherever they are cut, or none to pull what is
+    // left to send, or, for the one who opens, to begin. A panic of the core reaches the app as an error, which it turns
+    // into a broken connection.
+    pub fn receive(&self, bytes: Vec<u8>) -> Result<ConnectionTurn, BridgeError> {
+        Ok(self.turned(|connection| connection.receive(&bytes)))
+    }
+
+    // The socket ended: the connection is told how far it went.
+    pub fn closed(&self) -> Result<ConnectionTurn, BridgeError> {
+        Ok(self.turned(Connection::closed))
     }
 }
 
@@ -261,7 +353,7 @@ mod tests {
         ] {
             assert_eq!(bridge.apply(text.into()), Err(BridgeError::Invalid));
         }
-        assert_eq!(app.told(), ["listed", "settings", "engines"]);
+        assert_eq!(app.told(), ["listed", "settings", "devices", "engines"]);
         let meeting = recorded(&bridge, &app, sound(1_000, 5_000.0, 440.0));
         fs::write(folder.path().join(format!("{meeting}.notitia")), "{\"version\":").unwrap();
         assert_eq!(bridge.meeting(meeting), Err(BridgeError::Unreadable));
@@ -284,7 +376,7 @@ mod tests {
         bridge.hear(0, sound(1_000, 5_000.0, 440.0));
         bridge.session.settled();
         assert_eq!(app.last("recorder"), json!({"type": "recorder", "state": "failed", "problem": "storage"}));
-        assert_eq!(app.told(), ["listed", "settings", "engines", "recorder"]);
+        assert_eq!(app.told(), ["listed", "settings", "devices", "engines", "recorder"]);
     }
 
     // The side of an app that lends an engine: it hears every window as the same sentence.
@@ -344,5 +436,120 @@ mod tests {
         bridge.session.settled();
         // A panic on the recorder's thread would have failed the recording.
         assert_ne!(app.last("recorder")["state"], "failed");
+    }
+
+    fn opened_by(byte: u8) -> (TempDir, Arc<App>, Bridge) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = Arc::new(App::default());
+        let bridge = Bridge::open(folder.path().to_str().unwrap().into(), Some(vec![byte; 32]), app.clone()).unwrap();
+        (folder, app, bridge)
+    }
+
+    // Two apps with one thread each, and a socket of memory between them: each writes what it was handed, pulls what is
+    // left, and reads a few bytes at a time otherwise. How each ended, as the app reads it.
+    fn between(opens: &BridgeConnection, answers: &BridgeConnection) -> [Value; 2] {
+        struct End<'a> {
+            connection: &'a BridgeConnection,
+            inbox: std::collections::VecDeque<u8>,
+            more: bool,
+            began: bool,
+            end: Option<Value>,
+        }
+        let end = |connection| End { connection, inbox: Default::default(), more: false, began: false, end: None };
+        let mut ends = [end(opens), end(answers)];
+        for _ in 0..100_000 {
+            if ends.iter().all(|end| end.end.is_some()) {
+                return ends.map(|end| end.end.unwrap());
+            }
+            for at in 0..2 {
+                let gone = ends[1 - at].end.is_some();
+                let me = &mut ends[at];
+                if me.end.is_some() {
+                    continue;
+                }
+                let turn = if me.inbox.is_empty() && gone {
+                    me.connection.closed()
+                } else if !me.began || me.more {
+                    me.began = true;
+                    me.connection.receive(Vec::new())
+                } else if me.inbox.is_empty() {
+                    continue;
+                } else {
+                    let bytes: Vec<u8> = me.inbox.drain(..me.inbox.len().min(1_000)).collect();
+                    me.connection.receive(bytes)
+                }
+                .unwrap();
+                me.more = turn.more;
+                me.end = turn.end.map(|end| serde_json::from_str(&end).unwrap());
+                if !gone {
+                    ends[1 - at].inbox.extend(turn.send);
+                }
+            }
+        }
+        panic!("the two apps wait for each other");
+    }
+
+    #[test]
+    fn two_apps_link_synchronise_and_forget_each_other_through_the_bridge() {
+        let (_one, computer_app, computer) = opened_by(1);
+        let (_two, phone_app, phone) = opened_by(2);
+        let qr = computer.invite("Ordinateur".into(), "192.168.1.20:4242".into()).unwrap().unwrap();
+        assert_eq!(phone.scanned(qr.clone()).unwrap().as_deref(), Some("192.168.1.20:4242"));
+        assert_eq!(phone.scanned("not a qr".into()), Ok(None));
+
+        let linked = between(&phone.join(qr, "Téléphone".into()).unwrap(), &computer.answer().unwrap());
+        assert!(linked.iter().all(|end| end["type"] == "synced"), "{linked:?}");
+        let phone_knows = phone_app.last("devices");
+        assert_eq!(phone_knows["devices"][0]["name"], "Ordinateur");
+        assert_eq!(computer_app.last("devices")["devices"][0]["name"], "Téléphone");
+
+        let key = phone_knows["devices"][0]["key"].as_str().unwrap().to_owned();
+        let again = between(&phone.dial(key).unwrap(), &computer.answer().unwrap());
+        assert_eq!(again.map(|end| end["type"].clone()), [json!("synced"), json!("synced")]);
+
+        let computer_key = computer_app.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
+        computer.apply(json!({"type": "forgetDevice", "key": computer_key}).to_string()).unwrap();
+        assert_eq!(computer_app.last("devices")["devices"], json!([]));
+        let key = phone_app.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
+        let refused = between(&phone.dial(key).unwrap(), &computer.answer().unwrap());
+        assert_eq!(refused[0], json!({"type": "refused", "why": "forgotten"}));
+    }
+
+    #[test]
+    fn what_cannot_be_dialled_is_an_error_and_a_connection_over_says_nothing_more() {
+        let (_folder, _app, bridge) = opened();
+        assert_eq!(bridge.dial("not a key".into()).err(), Some(BridgeError::Invalid));
+        assert_eq!(bridge.join("not a qr".into(), "Téléphone".into()).err(), Some(BridgeError::Invalid));
+        // A key that nobody linked is told by the first turn, never by an error.
+        let stranger = bridge.dial("7".repeat(64)).unwrap();
+        let first = stranger.receive(Vec::new()).unwrap();
+        assert_eq!(
+            first.end.as_deref().map(serde_json::from_str::<Value>).and_then(Result::ok),
+            Some(json!({"type": "refused", "why": "unknown"}))
+        );
+        assert!(first.send.is_empty() && !first.more);
+        let after = stranger.receive(vec![1, 2, 3]).unwrap();
+        assert!(after.end.is_none() && after.send.is_empty());
+        let nobody = bridge.answer().unwrap();
+        let cut = nobody.closed().unwrap();
+        assert_eq!(
+            cut.end.as_deref().map(serde_json::from_str::<Value>).and_then(Result::ok),
+            Some(json!({"type": "cut", "opened": false}))
+        );
+    }
+
+    // A panic of the core is an error of the app only if the app is told: the connection ends in the same call, and does
+    // not hold the folder until the garbage collector comes.
+    #[test]
+    fn a_connection_that_panicked_is_told_broken_at_once_and_lets_the_session_go() {
+        let (_folder, _app, bridge) = opened();
+        let connection = bridge.answer().unwrap();
+        assert_eq!(Arc::strong_count(&bridge.session), 2);
+        let turn = connection.turned(|_| panic!("a fault of the core"));
+        assert_eq!(turn.end.as_deref(), Some(BROKEN));
+        assert!(turn.send.is_empty() && !turn.more);
+        assert_eq!(Arc::strong_count(&bridge.session), 1, "no second call is needed to let go");
+        let after = connection.receive(vec![1]).unwrap();
+        assert!(after.end.is_none() && after.send.is_empty() && !after.more);
     }
 }

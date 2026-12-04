@@ -235,6 +235,11 @@ impl Reader {
         frames_in(self.seconds, self.last)
     }
 
+    // The seconds it holds, the last perhaps short: the place of the next one is after them.
+    pub fn seconds(&self) -> u64 {
+        self.seconds
+    }
+
     // Nothing past the last second kept: what a crash cut is never read as a sound.
     pub fn second(&mut self, second: u64) -> Result<Vec<Packet>, AudioError> {
         if second < self.seconds { self.shape.second(&mut self.file, second) } else { Ok(Vec::new()) }

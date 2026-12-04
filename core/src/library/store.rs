@@ -21,6 +21,9 @@ use crate::secret::noise::Identity;
 const EXTENSION: &str = ".notitia";
 const DRAFT: &str = ".tmp";
 const AUDIO: &str = ".audio";
+// The audio a linked device is sending, until all of it is there (docs/adr/0020-lien-entre-appareils.md, rule 31): taken
+// for a recording stopped there, a third device would copy it as whole.
+const PART: &str = ".audio.part";
 // What a deletion leaves of a meeting, under its name: never removed, or a linked device would bring it back.
 const TRACE: &str = ".deleted";
 const DEVICE: &str = "device";
@@ -228,7 +231,7 @@ impl Store {
         for name in &names {
             if name.ends_with(DRAFT) {
                 let _ = fs::remove_file(self.directory.join(name));
-            } else if name.ends_with(AUDIO) {
+            } else if name.ends_with(AUDIO) || name.ends_with(PART) {
                 audios.push(name.to_owned());
             } else if let Some(named) = name.strip_suffix(EXTENSION) {
                 // Read or not: a meeting a newer app wrote keeps its audio.
@@ -262,9 +265,11 @@ impl Store {
                 meetings.push(meeting);
             }
         }
-        // An audio whose meeting is gone: the app was killed between the two files of a deletion.
-        for audio in audios.iter().filter(|audio| !audio.strip_suffix(AUDIO).is_some_and(|named| files.contains(named)))
-        {
+        // An audio, or the part of one, whose meeting is gone: the app was killed between the two files of a deletion.
+        let attached = |audio: &String| {
+            audio.strip_suffix(AUDIO).or_else(|| audio.strip_suffix(PART)).is_some_and(|named| files.contains(named))
+        };
+        for audio in audios.iter().filter(|audio| !attached(audio)) {
             let _ = fs::remove_file(self.directory.join(audio));
         }
         let unchanged = !unusable && trusted == known.len() && trusted == index.len();
@@ -326,15 +331,48 @@ impl Store {
         self.directory.join(audio_of(id)).try_exists().unwrap_or(false)
     }
 
+    // The part of an audio a linked device is sending, opened to write: nothing but the link reads one. Only the one who
+    // begins it has it `made`: a part deleted since, with its meeting, is not made again by the next second.
+    pub fn part(&self, id: &MeetingId, made: bool) -> io::Result<File> {
+        let file = owned().read(true).write(true).create(made).open(self.directory.join(part_of(id)))?;
+        if made {
+            self.flush_folder();
+        }
+        Ok(file)
+    }
+
+    pub fn has_part(&self, id: &MeetingId) -> bool {
+        self.directory.join(part_of(id)).try_exists().unwrap_or(false)
+    }
+
+    // The part is now the audio: renamed, the one move that says it is whole, and no open file in the way (Windows
+    // refuses to rename one that is held).
+    pub fn settle_part(&self, id: &MeetingId) -> io::Result<()> {
+        fs::rename(self.directory.join(part_of(id)), self.directory.join(audio_of(id)))?;
+        self.flush_folder();
+        Ok(())
+    }
+
+    // A part that was never begun, or that is gone already, is no failure.
+    pub fn drop_part(&self, id: &MeetingId) {
+        if fs::remove_file(self.directory.join(part_of(id))).is_ok() {
+            self.flush_folder();
+        }
+    }
+
     // Whether the file of a meeting is there, read or not: a meeting a newer app wrote is never written over.
     pub fn has_file(&self, id: &MeetingId) -> bool {
         self.directory.join(file_of(id)).try_exists().unwrap_or(true)
     }
 
-    // An audio already gone is no failure. One that cannot be deleted stays: its meeting is marked erased, and the
-    // next tidy-up tries again.
+    // An audio already gone is no failure, and nor is the part of one a linked device was sending. One that cannot be
+    // deleted stays: its meeting is marked erased, and the next tidy-up tries again.
     pub fn erase_audio(&self, ids: &[MeetingId]) {
-        let erased = ids.iter().filter(|id| fs::remove_file(self.directory.join(audio_of(id))).is_ok()).count();
+        let erased = ids
+            .iter()
+            .flat_map(|id| [audio_of(id), part_of(id)])
+            .filter(|name| fs::remove_file(self.directory.join(name)).is_ok())
+            .count();
         if erased > 0 {
             self.flush_folder();
         }
@@ -344,7 +382,7 @@ impl Store {
     // before it, the app finds an audio without a meeting at its next launch, never a deleted meeting back.
     pub fn remove(&self, id: &MeetingId) -> io::Result<()> {
         let file = file_of(id);
-        for name in [draft_of(&file), file, audio_of(id)] {
+        for name in [draft_of(&file), file, part_of(id), audio_of(id)] {
             match fs::remove_file(self.directory.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
@@ -436,6 +474,10 @@ fn draft_of(name: &str) -> String {
 
 fn audio_of(id: &MeetingId) -> String {
     format!("{}{AUDIO}", id.as_str())
+}
+
+fn part_of(id: &MeetingId) -> String {
+    format!("{}{PART}", id.as_str())
 }
 
 // A new file is for its owner alone, as the folder is. Windows has no such mode: there the folder of the app sits in

@@ -1,7 +1,6 @@
 pub(crate) mod devices;
 mod identity;
 mod index;
-#[cfg_attr(not(test), expect(dead_code, reason = "the link sends and receives through it from T-124 on"))]
 pub(crate) mod link;
 pub(crate) mod pairing;
 mod sealed;
@@ -50,6 +49,18 @@ pub enum Event {
     Unsaved { meetings: Vec<MeetingId> },
     // Every choice of the user, as the core applies it: once the meetings are listed, and again at each change.
     Settings { keep_audio: KeepAudio },
+    // The devices linked to this one, "My devices" without this device: at launch, and when one is linked, renamed or
+    // forgotten. Empty while the list cannot be read: nobody is to be called then.
+    Devices { devices: Vec<Linked> },
+}
+
+// A device the user linked to this one: its key says which to call, which is all a connection needs.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub struct Linked {
+    pub key: String,
+    pub device: String,
+    pub name: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -142,6 +153,12 @@ pub struct Library {
     devices: Mutex<Known>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
+    // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
+    // before the others, never with one held.
+    announcing: Mutex<()>,
+    // The audios a connection is receiving, so that one writes each. Held for an instant, never with another lock; a
+    // claim lets its audio go when it is dropped, which holds the registry on its own.
+    receiving: Arc<Mutex<BTreeSet<MeetingId>>>,
 }
 
 impl Library {
@@ -229,7 +246,10 @@ impl Library {
             identity: Mutex::new(Own::Unread),
             devices: Mutex::new(known),
             invitation: Mutex::new(None),
+            announcing: Mutex::new(()),
+            receiving: Arc::default(),
         };
+        library.tell_devices();
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
     }
@@ -368,10 +388,11 @@ impl Library {
             Some((kept.id.clone(), erase, erase == Erase::Due(Due::Heard) && kept.never_heard()))
         });
         let heard = |id: &MeetingId| self.whole(id).is_some_and(|whole| whole.is_ok_and(|whole| !whole.never_heard()));
-        // Never marked without an audio to erase: the meetings of the Kotlin app never had one.
+        // Never marked without an audio to erase, or the part of one a linked device was sending: the meetings of the Kotlin
+        // app never had one.
         let erasing: Vec<(MeetingId, Erase)> = due
             .into_iter()
-            .filter(|(id, _, unsure)| self.store.has_audio(id) && (!unsure || heard(id)))
+            .filter(|(id, _, unsure)| (self.store.has_audio(id) || self.store.has_part(id)) && (!unsure || heard(id)))
             .map(|(id, erase, _)| (id, erase))
             .collect();
         if erasing.is_empty() {
@@ -494,12 +515,17 @@ impl Library {
 }
 
 fn open_audio(store: &Store, id: &MeetingId) -> Result<audio::Reader, AudioError> {
+    open_sealed(store, id).map(audio::Reader::new)
+}
+
+// The audio as it is on the disk, seconds of packets: what the link lends, and what a player decodes.
+fn open_sealed(store: &Store, id: &MeetingId) -> Result<audio::sealed::Reader, AudioError> {
     let key = store.key().ok_or(AudioError::Locked)?;
     let file = store.audio(id, false).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => AudioError::Absent,
         _ => AudioError::Unreadable,
     })?;
-    audio::Reader::open(file, key)
+    audio::sealed::Reader::open(file, key)
 }
 
 // Then by identifier: the order of the folder is the system's, not ours.
@@ -701,6 +727,40 @@ impl Entry {
     }
 }
 
+// What the tests of the link prepare in a folder before any session opens it.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::path::Path;
+
+    use crate::audio::FRAMES_PER_SECOND;
+    use crate::audio::opus::Packet;
+    use crate::audio::sealed::Writer;
+    use crate::secret::testing::key;
+
+    use super::*;
+
+    // The packets of the second `second`, a track's worth of frames for each track: made up, and not two seconds alike.
+    pub fn packets(second: u64, tracks: usize) -> Vec<Packet> {
+        let made = |at: usize| std::array::from_fn(|byte| (second as u8) ^ (at as u8).wrapping_mul(31) ^ byte as u8);
+        (0..FRAMES_PER_SECOND * tracks).map(made).collect()
+    }
+
+    // The folder of a device as it left it: its name, and its meetings written sealed under its key.
+    pub fn write(folder: &Path, key_byte: u8, device: &str, meetings: &[Meeting]) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("device"), device).unwrap();
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        meetings.iter().for_each(|meeting| store.write(meeting).unwrap());
+    }
+
+    // A sealed audio of that many seconds, as a recorder leaves it: made-up packets, and no sound at all.
+    pub fn record(folder: &Path, key_byte: u8, meeting: &MeetingId, seconds: u64, tracks: usize) {
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        let mut writer = Writer::open(store.audio(meeting, true).unwrap(), &key(key_byte), tracks).unwrap();
+        (0..seconds).for_each(|second| writer.append(&packets(second, tracks)).unwrap());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
@@ -725,8 +785,8 @@ mod tests {
     const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
-    // What a launch tells: the list, then the choices of the user.
-    const AT_LAUNCH: usize = 2;
+    // What a launch tells: the list, the choices of the user, then the devices linked.
+    const AT_LAUNCH: usize = 3;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -760,6 +820,7 @@ mod tests {
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
                 Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
+                Event::Devices { .. } => {}
             }
         }
     }

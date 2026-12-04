@@ -84,7 +84,7 @@ struct Sent {
     document: Document,
     known: BTreeSet<Write>,
     // Whether the sender held the audio of the meeting: a copy of it goes with the meeting, to a device that has not
-    // got the meeting yet (T-124 will send it).
+    // got the meeting yet (the real audio travels in connection::history).
     audio: bool,
 }
 
