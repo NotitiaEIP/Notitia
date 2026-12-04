@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
     paths: ["website/**", ".github/workflows/website.yml"]
+  # The download page shows each platform's last version, read from the tags: a new one appears the next morning.
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -31,6 +34,8 @@ jobs:
       SITE_BASE: /Notitia
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-tags: true
       - uses: actions/setup-node@v5
         with:
           node-version: 26

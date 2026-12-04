@@ -33,6 +33,11 @@ html {
   text-size-adjust: 100%;
 }
 
+/* A class that sets display would otherwise show what the page hides. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   min-height: 100dvh;
@@ -157,6 +162,37 @@ a {
 
 .brand img {
   border-radius: var(--radius-badge);
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-l);
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--text);
+  font: var(--label-small);
+  text-decoration: none;
+}
+
+.nav-link[aria-current="page"] {
+  color: var(--accent-content);
+}
+
+/* On a narrow phone the icon names the site, and the name stays for screen readers. */
+@media (max-width: 420px) {
+  .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 main {

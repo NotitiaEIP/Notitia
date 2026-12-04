@@ -12,8 +12,10 @@ const {
   title,
   description = "Notitia enregistre vos réunions, les transcrit et en tire un compte rendu, sans que rien ne quitte votre téléphone.",
 } = Astro.props;
+const page = Astro.url.pathname.replace(/\/$/, "");
 // The page itself has the big button: the header does not repeat it.
-const onBeta = Astro.url.pathname.replace(/\/$/, "").endsWith("/beta");
+const onBeta = page.endsWith("/beta");
+const onDownload = page.endsWith("/telecharger");
 ---
 
 <!doctype html>
@@ -34,17 +36,18 @@ const onBeta = Astro.url.pathname.replace(/\/$/, "").endsWith("/beta");
     <header class="wrap site-header">
       <a class="brand" href={home}>
         <img src={`${home}apple-touch-icon.png`} alt="" width="32" height="32" />
-        Notitia
+        <span class="brand-name">Notitia</span>
       </a>
-      {
-        !onBeta && (
-          <nav aria-label="Principale">
+      <nav class="site-nav" aria-label="Principale">
+        <a class="nav-link" href={`${home}telecharger/`} aria-current={onDownload ? "page" : undefined}>Télécharger</a>
+        {
+          !onBeta && (
             <a class="button compact" href={`${home}beta/`}>
               Rejoindre la bêta
             </a>
-          </nav>
-        )
-      }
+          )
+        }
+      </nav>
     </header>
     <main id="contenu" class="wrap">
       <slot />

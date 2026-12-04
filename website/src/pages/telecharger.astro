@@ -1,0 +1,188 @@
+---
+import Base from "../layouts/Base.astro";
+import { contact, downloads, home } from "../site";
+import { lastVersion } from "../versions";
+
+const cards = downloads.map((download) => ({ ...download, version: lastVersion(download.tag) }));
+---
+
+<Base title="Télécharger" description="Installer Notitia sur Android, iPhone, Windows, Linux ou Mac.">
+  <section class="intro">
+    <h1>Télécharger Notitia</h1>
+    <p class="lead">
+      La bêta ouvre en février sur Android et iPhone, puis sur ordinateur. Sur téléphone, l’invitation arrive par
+      e-mail après votre inscription.
+    </p>
+    <p><a class="button" href={`${home}beta/`}>Rejoindre la bêta</a></p>
+  </section>
+
+  <ul class="cards">
+    {
+      cards.map((card) => (
+        <li class="card" data-system={card.system}>
+          <p class="badge mine-label" hidden>
+            Votre appareil
+          </p>
+          <h2>{card.name}</h2>
+          <p class="channel">{card.channel}</p>
+          {card.version && <p class="channel">Version {card.version}</p>}
+          {card.url ? (
+            <a class="button compact" href={card.url}>
+              Télécharger pour {card.name}
+            </a>
+          ) : (
+            <p class="badge">Bientôt</p>
+          )}
+        </li>
+      ))
+    }
+  </ul>
+
+  <section class="section" id="aide">
+    <h2>Aide à l’installation</h2>
+    <details>
+      <summary>Comment installer la bêta sur Android&nbsp;?</summary>
+      <p>
+        L’invitation au test fermé du Play Store arrive à l’adresse de votre compte Google&nbsp;: inscrivez-vous à la
+        bêta avec celle-ci. Ouvrez le lien, acceptez de devenir testeur, puis installez Notitia depuis le Play Store.
+      </p>
+    </details>
+    <details>
+      <summary>Et sur iPhone&nbsp;?</summary>
+      <p>
+        Installez d’abord TestFlight, l’app d’Apple pour les versions de test, depuis l’App Store. Ouvrez ensuite le
+        lien de l’invitation reçue par e-mail&nbsp;: Notitia s’installe dans TestFlight.
+      </p>
+    </details>
+    <details>
+      <summary>Windows dit qu’il a protégé mon ordinateur</summary>
+      <p>
+        L’installeur n’est pas encore signé, et Windows prévient avant de lancer ce qu’il ne connaît pas. Cliquez sur
+        « Informations complémentaires », puis sur « Exécuter quand même ». Notitia s’installe pour votre compte
+        seulement, sans droits d’administrateur.
+      </p>
+    </details>
+    <details>
+      <summary>Quel fichier choisir sous Linux&nbsp;?</summary>
+      <p>
+        Le paquet .deb sous Debian et Ubuntu, le paquet .rpm sous Fedora. Pour une autre distribution, l’AppImage&nbsp;:
+        rendez-la exécutable, puis lancez-la.
+      </p>
+    </details>
+    <details>
+      <summary>Et sur Mac&nbsp;?</summary>
+      <p>
+        L’app Mac n’est pas encore prête pour la bêta. Cochez Mac en vous inscrivant&nbsp;: nous vous écrirons quand
+        elle le sera.
+      </p>
+    </details>
+    <p class="channel">Une autre question&nbsp;? Écrivez à <a href={`mailto:${contact}`}>{contact}</a>.</p>
+  </section>
+</Base>
+
+<script>
+  // The card of the visitor's device comes first: it is the one the page is opened for.
+  const agent = navigator.userAgent;
+  const ipad = /macintosh/i.test(agent) && navigator.maxTouchPoints > 1;
+  const system = /android/i.test(agent)
+    ? "android"
+    : /iphone|ipad|ipod/i.test(agent) || ipad
+      ? "iphone"
+      : /windows/i.test(agent)
+        ? "windows"
+        : /mac os/i.test(agent)
+          ? "mac"
+          : /linux/i.test(agent)
+            ? "linux"
+            : undefined;
+  const card = system && document.querySelector<HTMLElement>(`.card[data-system="${system}"]`);
+  if (card) {
+    card.classList.add("mine");
+    card.querySelector(".mine-label")?.removeAttribute("hidden");
+    card.parentElement?.prepend(card);
+  }
+</script>
+
+<style>
+  .intro,
+  .section {
+    display: grid;
+    gap: var(--space-l);
+  }
+
+  .intro {
+    gap: var(--space-xl);
+  }
+
+  .section {
+    margin-top: var(--space-xxxl);
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: var(--space-m);
+    margin: var(--space-xxxl) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .card {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: var(--space-s);
+    padding: var(--space-l);
+    border: 2px solid transparent;
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    box-shadow: var(--card-shadow);
+  }
+
+  .card.mine {
+    border-color: var(--accent-content);
+  }
+
+  .card h2 {
+    font: var(--title3);
+  }
+
+  .channel {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    margin-top: var(--space-xs);
+    padding-inline: var(--space-s);
+    border-radius: var(--radius-badge);
+    background: var(--track);
+    color: var(--text-secondary);
+    font: var(--badge);
+  }
+
+  .mine-label {
+    margin: 0;
+    background: var(--accent-soft);
+    color: var(--accent-content);
+  }
+
+  details {
+    border-bottom: 1px solid var(--divider);
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    font: var(--label);
+    cursor: pointer;
+  }
+
+  details p {
+    padding-bottom: var(--space-l);
+  }
+</style>
