@@ -492,7 +492,7 @@ impl Worker {
         self.judge(cause);
         let Some(key) = model.key() else {
             model.refuse(Refusal::Missing);
-            self.engines.retell();
+            self.retell();
             return Guarded::Instead(Instead::Wait);
         };
         if self.guard.has_crashed(key) {
@@ -514,7 +514,7 @@ impl Worker {
                 Err(Load::Stopped) => return Guarded::Instead(Instead::Wait),
                 Err(Load::Refused(why)) => {
                     model.refuse(why);
-                    self.engines.retell();
+                    self.retell();
                     return Guarded::Instead(Instead::Wait);
                 }
             }
@@ -524,6 +524,11 @@ impl Worker {
             return Guarded::Instead(Instead::GiveUp);
         }
         self.guard.calling(&hear).map_or(Guarded::Instead(Instead::Aside), Guarded::Go)
+    }
+
+    // The model stays refused whatever the app's listener does: a fault of it must not put the meeting aside.
+    fn retell(&self) {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| self.engines.retell()));
     }
 
     // The call the app last died in, judged once: a model it trips is refused from now on, and the app told.
@@ -537,7 +542,7 @@ impl Worker {
         self.engines.compiled().crash(model.clone());
         let current = self.engines.current();
         current.models().filter(|held| held.key() == Some(model)).for_each(|held| held.refuse(Refusal::Crashed));
-        self.engines.retell();
+        self.retell();
     }
 }
 
