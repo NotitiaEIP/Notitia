@@ -41,6 +41,15 @@ Tout vient de `src/styles/tokens.css`. Ses premières variables recopient la cha
 - **Un chapitre éditorial** : un petit sujet en `--kicker`, une phrase forte en `--statement` alignée à gauche, un texte en `--lead`, puis la capture.
 - **L'en-tête** reste en haut et laisse voir la page en flou derrière lui ; le pied de page est une bande.
 
+## La scène 3D de l'accueil
+
+Sous le titre, un portable, ou un téléphone quand la page est étroite, affiche Notitia. Au défilement, il tourne pour se mettre face au visiteur, puis la vue plonge dans son écran et se fond dans la bande qui suit. En remontant, tout repart en arrière.
+
+- **Rien ne bouge seul** : la scène suit le défilement et s'arrête avec lui. Pas de rotation automatique ni de vidéo.
+- **Des appareils génériques**, dessinés en code (`src/scripts/devices.js`) : ni logo ni forme propre à une marque, en graphite sur une page claire et en argent sur une page sombre.
+- **Un vrai écran** : une capture de l'app, jamais une maquette.
+- **Pour tous** : sans WebGL, ou si le visiteur a demandé moins d'animations, la capture reste à sa place, sans rien télécharger de plus.
+
 ## À faire
 
 - Alterner la page blanche et les bandes gris clair : la profondeur vient des surfaces, pas des ombres.

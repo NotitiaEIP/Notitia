@@ -42,16 +42,18 @@ const send = (method, params = {}) =>
   });
 const once = (method) => new Promise((done) => events.push({ method, done }));
 const run = (expression) => send("Runtime.evaluate", { expression, awaitPromise: true });
-const shoot = async (name) => {
-  const { data } = await send("Page.captureScreenshot", { format: "webp", quality: 82 });
+const shoot = async (name, clip) => {
+  const { data } = await send("Page.captureScreenshot", { format: "webp", quality: 82, ...(clip && { clip }) });
   writeFileSync(new URL(`${name}.webp`, OUT), Buffer.from(data, "base64"));
   console.log(`${name}.webp`);
 };
+const window = (width, height, deviceScaleFactor) =>
+  send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
 
 await send("Page.enable");
-// Twice the size the page shows them at, for sharp screens.
-await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 760, deviceScaleFactor: 2, mobile: false });
 for (const [scheme, suffix] of [["light", "clair"], ["dark", "sombre"]]) {
+  // Twice the size the page shows them at, for sharp screens.
+  await window(1200, 760, 2);
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
   const loaded = once("Page.loadEventFired");
   await send("Page.navigate", { url: APP });
@@ -62,6 +64,18 @@ for (const [scheme, suffix] of [["light", "clair"], ["dark", "sombre"]]) {
   await run(`document.querySelector('.meeting-list [role="option"]')?.click()`);
   await sleep(800);
   await shoot(`compte-rendu-${suffix}`);
+  // The minutes pane alone, in a phone's proportions: what the phone of the home page shows until a capture of the
+  // phone app replaces it.
+  await window(880, 868, 3);
+  await sleep(800);
+  const { result } = await send("Runtime.evaluate", {
+    expression: `JSON.stringify(document.querySelector(".detail-pane").getBoundingClientRect())`,
+    returnByValue: true,
+  });
+  const pane = JSON.parse(result.value);
+  await shoot(`telephone-${suffix}`, { x: pane.x, y: 0, width: pane.width, height: 868, scale: 1 });
+  await window(1200, 760, 2);
+  await sleep(800);
   await run(`[...document.querySelectorAll(".nav-row button")].find((button) => button.textContent.includes("Actions"))?.click()`);
   await sleep(800);
   await shoot(`actions-${suffix}`);

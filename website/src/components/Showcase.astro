@@ -1,0 +1,92 @@
+---
+import Screen from "./Screen.astro";
+import minutesDark from "../assets/screens/compte-rendu-sombre.webp";
+import minutesLight from "../assets/screens/compte-rendu-clair.webp";
+import phoneDark from "../assets/screens/telephone-sombre.webp";
+import phoneLight from "../assets/screens/telephone-clair.webp";
+
+const describe =
+  "Un ordinateur portable, ou un téléphone sur un petit écran, qui affiche le compte rendu d’une réunion dans Notitia.";
+---
+
+<!-- The capture of the app first; the script turns it into the 3D stage where it can. -->
+<section
+  class="stage"
+  data-stage
+  data-describe={describe}
+  data-laptop-light={minutesLight.src}
+  data-laptop-dark={minutesDark.src}
+  data-phone-light={phoneLight.src}
+  data-phone-dark={phoneDark.src}
+>
+  <div class="stage-sticky">
+    <canvas aria-hidden="true"></canvas>
+    <div class="stage-fade" aria-hidden="true"></div>
+    <div class="page stage-still">
+      <Screen
+        light={minutesLight}
+        dark={minutesDark}
+        alt="Le compte rendu d’une revue de sprint : un résumé, deux décisions et trois actions, chacune avec son responsable, son échéance et la phrase de la réunion d’où elle vient."
+        caption="Le compte rendu d’une réunion, et la phrase d’où vient chaque action."
+      />
+    </div>
+  </div>
+</section>
+
+<script>
+  import { start } from "../scripts/showcase.js";
+
+  start(document.querySelector("[data-stage]"));
+</script>
+
+<style>
+  .stage {
+    position: relative;
+    background: var(--canvas);
+  }
+
+  .stage-still {
+    padding-bottom: var(--section-gap);
+  }
+
+  .stage-still :global(figcaption) {
+    text-align: center;
+  }
+
+  canvas,
+  .stage-fade {
+    display: none;
+  }
+
+  /* Once the scene runs, the stage grows tall and its view stays in place while the scroll drives it. */
+  .stage:global(.is-3d) {
+    height: 320vh;
+  }
+
+  .stage:global(.is-3d) .stage-sticky {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    height: 100svh;
+    overflow: hidden;
+  }
+
+  .stage:global(.is-3d) canvas,
+  .stage:global(.is-3d) .stage-fade {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .stage:global(.is-3d) .stage-fade {
+    background: var(--band);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .stage:global(.is-3d) .stage-still {
+    display: none;
+  }
+</style>
