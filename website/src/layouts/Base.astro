@@ -1,7 +1,7 @@
 ---
 import "../styles/tokens.css";
 import "../styles/global.css";
-import { home } from "../site";
+import { contact, home } from "../site";
 
 interface Props {
   title?: string;
@@ -54,6 +54,11 @@ const onDownload = page.endsWith("/telecharger");
     </main>
     <footer class="wrap site-footer">
       <p>Notitia, un projet EIP d’Epitech Nice, promotion 2028.</p>
+      <nav aria-label="Informations">
+        <a href={`${home}confidentialite/`}>Confidentialité</a>
+        <a href={`${home}confidentialite/#mentions-legales`}>Mentions légales</a>
+        <a href={`mailto:${contact}`}>Nous écrire</a>
+      </nav>
     </footer>
   </body>
 </html>

@@ -1,6 +1,6 @@
 ---
 import Base from "../layouts/Base.astro";
-import { betaDataUntil, betaForm, contact } from "../site";
+import { betaDataUntil, betaForm, contact, home } from "../site";
 ---
 
 <Base
@@ -35,6 +35,10 @@ import { betaDataUntil, betaForm, contact } from "../site";
     <p>
       Le formulaire est hébergé par Tally, une entreprise belge qui garde les réponses dans l’Union européenne. Ce site,
       lui, ne charge rien de Tally tant que vous n’ouvrez pas le formulaire.
+    </p>
+    <p>
+      Pour vous inviter, nous donnons votre adresse à Google (test du Play Store) ou à Apple (TestFlight), qui envoient
+      l’invitation. Le détail est dans la <a href={`${home}confidentialite/#politique`}>politique de confidentialité</a>.
     </p>
   </section>
 </Base>
