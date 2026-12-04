@@ -97,7 +97,51 @@ a {
 .site-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--space-l);
   min-height: 64px;
+}
+
+/* Round, like everything that is touched in the app. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding-inline: var(--space-xl);
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--label);
+  text-align: center;
+  text-decoration: none;
+  transition: transform var(--quick) var(--ease-out);
+}
+
+.button:active {
+  transform: scale(0.97);
+}
+
+.button.compact {
+  position: relative;
+  min-height: 40px;
+  padding-inline: var(--space-m);
+  background: var(--accent-soft);
+  color: var(--accent-content);
+  font: var(--label-small);
+}
+
+/* 40 high to look at, 48 to touch. */
+.button.compact::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button:active {
+    transform: none;
+  }
 }
 
 /* The whole name is the target: 48 high at least, like the app's buttons. */

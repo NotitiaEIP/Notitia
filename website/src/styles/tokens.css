@@ -23,6 +23,7 @@
   --body: 400 1.0625rem / 1.625rem var(--font);
   --callout: 400 0.9375rem / 1.375rem var(--font);
   --label: 600 1rem / 1.25rem var(--font);
+  --label-small: 600 0.875rem / 1.125rem var(--font);
   --caption: 400 0.8125rem / 1.125rem var(--font);
   --font: "Schibsted Grotesk", system-ui, sans-serif;
 

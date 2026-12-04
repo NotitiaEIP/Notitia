@@ -1,0 +1,63 @@
+---
+import Base from "../layouts/Base.astro";
+import { betaDataUntil, betaForm, contact } from "../site";
+---
+
+<Base
+  title="Rejoindre la bêta"
+  description="Demandez une place dans la bêta de Notitia, sur Android et iPhone en février, puis sur ordinateur."
+>
+  <section class="intro">
+    <h1>Rejoindre la bêta</h1>
+    <p class="lead">
+      La bêta ouvre en février sur Android et iPhone, puis sur ordinateur. Laissez votre adresse&nbsp;: vous recevrez
+      l’invitation dès son ouverture.
+    </p>
+    <p><a class="button" href={betaForm}>Demander une place dans la bêta</a></p>
+  </section>
+
+  <section class="section">
+    <h2>Ce que nous vous demandons</h2>
+    <ul>
+      <li>Votre adresse e-mail, qui recevra l’invitation du Play Store ou de TestFlight.</li>
+      <li>Votre métier, pour savoir si Notitia sert à ceux pour qui nous l’écrivons.</li>
+      <li>Vos appareils, pour vous inviter sur le bon.</li>
+    </ul>
+  </section>
+
+  <section class="section">
+    <h2>Ce que devient votre adresse</h2>
+    <p>
+      Elle sert seulement à vous inviter à la bêta. Nous la gardons jusqu’à la fin de la bêta,
+      au plus tard le {betaDataUntil}, puis nous l’effaçons. Pour la faire effacer plus tôt,
+      écrivez à <a href={`mailto:${contact}`}>{contact}</a>.
+    </p>
+    <p>
+      Le formulaire est hébergé par Tally, une entreprise belge qui garde les réponses dans l’Union européenne. Ce site,
+      lui, ne charge rien de Tally tant que vous n’ouvrez pas le formulaire.
+    </p>
+  </section>
+</Base>
+
+<style>
+  .intro,
+  .section {
+    display: grid;
+    gap: var(--space-l);
+  }
+
+  .intro {
+    gap: var(--space-xl);
+  }
+
+  .section {
+    margin-top: var(--space-xxxl);
+  }
+
+  ul {
+    display: grid;
+    gap: var(--space-s);
+    margin: 0;
+    padding-left: var(--space-xl);
+  }
+</style>
