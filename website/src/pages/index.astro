@@ -8,88 +8,146 @@ import minutesDark from "../assets/screens/compte-rendu-sombre.webp";
 import minutesLight from "../assets/screens/compte-rendu-clair.webp";
 ---
 
-<Base>
-  <section class="hero">
-    <h1>Le compte rendu de vos réunions, écrit sur votre téléphone</h1>
-    <p class="lead">
-      Notitia enregistre vos réunions, les transcrit et en tire un compte rendu&nbsp;: le résumé, les décisions et une
-      action par ligne, avec son responsable. Tout se fait sur l’appareil, même en mode avion.
-    </p>
-    <p class="note">La bêta arrive en février, sur Android et iPhone.</p>
-    <p><a class="button" href={`${home}beta/`}>Rejoindre la bêta</a></p>
-  </section>
-
-  <section class="blocks" aria-label="Notitia en bref">
-    <article class="block">
-      <h2>Pour qui</h2>
-      <p>
-        Les cadres et les équipes dont les réunions sont confidentielles&nbsp;: santé, éducation, industrie. Là où un
-        compte rendu ne peut pas passer par le cloud d’un autre.
+<Base bands>
+  <section class="canvas">
+    <div class="page hero">
+      <p class="kicker">Notitia</p>
+      <h1>Le compte rendu de vos réunions, écrit sur votre téléphone</h1>
+      <p class="lead">
+        Notitia enregistre vos réunions, les transcrit et en tire un compte rendu&nbsp;: le résumé, les décisions et une
+        action par ligne, avec son responsable. Tout se fait sur l’appareil, même en mode avion.
       </p>
-    </article>
-    <article class="block">
-      <h2>Comment</h2>
-      <p>
-        Posez le téléphone sur la table et touchez Enregistrer. À la fin, Notitia transcrit la réunion et rédige le
-        compte rendu. Chaque décision et chaque action renvoient à la phrase d’où elles viennent.
-      </p>
-    </article>
-    <article class="block">
-      <h2>Ce qui ne quitte jamais l’appareil</h2>
-      <p>
-        L’audio, la transcription et le compte rendu. Ils restent chiffrés sur votre téléphone, sans compte ni sauvegarde
-        dans le cloud. L’audio s’efface au bout de 30&nbsp;jours, le compte rendu reste.
-      </p>
-    </article>
+      <div class="actions">
+        <a class="button" href={`${home}beta/`}>Rejoindre la bêta</a>
+        <a class="more" href={`${home}telecharger/`}>Télécharger <span aria-hidden="true">›</span></a>
+      </div>
+      <p class="note">La bêta arrive en février, sur Android et iPhone.</p>
+      <div class="hero-media">
+        <Screen
+          light={minutesLight}
+          dark={minutesDark}
+          alt="Le compte rendu d’une revue de sprint : un résumé, deux décisions et trois actions, chacune avec son responsable, son échéance et la phrase de la réunion d’où elle vient."
+          caption="Le compte rendu d’une réunion, et la phrase d’où vient chaque action."
+        />
+      </div>
+    </div>
   </section>
 
-  <section class="section">
-    <h2>La différence</h2>
-    <p>
-      Granola, Teams et Copilot transcrivent et résument vos réunions sur leurs serveurs. Notitia fait tout sur votre
-      appareil&nbsp;: personne d’autre ne les entend, pas même nous.
-    </p>
+  <section class="band" aria-labelledby="bref">
+    <div class="page chapter">
+      <div class="chapter-head">
+        <h2 id="bref" class="statement">Notitia en bref</h2>
+        <a class="more" href={`${home}confidentialite/`}>Ce que Notitia fait de vos données <span aria-hidden="true">›</span></a>
+      </div>
+      <div class="panels">
+        <article class="panel">
+          <h3>Pour qui</h3>
+          <p>
+            Les cadres et les équipes dont les réunions sont confidentielles&nbsp;: santé, éducation, industrie. Là où un
+            compte rendu ne peut pas passer par le cloud d’un autre.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>Comment</h3>
+          <p>
+            Posez le téléphone sur la table et touchez Enregistrer. À la fin, Notitia transcrit la réunion et rédige le
+            compte rendu. Chaque décision et chaque action renvoient à la phrase d’où elles viennent.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>Ce qui ne quitte jamais l’appareil</h3>
+          <p>
+            L’audio, la transcription et le compte rendu. Ils restent chiffrés sur votre téléphone, sans compte ni
+            sauvegarde dans le cloud. L’audio s’efface au bout de 30&nbsp;jours, le compte rendu reste.
+          </p>
+        </article>
+      </div>
+    </div>
   </section>
 
-  <section class="section screens">
-    <h2>L’app</h2>
-    <Screen
-      light={minutesLight}
-      dark={minutesDark}
-      alt="Le compte rendu d’une revue de sprint : un résumé, deux décisions et trois actions, chacune avec son responsable, son échéance et la phrase de la réunion d’où elle vient."
-      caption="Le compte rendu d’une réunion, et la phrase d’où vient chaque action."
-    />
-    <Screen
-      light={actionsLight}
-      dark={actionsDark}
-      alt="La liste des actions de toutes les réunions : trois à faire, dont une en retard, et une terminée."
-      caption="Les actions de toutes vos réunions, avec leur responsable et leur échéance."
-    />
-    <p class="note">Captures de l’app Windows et Linux, sur des réunions d’exemple.</p>
+  <section class="canvas" aria-labelledby="difference">
+    <div class="page chapter">
+      <div class="editorial">
+        <p class="kicker">La différence</p>
+        <h2 id="difference" class="statement">Personne d’autre n’entend vos réunions. Pas même nous.</h2>
+        <p>
+          Granola, Teams et Copilot transcrivent et résument vos réunions sur leurs serveurs. Notitia fait tout sur votre
+          appareil.
+        </p>
+      </div>
+      <Screen
+        light={actionsLight}
+        dark={actionsDark}
+        alt="La liste des actions de toutes les réunions : trois à faire, dont une en retard, et une terminée."
+        caption="Les actions de toutes vos réunions, avec leur responsable et leur échéance."
+      />
+      <p class="note">Captures de l’app Windows et Linux, sur des réunions d’exemple.</p>
+    </div>
   </section>
 
-  <section class="section">
-    <h2>Bientôt</h2>
-    <ul class="soon">
-      <li>Enregistrer une visio depuis l’ordinateur, sans bot qui rejoint l’appel.</li>
-      <li>Relier votre téléphone et votre ordinateur, sans compte.</li>
-    </ul>
+  <section class="band" aria-labelledby="bientot">
+    <div class="page chapter">
+      <h2 id="bientot" class="statement">Bientôt</h2>
+      <div class="panels">
+        <article class="panel">
+          <h3>Les visios, depuis l’ordinateur</h3>
+          <p>Enregistrer une visio depuis l’ordinateur, sans bot qui rejoint l’appel.</p>
+        </article>
+        <article class="panel">
+          <h3>Votre téléphone et votre ordinateur, reliés</h3>
+          <p>Relier votre téléphone et votre ordinateur, sans compte.</p>
+        </article>
+      </div>
+    </div>
   </section>
 </Base>
 
 <style>
+  .canvas {
+    background: var(--canvas);
+  }
+
+  .band {
+    background: var(--band);
+  }
+
   .hero,
-  .section {
+  .chapter {
     display: grid;
-    gap: var(--space-l);
+    gap: var(--element-gap);
+    padding-block: var(--section-gap);
   }
 
   .hero {
-    gap: var(--space-xl);
+    justify-items: center;
+    text-align: center;
   }
 
-  .section {
-    margin-top: var(--space-xxxl);
+  .hero h1 {
+    max-width: 18ch;
+    font: var(--hero);
+    letter-spacing: var(--tight);
+    text-wrap: balance;
+  }
+
+  .kicker {
+    font: var(--kicker);
+  }
+
+  .lead {
+    max-width: var(--content-max-width);
+    color: var(--text-secondary);
+    font: var(--lead);
+    text-wrap: pretty;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xl);
+    margin-top: var(--space-s);
   }
 
   .note {
@@ -97,33 +155,62 @@ import minutesLight from "../assets/screens/compte-rendu-clair.webp";
     font: var(--callout);
   }
 
-  .blocks {
+  /* The product comes right under its words, with nothing around it. */
+  .hero-media {
+    width: 100%;
+    margin-top: var(--space-xxl);
+  }
+
+  .hero-media :global(figcaption) {
+    text-align: center;
+  }
+
+  .statement {
+    font: var(--statement);
+    letter-spacing: var(--tight);
+    text-wrap: balance;
+  }
+
+  .chapter-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-m) var(--space-xl);
+  }
+
+  .panels {
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: var(--element-gap);
+  }
+
+  .panel {
+    display: grid;
+    align-content: start;
     gap: var(--space-m);
-    margin-top: var(--space-xxxl);
-  }
-
-  .block {
-    display: grid;
-    gap: var(--space-s);
-    padding: var(--space-l);
+    padding: var(--panel-padding);
     border-radius: var(--radius-card);
-    background: var(--surface);
-    box-shadow: var(--card-shadow);
+    background: var(--panel);
   }
 
-  .block h2 {
-    font: var(--title3);
+  .panel h3 {
+    font: var(--kicker);
   }
 
-  .screens {
-    gap: var(--space-xl);
+  .panel p {
+    color: var(--text-secondary);
   }
 
-  .soon {
+  .editorial {
     display: grid;
-    gap: var(--space-s);
-    margin: 0;
-    padding-left: var(--space-xl);
+    gap: var(--space-l);
+    max-width: var(--content-max-width);
+    margin-bottom: var(--space-xl);
+  }
+
+  .editorial > p:last-child {
+    color: var(--text-secondary);
+    font: var(--lead);
   }
 </style>

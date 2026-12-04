@@ -11,13 +11,13 @@ npm install
 npm run dev
 ```
 
-Le site s'ouvre sur http://localhost:4321 et se recharge à chaque modification. `npm run build` le construit dans `dist/`, `npm run preview` montre ce résultat.
+Le site s'ouvre sur http://127.0.0.1:4321 et se recharge à chaque modification. `npm run build` le construit dans `dist/`, `npm run preview` montre ce résultat.
 
 Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro telemetry disable` les coupe sur ta machine. La CI les coupe aussi.
 
 ## Les règles du site
 
-- **La charte de l'app.** Couleurs, police, tailles et espacements viennent de `DESIGN.md`, recopiés en variables dans `src/styles/tokens.css`. Une page n'écrit jamais une couleur ou une taille en dur : elle prend la variable. Le thème clair ou sombre suit le réglage du visiteur.
+- **La charte de l'app, la composition d'une page produit.** Couleurs et police viennent du `DESIGN.md` de la racine ; surfaces, grands titres, espaces, rayons et ombres suivent [`DESIGN.md`](DESIGN.md), celui du site. Tout est en variables dans `src/styles/tokens.css` : une page n'écrit jamais une couleur ou une taille en dur. Le thème clair ou sombre suit le réglage du visiteur.
 - **Du JavaScript seulement quand une page en a besoin.** Une seule en envoie : Télécharger, quelques lignes qui mettent en premier la carte de l'appareil du visiteur. Sans elles, la page marche pareil.
 - **Rien d'un autre site.** La police Schibsted Grotesk est servie par le site lui-même (`src/assets/fonts/`, avec sa licence OFL). Aucun traceur, aucune police ni script chargés ailleurs : pas de bandeau cookies. Le formulaire de la bêta est un lien vers Tally (Belgique, réponses gardées dans l'UE), jamais intégré dans une page, en attendant de passer sur le VPS de l'école.
 - **Aucun secret.** Le code d'un site est lu par chaque visiteur : aucune clé d'API, même « cachée » dans une variable de build.

@@ -1,4 +1,4 @@
-/* The tokens of DESIGN.md, the same values as NotitiaTheme in the app. */
+/* Colors and type: the tokens of DESIGN.md, the same values as NotitiaTheme in the app. */
 :root {
   color-scheme: light dark;
 
@@ -14,7 +14,6 @@
   --on-accent: #ffffff;
   --accent-content: #882dcd;
   --accent-soft: rgb(136 45 205 / 10%);
-  --card-shadow: 0 1px 2px rgb(18 17 23 / 8%);
 
   /* In rem, so the text follows the browser's size setting like sp follows the phone's. */
   --display: 700 2.125rem / 2.5rem var(--font);
@@ -38,16 +37,38 @@
   --space-xxl: 32px;
   --space-xxxl: 48px;
 
-  --radius-badge: 8px;
-  --radius-field: 12px;
-  --radius-card: 16px;
-  --radius-full: 999px;
-
-  --content-max-width: 640px;
-
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --quick: 150ms;
   --standard: 250ms;
+}
+
+/* The site's own: the composition of a product page, as website/DESIGN.md says. */
+:root {
+  /* A white page cut by bands, white panels on the bands: depth comes from that, never from a shadow. */
+  --canvas: #ffffff;
+  --band: #f3f2f7;
+  --panel: #ffffff;
+  --ring: 0 0 0 1px var(--divider);
+  --card-shadow: none;
+
+  /* The product name above the headline, the headline, the statement that opens a chapter, the text under them. */
+  --kicker: 600 1.3125rem / 1.2 var(--font);
+  --hero: 600 clamp(2.5rem, 1.25rem + 5vw, 5rem) / 1.05 var(--font);
+  --statement: 600 clamp(2rem, 1.25rem + 2.5vw, 2.5rem) / 1.1 var(--font);
+  --lead: 400 clamp(1.1875rem, 1rem + 0.6vw, 1.3125rem) / 1.4 var(--font);
+  --tight: -0.015em;
+
+  --section-gap: clamp(64px, 9vw, 90px);
+  --element-gap: 20px;
+  --panel-padding: 28px;
+
+  --radius-badge: 8px;
+  --radius-field: 12px;
+  --radius-card: 28px;
+  --radius-full: 999px;
+
+  --content-max-width: 640px;
+  --page-max-width: 980px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -62,7 +83,9 @@
     --text-tertiary: #8c8a97;
     --accent-content: #cb95f3;
     --accent-soft: rgb(136 45 205 / 22%);
-    /* In dark, a higher surface is lighter: no shadow. */
-    --card-shadow: none;
+
+    --canvas: #0b0a0f;
+    --band: #16151c;
+    --panel: #1e1d25;
   }
 }
