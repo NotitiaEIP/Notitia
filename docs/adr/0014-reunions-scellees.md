@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 26 novembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 27 novembre 2026 par T-103 (#276) : le fichier `settings` reste en clair, comme `device` |
+| Modifiée | Le 27 novembre 2026 par T-103 (#276) : le fichier `settings` reste en clair, comme `device`. Le 2 décembre 2026 par T-132 (#336) : la trace d'une suppression, `<id>.deleted`, est scellée comme une réunion |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-96 (#265), la partie cœur de US-84 (#49) |
@@ -18,23 +18,23 @@ Le cœur scelle l'audio de chaque réunion (ADR 0005), sous une clé tirée de l
 
    | Octets | Contenu |
    | --- | --- |
-   | 8 | La marque : `NTTMEET1` pour une réunion, `NTTINDX1` pour l'index. Le chiffre est la version du sceau, pas celle du JSON |
+   | 8 | La marque : `NTTMEET1` pour une réunion, `NTTINDX1` pour l'index, `NTTDELE1` pour la trace d'une suppression. Le chiffre est la version du sceau, pas celle du JSON |
    | 32 | Le sel, tiré à chaque écriture |
    | 24 | Le nonce, tiré à chaque écriture |
    | n | Le JSON, scellé en entier par XChaCha20-Poly1305 (`secret.rs`) |
    | 16 | Le sceau |
 
-2. **Une clé par fichier, et par sorte de fichier.** La clé du fichier est tirée de la clé de l'app par HKDF, avec le sel et une étiquette : `notitia meeting 1` ou `notitia index 1`. Ce qui scelle une réunion n'ouvre ni un index ni un audio.
-3. **Un fichier ne s'ouvre que sous son nom.** L'en-tête est scellé avec le JSON, et pour une réunion son identifiant aussi. Copié sous le nom d'une autre réunion, le fichier est refusé, y compris quand l'app lit ses lignes. Avant, seule la liste vérifiait l'identifiant lu.
+2. **Une clé par fichier, et par sorte de fichier.** La clé du fichier est tirée de la clé de l'app par HKDF, avec le sel et une étiquette : `notitia meeting 1`, `notitia index 1` ou `notitia deleted 1`. Ce qui scelle une réunion n'ouvre ni un index, ni une trace, ni un audio.
+3. **Un fichier ne s'ouvre que sous son nom.** L'en-tête est scellé avec le JSON, et pour une réunion ou sa trace son identifiant aussi. Copié sous le nom d'une autre réunion, le fichier est refusé, y compris quand l'app lit ses lignes. Avant, seule la liste vérifiait l'identifiant lu.
 4. **Un fichier qui ne s'ouvre pas reste sur le disque, caché.** C'est le cas d'une autre clé, d'un sceau plus récent (`NTTMEET2`) ou d'octets changés. Une mise à jour, ou la clé retrouvée, le relira. Le cœur n'efface que ce que l'utilisateur supprime.
 5. **Les fichiers d'avant le sceau sont migrés au lancement.** Un fichier dont le premier octet visible est `{` est du JSON en clair : il est lu, puis rejoint les fichiers en retard (`behind`), et le chemin habituel le réécrit scellé juste après la liste. Un fichier en clair n'entre jamais dans l'index : un index scellé qui le croirait à jour ne le relirait plus, et il resterait en clair pour toujours. Un index en clair, écrit avant, ne fait pas foi : il est remplacé dès ce lancement, même par un index vide, car il garde titres et comptes rendus en clair.
 6. **Sans clé, rien n'est écrit qui contienne une réunion.** C'est le cas de l'iPhone tant qu'il n'a pas sa clé (US-81), et d'un Android dont le Keystore a un raté passager (ADR 0007, point 5).
    - Les fichiers en clair d'avant se lisent, et les fichiers scellés sont cachés.
-   - Une modification reste en mémoire, et l'événement `unsaved` la signale. Une suppression, elle, se fait : elle n'écrit aucun mot.
+   - Une modification reste en mémoire, et l'événement `unsaved` la signale. Une suppression, elle, se fait : elle n'écrit aucun mot, ni trace (ADR 0020, règle 14).
    - L'index n'est pas écrit.
 
    Ce mode ne coûte rien à l'iPhone d'aujourd'hui : sans clé il n'enregistre rien (`failed(storage)`), et ses réunions d'exemple ne s'écrivent jamais.
-7. **`device` et `settings` restent en clair** : le premier est un identifiant tiré au hasard, le second les choix de l'utilisateur (ADR 0016). Ni l'un ni l'autre ne dit rien d'une réunion.
+7. **`device` et `settings` restent en clair** : le premier est un identifiant tiré au hasard, le second les choix de l'utilisateur (ADR 0016). Ni l'un ni l'autre ne dit rien d'une réunion. La trace d'une suppression, `<id>.deleted`, ne contient aucun mot non plus, mais elle est scellée : ses dates disent quand l'utilisateur a travaillé sur une réunion supprimée, et une trace posée par une autre app supprimerait la réunion sur chaque appareil relié.
 8. **Un témoin du sceau, version 1** (`core/tests/fixtures/meeting-sealed-v1.notitia`), a été scellé une seule fois par la clé de test `key(1)`. Il contient `meeting-v2.notitia`, et son empreinte est épinglée dans `core/src/testing.rs` (ADR 0009).
 
 ### Les écarts avec la fiche du 17 novembre

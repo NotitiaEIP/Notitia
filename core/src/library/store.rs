@@ -1,25 +1,37 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use time::UtcDateTime;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+use super::devices::{self, Devices};
+use super::identity;
 use super::index::{Index, Stat};
 use super::sealed::{self, Kind};
 use super::settings::{self, Settings};
-use crate::format;
-use crate::meeting::{Meeting, MeetingId};
+use crate::format::{self, versioned};
+use crate::meeting::{Meeting, MeetingId, Trace};
 use crate::secret::Key;
+use crate::secret::noise::Identity;
 
 // The names the Kotlin app gave: the core takes over the folder of a phone as it stands.
 const EXTENSION: &str = ".notitia";
 const DRAFT: &str = ".tmp";
 const AUDIO: &str = ".audio";
+// The audio a linked device is sending, until all of it is there (docs/adr/0020-lien-entre-appareils.md, rule 31): taken
+// for a recording stopped there, a third device would copy it as whole.
+const PART: &str = ".audio.part";
+// What a deletion leaves of a meeting, under its name: never removed, or a linked device would bring it back.
+const TRACE: &str = ".deleted";
 const DEVICE: &str = "device";
 const INDEX: &str = "index";
 const SETTINGS: &str = "settings";
+// The key pair of this device, and the devices it is linked to (docs/adr/0020-lien-entre-appareils.md).
+const LINK: &str = "link";
+const DEVICES: &str = "devices";
 // The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
 const CALL: &str = "call";
 // Locked by the one session that keeps the meetings of the folder (Library::open_at), tried for half a second.
@@ -35,6 +47,37 @@ pub(super) struct Store {
     key: Option<Key>,
 }
 
+// What the bytes of a small sealed file say, once opened.
+pub(super) enum Decoded<T> {
+    Read(T),
+    Damaged,
+    // A newer app wrote it.
+    Foreign,
+}
+
+impl<T> Decoded<T> {
+    // What the bytes say of themselves: a newer version's, or of ours and then read by `read`, or damaged. The one rule
+    // of every small file of the link.
+    pub(super) fn of(bytes: &[u8], version: u32, read: impl FnOnce(&[u8]) -> Option<T>) -> Self {
+        match versioned::version(bytes) {
+            Some(found) if found > version => Self::Foreign,
+            Some(found) if found == version => read(bytes).map_or(Self::Damaged, Self::Read),
+            _ => Self::Damaged,
+        }
+    }
+}
+
+// What a small sealed file of the link is, as the folder holds it.
+pub(super) enum Found<T> {
+    Absent,
+    Read(T),
+    // Does not open or does not read: sealed by a key that was lost, or damaged, or not a seal at all. It is replaced.
+    Lost,
+    // A newer app's seal, or JSON of a newer version: never written over, and nothing is linked until the app is
+    // updated.
+    Foreign,
+}
+
 // What the folder holds, as a launch finds it.
 pub(super) struct Loaded {
     // Without their lines.
@@ -43,6 +86,10 @@ pub(super) struct Loaded {
     pub index: Option<Index>,
     // Read from a file written in clear, before the files were sealed: to be written again, sealed.
     pub clear: Vec<MeetingId>,
+    // Every meeting deleted, told by the name of its trace: a launch opens none.
+    pub deleted: BTreeSet<MeetingId>,
+    // Deleted, its file still there: the app was killed between the trace and the file. Never listed, to be removed.
+    pub unfinished: Vec<MeetingId>,
 }
 
 impl Store {
@@ -103,10 +150,32 @@ impl Store {
         settings::decode(&self.read_file(SETTINGS).ok()?)
     }
 
+    // Whether the file of the choices is there, read or not: one a newer app wrote is never written over.
+    pub fn has_settings(&self) -> bool {
+        self.directory.join(SETTINGS).try_exists().unwrap_or(true)
+    }
+
     // In clear, as the device is: a choice holds no word of a meeting, so it is kept without a key too.
     pub fn keep_settings(&self, settings: &Settings) -> io::Result<()> {
         let bytes = settings::encode(settings).ok_or(io::ErrorKind::InvalidData)?;
         self.write_file(SETTINGS, &bytes)
+    }
+
+    // The key pair of this device: an error without the key of the app, which seals it.
+    pub fn link(&self) -> io::Result<Found<Identity>> {
+        self.found(LINK, Kind::Link, identity::decode)
+    }
+
+    pub fn keep_link(&self, identity: &Identity) -> io::Result<()> {
+        self.write_sealed(LINK, Kind::Link, &identity::encode(identity))
+    }
+
+    pub fn devices(&self) -> io::Result<Found<Devices>> {
+        self.found(DEVICES, Kind::Devices, devices::decode)
+    }
+
+    pub fn keep_devices(&self, devices: &Devices) -> io::Result<()> {
+        self.write_sealed(DEVICES, Kind::Devices, &devices::encode(devices).ok_or(io::ErrorKind::InvalidData)?)
     }
 
     // None when there is no file, or it cannot be read: the guard then starts afresh.
@@ -152,18 +221,26 @@ impl Store {
         let mut index = Index::read_at(now);
         let (mut meetings, mut clear) = (Vec::new(), Vec::new());
         let mut trusted = 0;
-        let (mut audios, mut files) = (Vec::new(), HashSet::new());
+        let (mut audios, mut files, mut unfinished) = (Vec::new(), HashSet::new(), Vec::new());
+        let mut names = Vec::new();
         for entry in fs::read_dir(&self.directory)? {
-            let name = entry?.file_name();
-            let Some(name) = name.to_str() else { continue };
+            names.extend(entry?.file_name().into_string());
+        }
+        let deleted: BTreeSet<MeetingId> =
+            names.iter().filter_map(|name| MeetingId::new(name.strip_suffix(TRACE)?).ok()).collect();
+        for name in &names {
             if name.ends_with(DRAFT) {
                 let _ = fs::remove_file(self.directory.join(name));
-            } else if name.ends_with(AUDIO) {
+            } else if name.ends_with(AUDIO) || name.ends_with(PART) {
                 audios.push(name.to_owned());
             } else if let Some(named) = name.strip_suffix(EXTENSION) {
                 // Read or not: a meeting a newer app wrote keeps its audio.
                 files.insert(named.to_owned());
                 let Ok(id) = MeetingId::new(named) else { continue };
+                if deleted.contains(&id) {
+                    unfinished.push(id);
+                    continue;
+                }
                 // Its size and date before its words: a file that changes in between is kept newer than its date
                 // says, and the next launch reads it again. The other way round would hide the change.
                 let file = fs::metadata(self.directory.join(name)).ok().as_ref().and_then(Stat::of);
@@ -188,13 +265,15 @@ impl Store {
                 meetings.push(meeting);
             }
         }
-        // An audio whose meeting is gone: the app was killed between the two files of a deletion.
-        for audio in audios.iter().filter(|audio| !audio.strip_suffix(AUDIO).is_some_and(|named| files.contains(named)))
-        {
+        // An audio, or the part of one, whose meeting is gone: the app was killed between the two files of a deletion.
+        let attached = |audio: &String| {
+            audio.strip_suffix(AUDIO).or_else(|| audio.strip_suffix(PART)).is_some_and(|named| files.contains(named))
+        };
+        for audio in audios.iter().filter(|audio| !attached(audio)) {
             let _ = fs::remove_file(self.directory.join(audio));
         }
         let unchanged = !unusable && trusted == known.len() && trusted == index.len();
-        Ok(Loaded { meetings, index: (!unchanged).then_some(index), clear })
+        Ok(Loaded { meetings, index: (!unchanged).then_some(index), clear, deleted, unfinished })
     }
 
     // A cache: when it cannot be written, or without a key, the next launch reads the files again.
@@ -210,12 +289,31 @@ impl Store {
         self.decode(id).map(|(meeting, _)| meeting)
     }
 
-    // Sealed, or not at all.
+    // As the link sends it: sealed. A meeting in clear has never left this device, so deleting it without a key, and
+    // without a trace, lets no linked device bring it back.
+    pub fn sealed(&self, id: &MeetingId) -> io::Result<Meeting> {
+        match self.decode(id)? {
+            (meeting, true) => Ok(meeting),
+            (_, false) => Err(io::ErrorKind::PermissionDenied.into()),
+        }
+    }
+
     pub fn write(&self, meeting: &Meeting) -> io::Result<()> {
-        let key = self.key.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
         let json = format::encode(meeting).map_err(|_| io::ErrorKind::InvalidData)?;
-        let bytes = sealed::seal(key, Kind::Meeting(&meeting.id), &json).map_err(|_| io::ErrorKind::Other)?;
-        self.write_file(&file_of(&meeting.id), &bytes)
+        self.write_sealed(&file_of(&meeting.id), Kind::Meeting(&meeting.id), &json)
+    }
+
+    // Flushed with its folder before the file of its meeting goes: killed in between, the next launch finds the trace
+    // and finishes the deletion; the other way round, a linked device would bring the meeting back.
+    pub fn keep_trace(&self, id: &MeetingId, trace: &Trace) -> io::Result<()> {
+        let json = trace.encode().ok_or(io::ErrorKind::InvalidData)?;
+        self.write_sealed(&trace_of(id), Kind::Deleted(id), &json)
+    }
+
+    // A trace this app cannot read, damaged or of a newer app, is an error: it stays as it is, its meeting deleted.
+    pub fn trace(&self, id: &MeetingId) -> io::Result<Trace> {
+        let json = self.unsealed(Kind::Deleted(id), &self.read_file(&trace_of(id))?)?;
+        Trace::decode(&json).ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 
     // The audio of a meeting, which only src/audio reads: opened to read, and to write when it is to be `made`, the
@@ -233,10 +331,48 @@ impl Store {
         self.directory.join(audio_of(id)).try_exists().unwrap_or(false)
     }
 
-    // An audio already gone is no failure. One that cannot be deleted stays: its meeting is marked erased, and the
-    // next tidy-up tries again.
+    // The part of an audio a linked device is sending, opened to write: nothing but the link reads one. Only the one who
+    // begins it has it `made`: a part deleted since, with its meeting, is not made again by the next second.
+    pub fn part(&self, id: &MeetingId, made: bool) -> io::Result<File> {
+        let file = owned().read(true).write(true).create(made).open(self.directory.join(part_of(id)))?;
+        if made {
+            self.flush_folder();
+        }
+        Ok(file)
+    }
+
+    pub fn has_part(&self, id: &MeetingId) -> bool {
+        self.directory.join(part_of(id)).try_exists().unwrap_or(false)
+    }
+
+    // The part is now the audio: renamed, the one move that says it is whole, and no open file in the way (Windows
+    // refuses to rename one that is held).
+    pub fn settle_part(&self, id: &MeetingId) -> io::Result<()> {
+        fs::rename(self.directory.join(part_of(id)), self.directory.join(audio_of(id)))?;
+        self.flush_folder();
+        Ok(())
+    }
+
+    // A part that was never begun, or that is gone already, is no failure.
+    pub fn drop_part(&self, id: &MeetingId) {
+        if fs::remove_file(self.directory.join(part_of(id))).is_ok() {
+            self.flush_folder();
+        }
+    }
+
+    // Whether the file of a meeting is there, read or not: a meeting a newer app wrote is never written over.
+    pub fn has_file(&self, id: &MeetingId) -> bool {
+        self.directory.join(file_of(id)).try_exists().unwrap_or(true)
+    }
+
+    // An audio already gone is no failure, and nor is the part of one a linked device was sending. One that cannot be
+    // deleted stays: its meeting is marked erased, and the next tidy-up tries again.
     pub fn erase_audio(&self, ids: &[MeetingId]) {
-        let erased = ids.iter().filter(|id| fs::remove_file(self.directory.join(audio_of(id))).is_ok()).count();
+        let erased = ids
+            .iter()
+            .flat_map(|id| [audio_of(id), part_of(id)])
+            .filter(|name| fs::remove_file(self.directory.join(name)).is_ok())
+            .count();
         if erased > 0 {
             self.flush_folder();
         }
@@ -246,7 +382,7 @@ impl Store {
     // before it, the app finds an audio without a meeting at its next launch, never a deleted meeting back.
     pub fn remove(&self, id: &MeetingId) -> io::Result<()> {
         let file = file_of(id);
-        for name in [draft_of(&file), file, audio_of(id)] {
+        for name in [draft_of(&file), file, part_of(id), audio_of(id)] {
             match fs::remove_file(self.directory.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
@@ -254,6 +390,13 @@ impl Store {
         }
         self.flush_folder();
         Ok(())
+    }
+
+    // Sealed, or not at all.
+    fn write_sealed(&self, name: &str, kind: Kind, json: &[u8]) -> io::Result<()> {
+        let key = self.key.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
+        let bytes = sealed::seal(key, kind, json).map_err(|_| io::ErrorKind::Other)?;
+        self.write_file(name, &bytes)
     }
 
     // And whether its file was sealed. A file in clear was written before the seal, and is still read: without a key,
@@ -264,6 +407,27 @@ impl Store {
         let json = if sealed { self.unsealed(Kind::Meeting(id), &file)? } else { file };
         let meeting = format::decode(&json).map_err(|_| io::ErrorKind::InvalidData)?;
         Ok((meeting, sealed))
+    }
+
+    // The key is looked for before the file is read: the system says `PermissionDenied` too when it refuses to read
+    // it, and a file that cannot be read now is not one that is not there.
+    fn found<T>(&self, name: &str, kind: Kind, decode: impl FnOnce(&[u8]) -> Decoded<T>) -> io::Result<Found<T>> {
+        let key = self.key.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
+        let file = match self.read_file(name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Absent),
+            Err(error) => return Err(error),
+        };
+        Ok(match sealed::open(key, kind, &file) {
+            // What is read is wiped when it is dropped: a private key is in it.
+            Ok(json) => match decode(&Zeroizing::new(json)) {
+                Decoded::Read(read) => Found::Read(read),
+                Decoded::Damaged => Found::Lost,
+                Decoded::Foreign => Found::Foreign,
+            },
+            Err(_) if sealed::newer(kind, &file) => Found::Foreign,
+            Err(_) => Found::Lost,
+        })
     }
 
     fn unsealed(&self, kind: Kind, file: &[u8]) -> io::Result<Vec<u8>> {
@@ -300,12 +464,20 @@ fn file_of(id: &MeetingId) -> String {
     format!("{}{EXTENSION}", id.as_str())
 }
 
+fn trace_of(id: &MeetingId) -> String {
+    format!("{}{TRACE}", id.as_str())
+}
+
 fn draft_of(name: &str) -> String {
     format!("{name}{DRAFT}")
 }
 
 fn audio_of(id: &MeetingId) -> String {
     format!("{}{AUDIO}", id.as_str())
+}
+
+fn part_of(id: &MeetingId) -> String {
+    format!("{}{PART}", id.as_str())
 }
 
 // A new file is for its owner alone, as the folder is. Windows has no such mode: there the folder of the app sits in
@@ -331,8 +503,8 @@ mod tests {
     use time::macros::utc_datetime;
 
     use super::*;
+    use crate::meeting::KeepAudio;
     use crate::meeting::testing::{heard, id, meeting, written};
-    use crate::meeting::{Extra, KeepAudio};
     use crate::secret::testing::key;
 
     const V1_BY_KOTLIN: &str = include_str!("../../tests/fixtures/meeting-v1.notitia");
@@ -467,7 +639,7 @@ mod tests {
         store.write(&heard("recorded-2")).unwrap();
         fs::write(store.directory.join(FILE), V1_BY_KOTLIN).unwrap();
         let keyless = Store::open(store.directory.clone(), None).unwrap();
-        let Loaded { meetings, index, clear } = keyless.load(OPENED).unwrap();
+        let Loaded { meetings, index, clear, .. } = keyless.load(OPENED).unwrap();
         let listed: Vec<String> = meetings.into_iter().map(|meeting| meeting.id.into()).collect();
         assert_eq!((listed, clear), (vec!["recorded-1".to_owned()], vec![id("recorded-1")]));
         index.into_iter().for_each(|index| keyless.keep(index));
@@ -492,7 +664,7 @@ mod tests {
     }
 
     fn chosen(keep_audio: KeepAudio) -> Settings {
-        Settings { keep_audio, extra: Extra::new() }
+        Settings { keep_audio, ..Settings::default() }
     }
 
     #[test]
@@ -623,7 +795,7 @@ mod tests {
         assert_eq!(read_from_the_files.len(), 2);
         let index = index_json(&store);
         assert!(index.contains("Revue de sprint") && !index.contains("transcript"));
-        let Loaded { meetings: mut kept, index: to_write, clear } = store.load(LATER).unwrap();
+        let Loaded { meetings: mut kept, index: to_write, clear, .. } = store.load(LATER).unwrap();
         kept.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(kept, read_from_the_files);
         assert!(to_write.is_none() && clear.is_empty());
@@ -652,7 +824,7 @@ mod tests {
         store.write(&heard("recorded-2")).unwrap();
         ["recorded-1", "recorded-2"].iter().for_each(|meeting| store.date(&id(meeting), BEFORE));
         for launch in [OPENED, LATER] {
-            let Loaded { meetings, index, clear } = store.load(launch).unwrap();
+            let Loaded { meetings, index, clear, .. } = store.load(launch).unwrap();
             index.into_iter().for_each(|index| store.keep(index));
             assert_eq!((meetings.len(), clear), (2, vec![id("recorded-1")]));
         }

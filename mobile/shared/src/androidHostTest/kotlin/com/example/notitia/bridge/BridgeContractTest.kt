@@ -33,6 +33,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -145,6 +146,37 @@ class BridgeContractTest {
         assertEquals(listOf(none, engines), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
     }
 
+    // The devices linked are told, and forgotten, in the text the core writes and reads.
+    @Test
+    fun theLinkedDevicesAreToldAndForgottenAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("devices.json").readText()).jsonObject
+        val key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        assertEquals(fixture.getValue("forget"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), ForgetDevice(key)))
+        val told = CoreEvent.Devices(
+            listOf(
+                LinkedDevice(key, "computer-1", "Ordinateur de Clément"),
+                LinkedDevice("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
+            ),
+        )
+        assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
+        assertEquals(CoreEvent.Devices(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
+    }
+
+    // How a connection ends, in the text the core writes: each of the three, and every reason of a refusal.
+    @Test
+    fun theEndsOfAConnectionAreReadAsTheCoreWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("connection.json").readText()).jsonObject
+        val read = { element: JsonElement -> checkNotNull(readConnectionEnd(element.toString())) }
+        val peer = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        val conflicts = listOf(Conflict("recorded-1", "title", "phone-2", "computer-1"), Conflict(null, "devices", "computer-1", "phone-2"))
+        assertEquals(ConnectionEnd.Synced(peer, documents = 3, audios = 1, conflicts), read(fixture.getValue("synced")))
+        assertEquals(ConnectionEnd.Why.entries, fixture.getValue("refused").jsonArray.map { (read(it) as ConnectionEnd.Refused).why })
+        assertEquals(listOf(false, true), fixture.getValue("cut").jsonArray.map { (read(it) as ConnectionEnd.Cut).opened })
+        // What the app says when the core could not: the same text as the core's own.
+        assertEquals(fixture.getValue("broken"), CoreJson.parseToJsonElement(checkNotNull(brokenTurn().end)))
+        assertEquals(null, readConnectionEnd("""{"type":"gone"}"""))
+    }
+
     // The models the core runs itself are offered beside the engines, the core says which it refuses and why, and the
     // app says how its last process ended, in the text the core reads and writes.
     @Test
@@ -241,5 +273,25 @@ class BridgeContractTest {
         val actions = (meeting.minutes as MinutesState.Written).minutes.actions
         assertEquals(listOf("0", "1"), actions.map { it.id })
         assertEquals(ActionSource("Je prépare la démo.", speaker = null, at = 12.minutes + 4.seconds), actions.first().source)
+    }
+
+    // The same meeting once each value carries its mark (ADR 0020): the app reads it as if they were not there.
+    @Test
+    fun aMeetingWhoseValuesAreMarkedIsReadAsTheSame() {
+        val read = { name: String ->
+            val file = CoreJson.parseToJsonElement(fixtures.resolve(name).readText()).jsonObject
+            CoreJson.decodeFromJsonElement(Meeting.serializer(), file.getValue("meeting"))
+        }
+        assertEquals(read("meeting-v2.notitia"), read("meeting-v2-linked.notitia"))
+    }
+
+    // And once it says which device recorded it (ADR 0020, rule 15): a field the app does not read.
+    @Test
+    fun aMeetingThatSaysWhereItWasRecordedIsReadAsTheSame() {
+        val read = { name: String ->
+            val file = CoreJson.parseToJsonElement(fixtures.resolve(name).readText()).jsonObject
+            CoreJson.decodeFromJsonElement(Meeting.serializer(), file.getValue("meeting"))
+        }
+        assertEquals(read("meeting-v2.notitia"), read("meeting-v2-recorded.notitia"))
     }
 }

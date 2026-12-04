@@ -1,0 +1,17 @@
+{
+  "synced": {"type":"synced","peer":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","documents":3,"audios":1,"conflicts":[{"meeting":"recorded-1","what":"title","kept":"phone-2","lost":"computer-1"},{"meeting":null,"what":"devices","kept":"computer-1","lost":"phone-2"}]},
+  "refused": [
+    {"type":"refused","why":"newer"},
+    {"type":"refused","why":"older"},
+    {"type":"refused","why":"forgotten"},
+    {"type":"refused","why":"unknown"},
+    {"type":"refused","why":"expired"},
+    {"type":"refused","why":"broken"},
+    {"type":"refused","why":"locked"}
+  ],
+  "cut": [
+    {"type":"cut","opened":false},
+    {"type":"cut","opened":true}
+  ],
+  "broken": {"type":"refused","why":"broken"}
+}

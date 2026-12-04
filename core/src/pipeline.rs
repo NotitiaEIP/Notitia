@@ -278,8 +278,9 @@ impl Worker {
     fn run(mut self) {
         loop {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
-            // it, so a meeting listed and still recorded is never taken for one that ended.
-            let owed = self.library.kept(Job::owed);
+            // it, so a meeting listed and still recorded is never taken for one that ended. Only the meetings this
+            // device recorded: the audio of a copy is not whole, and what it would hear would win over the recorder's.
+            let owed = self.library.ours(Job::owed);
             let (generation, offers, held, cause) = {
                 let mut signal = lock(&self.shared.signal);
                 if signal.closing {
@@ -287,8 +288,9 @@ impl Worker {
                 }
                 (signal.generation, signal.offers, signal.held.clone(), signal.cause.take())
             };
+            // A listener that panics when told of a refused model leaves it refused, and the thread goes on.
             if cause.is_some() {
-                self.judge(cause);
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| self.judge(cause)));
             }
             if held.is_none() {
                 self.deferred.clear();
@@ -490,7 +492,7 @@ impl Worker {
         self.judge(cause);
         let Some(key) = model.key() else {
             model.refuse(Refusal::Missing);
-            self.engines.retell();
+            self.retell();
             return Guarded::Instead(Instead::Wait);
         };
         if self.guard.has_crashed(key) {
@@ -512,7 +514,7 @@ impl Worker {
                 Err(Load::Stopped) => return Guarded::Instead(Instead::Wait),
                 Err(Load::Refused(why)) => {
                     model.refuse(why);
-                    self.engines.retell();
+                    self.retell();
                     return Guarded::Instead(Instead::Wait);
                 }
             }
@@ -522,6 +524,11 @@ impl Worker {
             return Guarded::Instead(Instead::GiveUp);
         }
         self.guard.calling(&hear).map_or(Guarded::Instead(Instead::Aside), Guarded::Go)
+    }
+
+    // The model stays refused whatever the app's listener does: a fault of it must not put the meeting aside.
+    fn retell(&self) {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| self.engines.retell()));
     }
 
     // The call the app last died in, judged once: a model it trips is refused from now on, and the app told.
@@ -535,7 +542,7 @@ impl Worker {
         self.engines.compiled().crash(model.clone());
         let current = self.engines.current();
         current.models().filter(|held| held.key() == Some(model)).for_each(|held| held.refuse(Refusal::Crashed));
-        self.engines.retell();
+        self.retell();
     }
 }
 
@@ -569,6 +576,7 @@ mod tests {
 
     use super::*;
     use crate::engine::{About, Engine, Segment};
+    use crate::library::link::Document;
     use crate::library::{Event, LibraryError, Listener};
     use crate::meeting::testing::{id, meeting};
     use crate::meeting::{MinutesDraft, TranscriptLine};
@@ -944,10 +952,10 @@ mod tests {
         calling.recv().unwrap();
         pipeline.forget(std::slice::from_ref(&meeting));
         library.apply(Change::Delete { meetings: vec![meeting.clone()] });
-        // Its audio is not held open by the call: every system deletes it.
+        // Its audio is not held open by the call: every system deletes it. What the deletion left of it stays.
         let files =
             fs::read_dir(folder.path()).unwrap().filter_map(|entry| entry.unwrap().file_name().into_string().ok());
-        assert_eq!(files.filter(|name| name.starts_with("recorded-1")).count(), 0);
+        assert_eq!(files.filter(|name| name.starts_with("recorded-1")).collect::<Vec<_>>(), ["recorded-1.deleted"]);
         let changes = told.edges(&meeting).len();
         go.send(()).unwrap();
         pipeline.settled();
@@ -1017,6 +1025,31 @@ mod tests {
         let waiting = library.meeting(&starting).unwrap();
         assert_eq!((waiting.transcribed_ms, waiting.minutes), (Some(0), MinutesState::Writing));
         assert_eq!(ear.calls(), []);
+    }
+
+    // Being heard on the phone, its audio only partly here: heard from here, its transcript would end where the audio
+    // does, and its mark, the later, would win over the device that is still hearing it.
+    #[test]
+    fn a_meeting_recorded_elsewhere_is_never_heard_here_and_is_left_as_it_came() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let elsewhere = Meeting {
+            recorded_on: Some("phone-1".into()),
+            transcribed_ms: Some(0),
+            minutes: MinutesState::Writing,
+            ..meeting("recorded-1")
+        };
+        library.receive(Document::Meeting(elsewhere.clone())).unwrap();
+        // Its audio, as far as it has come: enough for an engine to be called, were the meeting heard here.
+        let mut writer = library.record(&id("recorded-1"), 1).unwrap();
+        frames(&sentences(&[5_000])).iter().for_each(|frame| writer.write(&[*frame]).unwrap());
+        writer.finish().unwrap();
+        let ear = Ear::new(30_000, vec![]);
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        pipeline.changed();
+        pipeline.settled();
+        assert_eq!(ear.calls(), []);
+        assert_eq!(library.meeting(&id("recorded-1")), Ok(elsewhere));
     }
 
     #[test]

@@ -94,6 +94,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is BoardAsk -> tell(board(asked))
             // What the core makes of it is tested in Rust, where the guard of its models lives.
             is Exited -> Unit
+            // The same: the core forgets a device and tells the list.
+            is ForgetDevice -> Unit
         }
         return null
     }
@@ -133,6 +135,17 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
         tellEngines(read.second)
         return null
     }
+
+    // Nothing is linked to a fake: the linking is tested in Rust, and on two real cores (RustLinkTest).
+    override fun invite(name: String, address: String): String? = null
+
+    override fun scanned(text: String): String? = null
+
+    override fun dial(key: String): CoreConnection? = null
+
+    override fun join(text: String, name: String): CoreConnection? = null
+
+    override fun answer(): CoreConnection? = null
 
     // The engines lent last, run as the core would, from its own side of the bridge.
     fun run(engine: String, request: String, sound: ByteArray = ByteArray(0)): String =

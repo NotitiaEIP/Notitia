@@ -34,6 +34,10 @@ internal fun readEvent(event: String): CoreEvent? = try {
     null
 }
 
+// A device the user linked to this one: its key says which to call.
+@Serializable
+internal data class LinkedDevice(val key: String, val device: String, val name: String)
+
 @Serializable
 internal data class EngineAbout(val name: String, val remote: Boolean)
 
@@ -72,6 +76,12 @@ enum class ExitCause {
     @SerialName("other")
     Other,
 }
+
+// The user forgets a linked device: for good, on every device after the next synchronisation. The key is the one
+// the devices event gave.
+@Serializable
+@SerialName("forgetDevice")
+internal data class ForgetDevice(val key: String) : CoreRequest
 
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
@@ -188,6 +198,12 @@ internal sealed interface CoreEvent {
     @SerialName("settings")
     data class Settings(val keepAudio: KeepAudio) : CoreEvent
 
+    // The devices linked to this one, without this device: once the meetings are listed, then when one is linked,
+    // renamed or forgotten. Empty while the list cannot be read: nobody is to be called then.
+    @Serializable
+    @SerialName("devices")
+    data class Devices(val devices: List<LinkedDevice>) : CoreEvent
+
     // The board of the day asked, told to the one who asked. A group this app does not know makes it unreadable, so
     // it is skipped and the board shown before stays.
     @Serializable
@@ -258,4 +274,65 @@ internal sealed interface CoreEvent {
             Interrupted,
         }
     }
+}
+
+// How a connection ended, in the text of its last turn (core/tests/fixtures/bridge/connection.json).
+@Serializable
+internal sealed interface ConnectionEnd {
+    // Both devices hold the same now. Only keys, counts and the names of values: never a word of a meeting.
+    @Serializable
+    @SerialName("synced")
+    data class Synced(
+        val peer: String,
+        val documents: Int,
+        val audios: Int,
+        val conflicts: List<Conflict> = emptyList(),
+    ) : ConnectionEnd
+
+    // Nothing was synchronised. Newer: the other app is newer and this one is the one to update. Forgotten: by the
+    // user, here or there. Unknown: the other is not linked to this device.
+    @Serializable
+    @SerialName("refused")
+    data class Refused(val why: Why) : ConnectionEnd
+
+    // The socket closed before the end. What was received stays. opened false: the devices had not proved their keys,
+    // so the key aimed at may not be the one that answers, and the next of the known keys is to be tried.
+    @Serializable
+    @SerialName("cut")
+    data class Cut(val opened: Boolean) : ConnectionEnd
+
+    @Serializable
+    enum class Why {
+        @SerialName("newer")
+        Newer,
+
+        @SerialName("older")
+        Older,
+
+        @SerialName("forgotten")
+        Forgotten,
+
+        @SerialName("unknown")
+        Unknown,
+
+        @SerialName("expired")
+        Expired,
+
+        @SerialName("broken")
+        Broken,
+
+        @SerialName("locked")
+        Locked,
+    }
+}
+
+// A value two devices wrote and one lost: meeting is null for the settings and for the devices.
+@Serializable
+internal data class Conflict(val meeting: String? = null, val what: String, val kept: String, val lost: String)
+
+// null for a text this app cannot read, which the screens then show as any fault of the connection.
+internal fun readConnectionEnd(text: String): ConnectionEnd? = try {
+    CoreJson.decodeFromString<ConnectionEnd>(text)
+} catch (_: IllegalArgumentException) {
+    null
 }

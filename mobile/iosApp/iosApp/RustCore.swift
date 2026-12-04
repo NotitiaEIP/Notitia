@@ -83,6 +83,41 @@ final class RustCore: NSObject, Shared.NotitiaCore {
         }
     }
 
+    func invite(name: String, address: String) -> String? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return try? bridge.invite(name: name, address: address)
+    }
+
+    func scanned(text: String) -> String? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return try? bridge.scanned(text: text)
+    }
+
+    func dial(key: String) -> Shared.CoreConnection? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return (try? bridge.dial(key: key)).map { RustConnection($0) }
+    }
+
+    func join(text: String, name: String) -> Shared.CoreConnection? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return (try? bridge.join(text: text, name: name)).map { RustConnection($0) }
+    }
+
+    func answer() -> Shared.CoreConnection? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return (try? bridge.answer()).map { RustConnection($0) }
+    }
+
     // Anything but a BridgeError is a fault of the bridge itself: a panic of the core, say.
     private func failure(of error: Error) -> Shared.CoreFailure {
         guard let error = error as? BridgeError else {
@@ -121,5 +156,31 @@ private final class EnginesAdapter: BridgeEngines, @unchecked Sendable {
 
     func run(engine: String, request: String, sound: Data) -> String {
         engines.run(engine: engine, request: request, sound: CoreBytesKt.bytes(data: sound))
+    }
+}
+
+// One connection to another device: Kotlin calls it from a thread of its own, one call at a time. Any error, a panic of
+// the core say, ends the connection as broken, which the app has nothing else to do with.
+private final class RustConnection: NSObject, Shared.CoreConnection {
+    private let connection: BridgeConnection
+
+    init(_ connection: BridgeConnection) {
+        self.connection = connection
+        super.init()
+    }
+
+    func receive(bytes: KotlinByteArray) -> Shared.CoreTurn {
+        turn { try connection.receive(bytes: CoreBytesKt.data(bytes: bytes)) }
+    }
+
+    func closed() -> Shared.CoreTurn {
+        turn { try connection.closed() }
+    }
+
+    private func turn(_ ask: () throws -> ConnectionTurn) -> Shared.CoreTurn {
+        guard let turn = try? ask() else {
+            return NotitiaCoreKt.brokenTurn()
+        }
+        return Shared.CoreTurn(send: CoreBytesKt.bytes(data: turn.send), more: turn.more, end: turn.end)
     }
 }
