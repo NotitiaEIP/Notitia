@@ -1,6 +1,7 @@
 ---
 import "../styles/tokens.css";
 import "../styles/global.css";
+import { home } from "../site";
 
 interface Props {
   title?: string;
@@ -11,7 +12,8 @@ const {
   title,
   description = "Notitia enregistre vos réunions, les transcrit et en tire un compte rendu, sans que rien ne quitte votre téléphone.",
 } = Astro.props;
-const home = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+// The page itself has the big button: the header does not repeat it.
+const onBeta = Astro.url.pathname.replace(/\/$/, "").endsWith("/beta");
 ---
 
 <!doctype html>
@@ -34,6 +36,15 @@ const home = import.meta.env.BASE_URL.replace(/\/?$/, "/");
         <img src={`${home}apple-touch-icon.png`} alt="" width="32" height="32" />
         Notitia
       </a>
+      {
+        !onBeta && (
+          <nav aria-label="Principale">
+            <a class="button compact" href={`${home}beta/`}>
+              Rejoindre la bêta
+            </a>
+          </nav>
+        )
+      }
     </header>
     <main id="contenu" class="wrap">
       <slot />

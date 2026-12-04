@@ -1,6 +1,7 @@
 ---
 import Screen from "../components/Screen.astro";
 import Base from "../layouts/Base.astro";
+import { home } from "../site";
 import actionsDark from "../assets/screens/actions-sombre.webp";
 import actionsLight from "../assets/screens/actions-clair.webp";
 import minutesDark from "../assets/screens/compte-rendu-sombre.webp";
@@ -15,6 +16,7 @@ import minutesLight from "../assets/screens/compte-rendu-clair.webp";
       action par ligne, avec son responsable. Tout se fait sur l’appareil, même en mode avion.
     </p>
     <p class="note">La bêta arrive en février, sur Android et iPhone.</p>
+    <p><a class="button" href={`${home}beta/`}>Rejoindre la bêta</a></p>
   </section>
 
   <section class="blocks" aria-label="Notitia en bref">
