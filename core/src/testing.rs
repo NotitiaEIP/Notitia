@@ -164,10 +164,11 @@ fn value_at(file: &[u8], mut at: usize) -> Option<(usize, usize)> {
 // Every witness of a format, as an app first wrote it, and its SHA-256 (docs/adr/0009-garde-fous.md). A format is for
 // ever: a witness that changes is a file every device already holds, which the core no longer reads the same way. A
 // new version comes with a witness of its own and a line here; no line is ever changed.
-const WITNESSES: [(&str, &str); 15] = [
+const WITNESSES: [(&str, &str); 16] = [
     ("audio-v1.audio", "99b21bbd32f4febdf4aaad03b79a8f5390a973fa1e9b145c9f18800eefef95d4"),
     ("devices-sealed-v1", "2100e2a5433f6dbb23d3763b91375dee7dc53d1ec78b68759e97ddedfe9113d4"),
     ("devices-v1.json", "a62f8bd48ed3f6a057b82c71a81bd49f340718d4e006390705429f5c500e8bcf"),
+    ("exchange-v1.wire", "4e32a02ef68299b9dc804a84b25f4c8700f94bd8e992ce226d6eebd9400c3597"),
     ("link-sealed-v1.key", "b861d632d2a73ff6f8ecc803dc2724174bd4298a6f2181061cfaf1ee209e9eff"),
     ("link-v1.json", "7e4f102e73b25507357fc1f4261c1bf5fb6eae936b44959101cea0c9f8f3362d"),
     ("meeting-sealed-v1.notitia", "9688ec766785cce9f1bdeb44432b0b50165340530bf69673bcfc718ad731ee6f"),

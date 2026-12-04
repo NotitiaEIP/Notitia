@@ -136,7 +136,11 @@ pub fn seconds(mut file: File) -> Result<u64, AudioError> {
 
 impl Reader {
     pub fn open(file: File, key: &Key) -> Result<Self, AudioError> {
-        sealed::Reader::open(file, key).map(|sealed| Self { sealed })
+        sealed::Reader::open(file, key).map(Self::new)
+    }
+
+    pub fn new(sealed: sealed::Reader) -> Self {
+        Self { sealed }
     }
 
     pub fn tracks(&self) -> usize {

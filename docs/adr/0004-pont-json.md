@@ -7,6 +7,7 @@
 | Modifiée | Le 25 novembre 2026 par T-59 (#190) : les moteurs de l'app traversent en JSON, `transcribed` part |
 | Modifiée | Le 27 novembre 2026 par T-103 (#276) : une troisième sorte de demande, les réglages (ADR 0016) |
 | Modifiée | Le 27 novembre 2026 par T-84 (#249) : une quatrième sorte de demande, le tableau des actions (ADR 0017) |
+| Modifiée | Le 4 décembre 2026 par T-124 (#328) : les trames du lien passent en octets, un second objet `BridgeConnection`, la règle 5 change, deux fixtures de plus (ADR 0020) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |
@@ -19,7 +20,7 @@ Avec UniFFI, un type qui traverse le pont s'écrit en Rust, se génère en Kotli
 
 ## Décision
 
-Le pont se réduit à cinq fonctions et un écouteur. Ce qui traverse est du texte JSON, sauf le son et la clé de l'app, en octets.
+Le pont se réduit à cinq fonctions, un écouteur et, pour le lien entre appareils, cinq fonctions de plus et un second objet. Ce qui traverse est du texte JSON, sauf le son, la clé de l'app et les trames du lien, en octets.
 
 ```kotlin
 interface NotitiaCore {
@@ -30,15 +31,24 @@ interface NotitiaCore {
     fun sound(id: String, fromMs: Long, lengthMs: Long): CoreSound                      // le son d'une réunion
 }
 fun interface CoreListener { fun onEvent(event: String) }                               // un événement
+
+// Le lien entre appareils (ADR 0020, règle 35) : des fonctions bloquantes et des valeurs simples, un échec rendu comme une valeur
+fun invite(name: String, address: String): String?     // ce que le QR montre
+fun scanned(text: String): String?                      // l'adresse où se connecter
+fun dial(key: String): CoreConnection?                  // null : pas une clé, ou le cœur n'est pas ouvert
+fun join(text: String, name: String): CoreConnection?   // null : pas un QR, ou le cœur n'est pas ouvert
+fun answer(): CoreConnection?                           // null : le cœur n'est pas ouvert
+interface CoreConnection { fun receive(bytes: ByteArray): CoreTurn; fun closed(): CoreTurn }
+class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 ```
 
 1. **Une demande entre, un événement ressort.** `apply` ne rend rien d'autre qu'un refus de lire : ce qui a changé, et un fichier qui n'a pas pu être écrit, arrivent par l'écouteur. L'app ne garde aucune copie qu'elle modifierait elle-même.
 2. **Le JSON est celui des types du cœur**, `Request` (`Change`, `Command`, `Choice` et `Ask`) et `Event` dans `core/src/`, sans type intermédiaire. Une réunion y a la forme du fichier `.notitia` version 2 (ADR 0003). L'app Tauri prendra ces mêmes types sans passer par UniFFI.
-3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json` et `board.json` portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
+3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json`, `board.json`, `devices.json` (l'oubli d'un appareil et l'événement `devices`) et `connection.json` (les trois fins d'une connexion) portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
 4. **L'événement arrive avant l'écriture**, sur le fil qui a demandé la modification, ou sur le fil de l'enregistreur pour ses états et pour la réunion qu'il crée puis prolonge. Le cœur dit les événements des réunions un à un. L'écouteur peut relire une réunion. Il ne demande jamais rien au cœur, qui s'attendrait lui-même, et il ne lève jamais d'erreur.
-5. **Un appel à la fois.** L'app envoie ses appels dans l'ordre, sur un seul fil d'exécution hors de l'écran (`CoreSession`). Seule exception : `hear`, que le micro appelle depuis son propre fil, sans jamais attendre une écriture.
+5. **Un appel à la fois, sauf `hear` et chaque connexion sur son fil.** L'app envoie ses appels dans l'ordre, sur un seul fil d'exécution hors de l'écran (`CoreSession`). Deux exceptions : `hear`, que le micro appelle depuis son propre fil sans jamais attendre une écriture, et chaque `BridgeConnection`, qui vit sur le fil de son socket, un appel à la fois. Une connexion vivante tient la session du cœur, donc le verrou du dossier : rouvrir le cœur pendant ce temps donne `Busy`, et l'app ferme ses connexions avant de rouvrir.
 6. **Une erreur ne porte aucun texte de réunion** : `NotFound` (pas de réunion, ou pas d'audio), `Unreadable`, `Invalid` (le texte n'est pas une demande, ou la clé ne fait pas 32 octets), et `Broken` côté app pour une panne du pont lui-même.
-7. **Le son et la clé traversent en octets.** Le son du micro arrive par `hear`, en 16 bits petit-boutiste à 16 kHz. Celui d'une réunion repart par `sound`, dans la même forme, une minute au plus par appel. La clé de l'app traverse une seule fois, à `open`, puis l'app l'efface (ADR 0007).
+7. **Le son, la clé et les trames du lien traversent en octets.** Le son du micro arrive par `hear`, en 16 bits petit-boutiste à 16 kHz. Celui d'une réunion repart par `sound`, dans la même forme, une minute au plus par appel. La clé de l'app traverse une seule fois, à `open`, puis l'app l'efface (ADR 0007). Un tour de connexion est un enregistrement `ConnectionTurn { send, more, end }` : `send` en octets, `end` en JSON (la fin de la synchro, ADR 0020, règle 34). Une panique du cœur finit la connexion dans le même appel, avec `end` égal à `{"type":"refused","why":"broken"}`, et lâche la session.
 
 | Modification (`type`) | Champs |
 | --- | --- |
@@ -47,6 +57,7 @@ fun interface CoreListener { fun onEvent(event: String) }                       
 | `rewrite` | `meeting` : un compte rendu en échec, ou jamais écrit par une ancienne app, de nouveau dû (ADR 0013) |
 | `lend` | `meetings` : des réunions d'exemple, jamais écrites |
 | `tidy` | aucun : l'audio qui dépasse ce que l'utilisateur garde est effacé (ADR 0015 et 0016) |
+| `forgetDevice` | `key` : l'appareil relié qu'on oublie, refusé ensuite partout (ADR 0020) |
 
 | Réglage (`type`) | Champs |
 | --- | --- |
@@ -72,6 +83,7 @@ fun interface CoreListener { fun onEvent(event: String) }                       
 | `engines` | `speech`, `text`, `embedding` : les moteurs que le cœur connaît, le choisi d'abord (ADR 0010) |
 | `settings` | `keepAudio` : tous les réglages, dits juste après `listed`, puis à chaque changement (ADR 0016) |
 | `board` | `today`, `toComplete`, `groups`, `done`, `open`, `late`, `people`, `lateByMeeting` : le tableau des actions de ce jour, par référence. Dit à celui qui a demandé, jamais de lui-même (ADR 0017) |
+| `devices` | `devices` : les appareils reliés (`key`, `device`, `name`), sans celui-ci. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
 
 Ajouter une demande : une variante dans `Change` ou `Command`, ou un champ de `Choice` pour un réglage, une classe ou un champ `@Serializable` dans `CoreWire.kt`, une ligne dans `changes.json`, `recorder.json`, `settings.json` ou `board.json`. `RustCore.kt` et `RustCore.swift` ne changent pas.
 

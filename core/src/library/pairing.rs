@@ -5,7 +5,7 @@ use time::{Duration, UtcDateTime};
 
 use super::devices::{Card, Devices, Linking};
 use super::store::Found;
-use super::{Library, lock};
+use super::{Event, Library, Linked, lock};
 use crate::secret::noise::{Identity, PublicKey, Secret};
 
 // What the link keeps of the device and of the others (docs/adr/0020-lien-entre-appareils.md, rules 16 to 22). Three
@@ -177,10 +177,22 @@ impl Library {
         }
         let stamp = self.stamper.next(self.now());
         let linking = known.devices.link(key, card, &stamp);
-        if matches!(linking, Linking::Added | Linking::Renamed) {
+        let changed = matches!(linking, Linking::Added | Linking::Renamed);
+        if changed {
             self.settle_devices(&mut known);
         }
+        drop(known);
+        if changed {
+            self.tell_devices();
+        }
         Some(linking)
+    }
+
+    // What the user asks for: a device linked here, and not this one. Any other key is only the verdict of another device
+    // (`forget`): an app at fault that asked for it would make every device forget this one, or a key nobody linked.
+    pub(crate) fn forget_linked(&self, key: PublicKey) -> bool {
+        let own = self.identity().is_some_and(|identity| identity.public() == key);
+        !own && self.standing(&key) == Standing::Linked && self.forget(key)
     }
 
     // Forgotten for good, on every device after the next sync: the choice of the user, and the verdict that a key of
@@ -192,7 +204,26 @@ impl Library {
             return false;
         }
         self.settle_devices(&mut known);
+        drop(known);
+        self.tell_devices();
         true
+    }
+
+    // The devices as the app lists them: those linked, and not this one. Read and told under one lock, with the others
+    // let go in between: a list read before another change is never told after it.
+    pub(super) fn tell_devices(&self) {
+        let _announcing = lock(&self.announcing);
+        let own = self.identity().map(|identity| identity.public());
+        let known = self.known();
+        let linked = known.devices.linked.iter().filter(|(key, _)| Some(**key) != own);
+        let linked = linked.map(|(key, paired)| Linked {
+            key: key.to_string(),
+            device: paired.device.clone(),
+            name: paired.name.clone(),
+        });
+        let devices = if known.is_open() { linked.collect() } else { Vec::new() };
+        drop(known);
+        self.listener.on_event(&Event::Devices { devices });
     }
 
     // A QR for `name` to show: a secret drawn for it, which replaces the one before. None when nothing can be linked.

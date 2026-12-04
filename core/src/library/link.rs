@@ -1,3 +1,11 @@
+use std::fmt;
+
+mod inventory;
+mod part;
+
+pub(crate) use inventory::{Audio, Digest, Inventory, Want};
+pub(crate) use part::{Claim, Settled};
+
 use super::devices::{self, Devices};
 use super::settings::{self, Settings};
 use super::store::{Decoded, Found};
@@ -16,7 +24,39 @@ pub(crate) enum Name {
     Devices,
 }
 
-// As it travels: in clear, the link seals it on the way (T-124).
+impl Name {
+    // As the link says it: the one text of a document, in an inventory, a request and a message.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text.split_once('/') {
+            Some(("meeting", id)) => MeetingId::new(id).ok().map(Self::Meeting),
+            Some(("deleted", id)) => MeetingId::new(id).ok().map(Self::Deleted),
+            None if text == "settings" => Some(Self::Settings),
+            None if text == "devices" => Some(Self::Devices),
+            _ => None,
+        }
+    }
+
+    // The meeting a document is about, none for the documents of the device itself.
+    pub(crate) fn meeting(&self) -> Option<&MeetingId> {
+        match self {
+            Self::Meeting(id) | Self::Deleted(id) => Some(id),
+            Self::Settings | Self::Devices => None,
+        }
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Meeting(id) => write!(f, "meeting/{}", id.as_str()),
+            Self::Deleted(id) => write!(f, "deleted/{}", id.as_str()),
+            Self::Settings => f.write_str("settings"),
+            Self::Devices => f.write_str("devices"),
+        }
+    }
+}
+
+// As it travels, in clear: the channel of a connection seals it on the way.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 #[expect(clippy::large_enum_variant, reason = "a document lives for one call: a box would only add an allocation")]
@@ -72,6 +112,7 @@ pub(crate) struct Received {
     // Each value lost, its writer not having seen the one kept.
     pub conflicts: Vec<Conflict>,
     // They were lost to a deletion: no meeting is left to show them in.
+    #[cfg_attr(not(test), expect(dead_code, reason = "US-103 tells the user what a deletion cost them"))]
     pub deleted: bool,
     // The audio is now kept less long: what passes the new choice is due.
     pub shorter: bool,
@@ -230,9 +271,14 @@ impl Library {
             return Err(LibraryError::Unreadable);
         }
         let (devices, conflicts) = devices::merge(known.devices.clone(), received);
-        if devices != known.devices {
+        let changed = devices != known.devices;
+        if changed {
             known.devices = devices;
             self.settle_devices(&mut known);
+        }
+        drop(known);
+        if changed {
+            self.tell_devices();
         }
         Ok(Received { conflicts, ..Received::default() })
     }
@@ -295,8 +341,11 @@ mod tests {
     use time::{Duration, UtcDateTime};
 
     use super::*;
+    use crate::audio::opus::Packet;
+    use crate::library::open_sealed;
     use crate::library::sealed::{self, Kind};
     use crate::library::store::Store;
+    use crate::library::testing;
     use crate::library::{Choice, Clock, Listener};
     use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::testing::{heard, id, line, meeting};
@@ -305,8 +354,8 @@ mod tests {
     use crate::testing::each_damaged;
 
     pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
-    // What a launch tells: the list, then the choices of the user.
-    const AT_LAUNCH: usize = 2;
+    // What a launch tells: the list, the choices of the user, then the devices linked.
+    const AT_LAUNCH: usize = 3;
 
     #[derive(Default)]
     pub(super) struct App(Mutex<Vec<Event>>);
@@ -382,7 +431,18 @@ mod tests {
             self.library.apply(change);
         }
 
-        fn rename(&self, meeting: &str, title: &str) {
+        // A sealed audio of that many seconds, as a recorder leaves it: made-up packets, and no sound at all.
+        pub(super) fn record(&self, meeting: &str, seconds: u64, tracks: usize) {
+            testing::record(self.folder.path(), self.key, &id(meeting), seconds, tracks);
+        }
+
+        // Every second of the audio, as the disk holds it.
+        pub(super) fn audio(&self, meeting: &str) -> Vec<Vec<Packet>> {
+            let mut reader = open_sealed(&self.library.store, &id(meeting)).unwrap();
+            (0..reader.seconds()).map(|second| reader.second(second).unwrap()).collect()
+        }
+
+        pub(super) fn rename(&self, meeting: &str, title: &str) {
             self.apply(Change::Edit { meeting: id(meeting), edit: Edit::Rename { title: title.into() } });
         }
 
@@ -396,11 +456,11 @@ mod tests {
         }
     }
 
-    fn named(meeting: &str) -> Name {
+    pub(super) fn named(meeting: &str) -> Name {
         Name::Meeting(id(meeting))
     }
 
-    fn deleted(meeting: &str) -> Name {
+    pub(super) fn deleted(meeting: &str) -> Name {
         Name::Deleted(id(meeting))
     }
 
@@ -627,7 +687,7 @@ mod tests {
         assert_eq!(phone.told().len(), told);
     }
 
-    fn recorded_on_the_phone() -> Meeting {
+    pub(super) fn recorded_on_the_phone() -> Meeting {
         Meeting {
             recorded_on: Some(Device::called(1)),
             transcribed_ms: Some(30_000),

@@ -12,7 +12,7 @@ pub(crate) use change::Here;
 pub use change::{ActionDraft, Change, Edit, MinutesDraft};
 pub use id::{ActionId, InvalidId, MeetingId};
 pub use retention::KeepAudio;
-pub(crate) use retention::{Due, Erase, erase};
+pub(crate) use retention::{Due, Erase, aged, erase};
 pub use stamp::Marks;
 #[cfg(test)]
 pub(crate) use stamp::testing as stamps;

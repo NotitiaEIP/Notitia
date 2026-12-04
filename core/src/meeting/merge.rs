@@ -12,7 +12,7 @@ use super::{Extra, Marks, Meeting, MeetingId, MinutesState, TranscriptLine, civi
 
 // Two devices disagreed on a value, and the one kept had not seen the other: the key, and the two devices. Never a
 // word of the meeting (product rule 1). Where and when the user learns of it is US-103's.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct Conflict {
     pub what: String,
