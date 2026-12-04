@@ -27,7 +27,57 @@ interface NotitiaCore {
     // core tells which it chose as an event. Invalid for an offer it would have to correct. Both holders hand the core
     // the engines through neverThrowing.
     fun offer(offered: String, engines: CoreEngines): CoreFailure?
+
+    // The QR to show for a device to link to this one, which will connect to the address: where this device listens.
+    // null when nothing can be linked now.
+    fun invite(name: String, address: String): String?
+
+    // Where to connect, from the text of a QR scanned: null for a text that is none.
+    fun scanned(text: String): String?
+
+    // To a device that is linked, by its key. null: the text is no key, or the core is not open. A key the core does
+    // not know, or has forgotten, is told by the first turn of the connection, never here.
+    fun dial(key: String): CoreConnection?
+
+    // To the device of the QR just scanned, as the name given. null: the text is no QR, or the core is not open.
+    fun join(text: String, name: String): CoreConnection?
+
+    // For a device that connects: it says nothing until it is spoken to. null: the core is not open.
+    fun answer(): CoreConnection?
 }
+
+// One connection to another device, which lives on a thread of its own, one call at a time (docs/adr/0020-lien-entre-
+// appareils.md, rule 35). Bytes of the socket in, bytes to write out: the loop of an app is
+//
+//     var turn = connection.receive(ByteArray(0))        // the first bytes of the one who opens, nothing for the other
+//     while (true) {
+//         write(turn.send)
+//         if (turn.end != null) { shutdownOutput(); close(); break }
+//         turn = if (turn.more) connection.receive(ByteArray(0)) else (read() ?: return connection.closed())
+//     }
+//
+// A failed write is a closed socket: the app calls closed(), and the connection ends cut. After 30 seconds with no
+// byte to read and nothing more to send, it does the same. A live connection holds the core open, a finished one does
+// not: the app closes the live ones before it opens the core again, which is Busy otherwise.
+interface CoreConnection {
+    // The bytes read from the socket, whatever their number and wherever they are cut, or none to take what is left
+    // to send. Never throws: a fault of the core ends the connection as BROKEN.
+    fun receive(bytes: ByteArray): CoreTurn
+
+    // The socket ended.
+    fun closed(): CoreTurn
+}
+
+// What to do next: write send, then pull the rest while more, otherwise read the socket. end is the JSON of how the
+// connection ended (core/tests/fixtures/bridge/connection.json), which also means: write send, shut the socket and let
+// the connection go.
+class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
+
+// How a connection ends when the core could not say: a fault of the core or of its bridge, ours and never the user's.
+internal const val CONNECTION_BROKEN = """{"type":"refused","why":"broken"}"""
+
+// A function, not a constant, so Swift calls it as plainly as Kotlin.
+fun brokenTurn(): CoreTurn = CoreTurn(ByteArray(0), more = false, end = CONNECTION_BROKEN)
 
 // Runs an engine of this app for the core, on a thread of the core: it blocks until the engine is done. The request
 // and the reply are JSON, the sound 16-bit little-endian at 16 kHz. A failure is a reply.

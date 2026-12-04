@@ -1,0 +1,835 @@
+mod exchange;
+#[cfg(test)]
+mod history;
+mod message;
+mod stream;
+
+use std::mem;
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use crate::opening::{End, Opening, Refused, Scanned};
+use crate::secret::noise::{CLEAR_BYTES, Channel, PublicKey};
+use crate::session::Session;
+use exchange::Exchange;
+pub use exchange::Report;
+use message::{Messages, Outgoing};
+use stream::{Stream, frame};
+
+// A connection between two linked devices, from the first byte of the socket to the last (docs/adr/0020-lien-entre-appareils.md,
+// rules 26 to 35), with no input nor output: the app gives it the bytes it read and writes the bytes it hands back.
+// One synchronisation per connection, then the socket is closed, and the next is another connection.
+//
+//   layer 1  the socket        messages of two bytes of length, the opening's first and then the frames of the channel
+//   layer 2  the channel       Noise: each frame sealed under its count, a stream of clear bytes cut anywhere
+//   layer 3  the messages      four bytes of length, a type, a body (connection/message.rs)
+//   what they say              an inventory, a request, the documents, the audio second by second (connection/exchange.rs)
+
+// What an app is told when it cannot be told better: the text of a connection that broke.
+pub const BROKEN: &str = r#"{"type":"refused","why":"broken"}"#;
+
+// A turn hands back at most four frames, so that an app that reads a socket and writes it from one thread never holds
+// more than that: the next ones are asked for when it has written these.
+const FRAMES_PER_TURN: usize = 4;
+const ROOM: usize = FRAMES_PER_TURN * CLEAR_BYTES;
+// The most a connection keeps in memory for its socket: what a turn takes, and the window that was read after it.
+#[cfg(test)]
+const MOST_BUFFERED: usize = ROOM + 2 * CLEAR_BYTES;
+// The most a turn hands to the socket: its frames, each with its length.
+#[cfg(test)]
+const MOST_SENT: usize = FRAMES_PER_TURN * (stream::LENGTH_BYTES + crate::secret::noise::FRAME_BYTES);
+
+// The protocol broken by the other side, or by the bytes between: nothing more is said of it.
+#[derive(Debug, PartialEq, Eq)]
+struct Broken;
+
+impl From<Broken> for Refused {
+    fn from(_: Broken) -> Self {
+        Refused::Broken
+    }
+}
+
+// What a connection hands back for the bytes it was given.
+#[derive(Default)]
+pub struct Turn {
+    // To write on the socket, in this order.
+    pub send: Vec<u8>,
+    // There is more to write: the app asks for it before it reads the socket again, with `receive(&[])`.
+    pub more: bool,
+    // The connection is over: the app writes `send`, closes its side of the socket, and drops the connection.
+    pub end: Option<Over>,
+}
+
+// How a connection ended, as a value (docs/adr/0004-pont-json.md): text to the apps, which read it with their own
+// types, and never a word of a meeting.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Over {
+    // Both devices hold what the other did: the documents received, the audio copied, and the values lost to one of them.
+    Synced(Report),
+    // The devices did not open, or one was refused on the way: told as a verdict, never as a failure.
+    Refused { why: Refused },
+    // The socket closed before the end. What was received stays, and the part of an audio goes on at the next connection.
+    // `opened` false: it was cut while the devices were still opening, which for a device that dials a key says that
+    // the one aimed at is not there: it answers nobody it does not know.
+    Cut { opened: bool },
+}
+
+impl Over {
+    // As an app reads it: keys, counts and the names of values, never a word of a meeting.
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| BROKEN.to_owned())
+    }
+}
+
+// Only a stage that still has something to do holds the session, and so the lock of the folder: a connection over is let
+// go of when an app gets to it, which for a garbage collector is not now.
+enum Stage {
+    Opening { opening: Box<Opening>, session: Arc<Session> },
+    Exchange { wire: Box<Wire>, exchange: Box<Exchange> },
+    Over,
+}
+
+// The channel once open, and the messages cut from the clear stream it carries.
+struct Wire {
+    channel: Channel,
+    incoming: Messages,
+    outgoing: Outgoing,
+}
+
+pub struct Connection {
+    opens: bool,
+    stream: Stream,
+    stage: Stage,
+    // What it said before the app first spoke to it: the first messages of the one who opens, or why it cannot.
+    first: Turn,
+}
+
+impl Connection {
+    // To a device that is linked. A key this device does not know, or has forgotten, is refused at the first turn.
+    pub(crate) fn dial(session: &Arc<Session>, key: PublicKey) -> Self {
+        Self::opening(session, Opening::dial(session.library(), key))
+    }
+
+    // To the device of a QR just scanned.
+    pub(crate) fn join(session: &Arc<Session>, scanned: &Scanned, name: &str) -> Self {
+        Self::opening(session, Opening::join(session.library(), scanned, name))
+    }
+
+    // The side that listens: nothing to say until the first bytes come.
+    pub(crate) fn answer(session: &Arc<Session>) -> Self {
+        Self::with(session, Box::new(Opening::answer(session.library())), false)
+    }
+
+    fn with(session: &Arc<Session>, opening: Box<Opening>, opens: bool) -> Self {
+        let stage = Stage::Opening { opening, session: session.clone() };
+        Self { opens, stream: Stream::default(), stage, first: Turn::default() }
+    }
+
+    fn opening(session: &Arc<Session>, opened: Result<(Opening, Vec<Vec<u8>>), Refused>) -> Self {
+        let (opening, messages) = match opened {
+            Ok(opened) => opened,
+            Err(why) => {
+                let first = Turn { end: Some(Over::Refused { why }), ..Turn::default() };
+                return Self { opens: true, stream: Stream::default(), stage: Stage::Over, first };
+            }
+        };
+        let mut connection = Self::with(session, Box::new(opening), true);
+        match messages.iter().map(|message| frame(message)).collect::<Result<Vec<_>, _>>() {
+            Ok(framed) => connection.first.send = framed.concat(),
+            Err(_) => connection.finish(Over::Refused { why: Refused::Broken }),
+        }
+        connection
+    }
+
+    // The bytes the app read from the socket, whatever their number and wherever they are cut, or none, to take what is
+    // left to send. Never fails: whatever goes wrong is the end of the connection, and `end` says how.
+    pub fn receive(&mut self, bytes: &[u8]) -> Turn {
+        let mut turn = mem::take(&mut self.first);
+        if !matches!(self.stage, Stage::Over)
+            && let Err(why) = self.advance(bytes, &mut turn)
+        {
+            // Nothing more of this connection is sent, but the verdict that closes the opening: it was made before.
+            turn.send.clear();
+            turn.more = false;
+            turn.end = Some(Over::Refused { why });
+            self.leave();
+        }
+        turn
+    }
+
+    // The socket closed. A connection that was not over was cut, and says whether the devices had opened.
+    pub fn closed(&mut self) -> Turn {
+        let mut turn = mem::take(&mut self.first);
+        turn.send.clear();
+        turn.more = false;
+        let cut = match self.leave() {
+            Stage::Over => None,
+            Stage::Opening { .. } => Some(Over::Cut { opened: false }),
+            Stage::Exchange { .. } => Some(Over::Cut { opened: true }),
+        };
+        turn.end = turn.end.or(cut);
+        turn
+    }
+
+    fn finish(&mut self, over: Over) {
+        self.first.end = Some(over);
+        self.leave();
+    }
+
+    // Over: nothing is held any more, neither the session nor what the socket left half read.
+    fn leave(&mut self) -> Stage {
+        self.stream = Stream::default();
+        mem::replace(&mut self.stage, Stage::Over)
+    }
+
+    fn advance(&mut self, bytes: &[u8], turn: &mut Turn) -> Result<(), Refused> {
+        let mut input = bytes;
+        while !matches!(self.stage, Stage::Over)
+            && let Some(message) = self.stream.read(&mut input)?
+        {
+            self.read(&message, turn)?;
+        }
+        self.write(turn)
+    }
+
+    // One message of the socket: of the opening, or a frame of the channel.
+    fn read(&mut self, message: &[u8], turn: &mut Turn) -> Result<(), Refused> {
+        match &mut self.stage {
+            Stage::Opening { opening, session } => {
+                let step = opening.receive(message);
+                for message in &step.send {
+                    turn.send.extend(frame(message)?);
+                }
+                match step.end {
+                    None => {}
+                    Some(End::Refused(why)) => {
+                        turn.end = Some(Over::Refused { why });
+                        self.leave();
+                    }
+                    Some(End::Opened(channel)) => {
+                        let exchange = Box::new(Exchange::new(session.clone(), channel.peer(), self.opens));
+                        let wire =
+                            Box::new(Wire { channel, incoming: Messages::default(), outgoing: Outgoing::default() });
+                        self.stage = Stage::Exchange { wire, exchange };
+                    }
+                }
+            }
+            Stage::Exchange { wire, exchange } => {
+                let clear = wire.channel.open(message).map_err(|_| Refused::Broken)?;
+                wire.incoming.push(&clear);
+                while let Some(message) = wire.incoming.next()? {
+                    exchange.receive(message, &mut wire.outgoing)?;
+                }
+            }
+            Stage::Over => {}
+        }
+        Ok(())
+    }
+
+    // What waits to be sent, up to a turn, and whether the synchronisation is over with it.
+    fn write(&mut self, turn: &mut Turn) -> Result<(), Refused> {
+        let Stage::Exchange { wire, exchange } = &mut self.stage else { return Ok(()) };
+        exchange.send(&mut wire.outgoing, ROOM)?;
+        for _ in 0..FRAMES_PER_TURN {
+            let clear = wire.outgoing.take(CLEAR_BYTES);
+            if clear.is_empty() {
+                break;
+            }
+            let sealed = wire.channel.seal(clear).map_err(|_| Refused::Broken)?;
+            turn.send.extend(frame(&sealed)?);
+        }
+        turn.more = wire.outgoing.waiting() > 0 || exchange.has_more();
+        if !turn.more
+            && exchange.is_done()
+            && let Stage::Exchange { exchange, .. } = self.leave()
+        {
+            turn.end = Some(Over::Synced(exchange.into_report()));
+        }
+        Ok(())
+    }
+}
+
+// An app hands a connection to a thread of its own, and it holds a session on every thread.
+const _: () = {
+    const fn sendable<T: Send + 'static>() {}
+    sendable::<Connection>();
+};
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+
+    use serde_json::Value;
+
+    use super::exchange::{Exchange, Report, Told};
+    use super::history::{Duo, Peer, START, connect, linked_key, pair, recorded};
+    use super::message::{Message, Messages, Outgoing};
+    use super::*;
+    use crate::library::Choice;
+    use crate::library::link::{Inventory, Name, Want};
+    use crate::meeting::merge::Conflict;
+    use crate::meeting::testing::id;
+    use crate::meeting::{Change, Edit, KeepAudio};
+    use crate::opening::Refused;
+    use crate::recorder::Command;
+    use crate::secret::noise::PublicKey;
+    use crate::session::Request;
+    use crate::testing::{Draw, each_damaged};
+
+    const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/connection.json");
+
+    #[test]
+    fn the_ends_are_written_as_the_apps_read_them() {
+        let fixture: Value = serde_json::from_str(FOR_THE_APPS).unwrap();
+        let told = |meeting: Option<&str>, what: &str, kept: &str, lost: &str| Told {
+            meeting: meeting.map(id),
+            conflict: Conflict { what: what.into(), kept: kept.into(), lost: lost.into() },
+        };
+        let synced = Over::Synced(Report {
+            peer: PublicKey::parse("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap(),
+            documents: 3,
+            audios: 1,
+            conflicts: vec![
+                told(Some("recorded-1"), "title", "phone-2", "computer-1"),
+                told(None, "devices", "computer-1", "phone-2"),
+            ],
+        });
+        let json = |over: &Over| serde_json::from_str::<Value>(&over.json()).unwrap();
+        assert_eq!(json(&synced), fixture["synced"]);
+        // Every reason, in the order of the enum: a reason more is a line more here, and in the apps.
+        let whys = [
+            Refused::Newer,
+            Refused::Older,
+            Refused::Forgotten,
+            Refused::Unknown,
+            Refused::Expired,
+            Refused::Broken,
+            Refused::Locked,
+        ];
+        for why in whys {
+            let (Refused::Newer
+            | Refused::Older
+            | Refused::Forgotten
+            | Refused::Unknown
+            | Refused::Expired
+            | Refused::Broken
+            | Refused::Locked) = why;
+        }
+        let refused: Vec<Value> = whys.iter().map(|why| json(&Over::Refused { why: *why })).collect();
+        assert_eq!(Value::from(refused), fixture["refused"]);
+        let cut: Vec<Value> = [false, true].iter().map(|opened| json(&Over::Cut { opened: *opened })).collect();
+        assert_eq!(Value::from(cut), fixture["cut"]);
+        assert_eq!(serde_json::from_str::<Value>(BROKEN).unwrap(), fixture["broken"]);
+    }
+
+    // What an app reads of how a connection ended.
+    fn said(over: &Over) -> Value {
+        serde_json::from_str(&over.json()).unwrap()
+    }
+
+    fn synced(over: &Over) -> Value {
+        let said = said(over);
+        assert_eq!(said["type"], "synced", "{said}");
+        said
+    }
+
+    // The phone recorded a meeting and its audio, the computer another, with two tracks.
+    fn phone_and_computer() -> (Peer, Peer) {
+        let (one, two) = (id("recorded-1"), id("recorded-2"));
+        let phone = Peer::new(1, START, &[recorded("recorded-1", 1)], &[(&one, 3, 1)]);
+        let computer = Peer::new(2, START, &[recorded("recorded-2", 2)], &[(&two, 2, 2)]);
+        (phone, computer)
+    }
+
+    #[test]
+    fn two_devices_that_never_met_are_linked_and_hold_the_same_in_one_connection() {
+        let (phone, computer) = phone_and_computer();
+        let duo = pair(&phone, &computer);
+        let [from_phone, from_computer] = duo.ended();
+        let (a, b) = (synced(from_phone), synced(from_computer));
+        assert_eq!((&a["audios"], &b["audios"]), (&Value::from(1), &Value::from(1)));
+        assert_eq!(phone.inventory(), computer.inventory());
+        assert_eq!(phone.inventory().audio.len(), 2);
+        for meeting in ["recorded-1", "recorded-2"] {
+            assert!(phone.has_audio(meeting) && computer.has_audio(meeting), "{meeting}");
+        }
+        assert!(duo.largest <= MOST_SENT);
+        // Each knows the other by its key, and the app is told.
+        let devices = phone.told.last("devices").unwrap();
+        assert_eq!(devices["devices"][0]["name"], "Ordinateur");
+        assert_eq!(computer.told.last("devices").unwrap()["devices"][0]["name"], "Téléphone");
+        assert!(linked_key(&phone, &computer).len() == 64);
+    }
+
+    // Linked once, then each changed a value: the connections that follow have something to say.
+    fn linked_and_apart() -> (Peer, Peer) {
+        let (phone, computer) = phone_and_computer();
+        pair(&phone, &computer);
+        (phone, computer)
+    }
+
+    fn rename(peer: &Peer, meeting: &str, title: &str) {
+        let edit = Edit::Rename { title: title.into() };
+        peer.session.apply(Request::Meetings(Change::Edit { meeting: id(meeting), edit }));
+    }
+
+    fn counts(over: &Over) -> (u64, u64) {
+        let said = synced(over);
+        (said["documents"].as_u64().unwrap(), said["audios"].as_u64().unwrap())
+    }
+
+    #[test]
+    fn a_connection_between_devices_that_are_equal_sends_no_document_and_no_audio() {
+        let (phone, computer) = linked_and_apart();
+        let duo = connect(&phone, &computer);
+        let [from_phone, from_computer] = duo.ended();
+        assert_eq!((counts(from_phone), counts(from_computer)), ((0, 0), (0, 0)));
+        // The two inventories and the ends: a few hundred bytes, and the one frame of each.
+        assert!(duo.largest < 2_000, "{} bytes", duo.largest);
+        rename(&computer, "recorded-2", "Revue");
+        let duo = connect(&computer, &phone);
+        let [_, from_phone] = duo.ended();
+        assert_eq!(counts(from_phone), (1, 0), "only what differs goes");
+        assert_eq!(phone.inventory(), computer.inventory());
+    }
+
+    #[test]
+    fn five_minutes_of_two_tracks_never_come_in_a_turn_of_more_than_four_frames() {
+        let (one, two) = (id("recorded-1"), id("recorded-2"));
+        let phone = Peer::new(1, START, &[recorded("recorded-1", 1)], &[(&one, 300, 2)]);
+        let computer = Peer::new(2, START, &[recorded("recorded-2", 2)], &[(&two, 2, 1)]);
+        let duo = pair(&computer, &phone);
+        assert_eq!(counts(duo.ended()[0]).1, 1);
+        assert!(duo.largest <= MOST_SENT, "{} bytes", duo.largest);
+        assert!(duo.buffered <= MOST_BUFFERED, "{} bytes in memory", duo.buffered);
+        assert!(duo.largest > MOST_SENT - 4 * 200, "a turn is as full as it may be: {} bytes", duo.largest);
+        assert_eq!(computer.audio("recorded-1", 2), phone.audio("recorded-1", 2));
+        assert_eq!(computer.audio("recorded-1", 2).len(), 300);
+        assert!(!computer.has_part("recorded-1"));
+        let (a, b) =
+            (fs::read(computer.path("recorded-1.audio")).unwrap(), fs::read(phone.path("recorded-1.audio")).unwrap());
+        assert_eq!(a.len(), b.len());
+        assert_ne!(a, b, "sealed again under the key of this device, with a salt of its own");
+    }
+
+    #[test]
+    fn a_key_that_is_not_known_is_refused_by_the_first_turn_and_no_text_is_a_connection() {
+        let (phone, _) = phone_and_computer();
+        assert!(phone.session.dial("not a key").is_none());
+        assert!(phone.session.join("not a qr", "x").is_none());
+        let stranger = "7".repeat(64);
+        let mut connection = phone.session.dial(&stranger).unwrap();
+        let turn = connection.receive(&[]);
+        assert_eq!(said(&turn.end.unwrap()), serde_json::json!({"type": "refused", "why": "unknown"}));
+        assert!(turn.send.is_empty() && !turn.more);
+        assert!(connection.receive(&[1, 2, 3]).end.is_none(), "a connection over says nothing more");
+    }
+
+    // An app drops a connection when the garbage collector comes, not when it is over: a core reopened meanwhile would
+    // be Busy for as long.
+    #[test]
+    fn a_connection_over_holds_nothing_of_the_session() {
+        let (phone, computer) = linked_and_apart();
+        let synced = connect(&phone, &computer);
+        let refused = phone.session.dial(&"7".repeat(64)).unwrap();
+        let mut cut = phone.session.dial(&linked_key(&phone, &computer)).unwrap();
+        assert!(cut.receive(&[]).end.is_none());
+        assert!(matches!(cut.closed().end, Some(Over::Cut { opened: false })));
+        let mut opened = phone.session.answer();
+        assert!(opened.closed().end.is_some());
+        let phone = phone.relaunched();
+        assert!(phone.meetings().contains(&id("recorded-1")));
+        drop((synced, refused, cut, opened));
+    }
+
+    #[test]
+    fn a_device_forgotten_is_refused_by_the_first_turn_from_both_ends() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        assert_eq!(phone.told.last("devices").unwrap()["devices"], serde_json::json!([]));
+        let refused = phone.session.dial(&key).unwrap().receive(&[]).end.unwrap();
+        assert_eq!(said(&refused), serde_json::json!({"type": "refused", "why": "forgotten"}));
+        // The other, which does not know it yet, is told by the one it dials.
+        let key = linked_key(&computer, &phone);
+        let mut duo = Duo::new(computer.session.dial(&key).unwrap(), phone.session.answer());
+        duo.run();
+        assert_eq!(said(duo.ended()[0]), serde_json::json!({"type": "refused", "why": "forgotten"}));
+    }
+
+    #[test]
+    fn a_socket_that_closes_says_whether_the_devices_had_opened() {
+        let cut = |opened| serde_json::json!({"type": "cut", "opened": opened});
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        let mut opening = Duo::new(phone.session.dial(&key).unwrap(), computer.session.answer());
+        opening.act(0, usize::MAX);
+        opening.cut(0);
+        opening.run();
+        assert_eq!(opening.ended().map(said), [cut(false), cut(false)]);
+
+        // Cut in the middle of an audio: opened, and what was received is still there.
+        let long = id("recorded-3");
+        let far = Peer::new(3, START, &[recorded("recorded-3", 3)], &[]);
+        let near = Peer::new(4, START, &[], &[]);
+        pair(&near, &far);
+        far.record(&long, 300, 2);
+        let mut opened = Duo::new(near.session.dial(&linked_key(&near, &far)).unwrap(), far.session.answer());
+        while !near.has_part("recorded-3") {
+            assert!(!opened.is_over());
+            opened.step();
+        }
+        opened.cut(0);
+        opened.run();
+        assert_eq!(opened.ended().map(said), [cut(true), cut(true)]);
+        assert!(near.has_part("recorded-3") && !near.has_audio("recorded-3"));
+    }
+
+    #[test]
+    fn a_cut_transfer_resumes_where_it_was_and_the_result_is_whole() {
+        let long = id("recorded-3");
+        let (far, near, control) = (
+            Peer::new(3, START, &[recorded("recorded-3", 3)], &[]),
+            Peer::new(4, START, &[], &[]),
+            Peer::new(5, START, &[], &[]),
+        );
+        pair(&near, &far);
+        pair(&control, &far);
+        far.record(&long, 300, 2);
+        let whole = connect(&control, &far).sent[1];
+
+        let mut first = Duo::new(near.session.dial(&linked_key(&near, &far)).unwrap(), far.session.answer());
+        while !near.has_part("recorded-3") {
+            first.step();
+        }
+        // A few turns more, so that a good part of the audio is kept.
+        (0..3).for_each(|_| first.step());
+        first.cut(0);
+        first.run();
+        assert!(near.has_part("recorded-3"));
+
+        let second = connect(&near, &far);
+        assert!(second.sent[1] < whole, "{} bytes after the cut, {whole} for the whole", second.sent[1]);
+        // What was on its way when the socket went is the most that is sent twice, and the inventories once more.
+        assert!(
+            first.sent[1] + second.sent[1] <= whole + MOST_SENT + whole / 100,
+            "{} + {} against {whole}",
+            first.sent[1],
+            second.sent[1]
+        );
+        assert!(near.has_audio("recorded-3") && !near.has_part("recorded-3"));
+        assert_eq!(near.audio("recorded-3", 2), far.audio("recorded-3", 2));
+        assert_eq!(counts(second.ended()[0]).1, 1);
+    }
+
+    #[test]
+    fn two_connections_to_one_device_write_the_same_audio_once_and_it_comes_whole() {
+        let long = id("recorded-3");
+        let (far, near) = (Peer::new(3, START, &[recorded("recorded-3", 3)], &[]), Peer::new(4, START, &[], &[]));
+        pair(&near, &far);
+        far.record(&long, 120, 2);
+        let key = linked_key(&near, &far);
+        let mut duos: Vec<Duo> =
+            (0..2).map(|_| Duo::new(near.session.dial(&key).unwrap(), far.session.answer())).collect();
+        while duos.iter().any(|duo| !duo.is_over()) {
+            for duo in duos.iter_mut().filter(|duo| !duo.is_over()) {
+                duo.step();
+            }
+        }
+        let audios: u64 = duos.iter().map(|duo| counts(duo.ended()[0]).1).sum();
+        assert_eq!(audios, 1, "one asked for it, the other was told to wait");
+        assert!(near.has_audio("recorded-3") && !near.has_part("recorded-3"));
+        assert_eq!(near.audio("recorded-3", 2), far.audio("recorded-3", 2));
+    }
+
+    #[test]
+    fn an_audio_erased_where_it_was_recorded_does_not_come_back_and_its_part_goes() {
+        let long = id("recorded-3");
+        let (far, near) = (Peer::new(3, START, &[recorded("recorded-3", 3)], &[]), Peer::new(4, START, &[], &[]));
+        pair(&near, &far);
+        far.record(&long, 300, 2);
+        let mut cut = Duo::new(near.session.dial(&linked_key(&near, &far)).unwrap(), far.session.answer());
+        while !near.has_part("recorded-3") {
+            cut.step();
+        }
+        cut.cut(0);
+        cut.run();
+        assert!(near.has_part("recorded-3"));
+
+        far.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::UntilHeard) }));
+        far.tidy();
+        assert!(!far.has_audio("recorded-3"));
+        let duo = connect(&near, &far);
+        assert_eq!(counts(duo.ended()[0]).1, 0);
+        assert!(!near.has_part("recorded-3") && !near.has_audio("recorded-3"));
+        assert!(near.session.meeting(&long).unwrap().audio_erased_at.is_some());
+    }
+
+    #[test]
+    fn a_meeting_being_recorded_is_neither_offered_nor_served_until_it_stops() {
+        let (phone, computer) = linked_and_apart();
+        phone.session.apply(Request::Recorder(Command::Start { tracks: 1, offset_minutes: 0 }));
+        phone.hears(3_000);
+        let recording = phone.session.holding().expect("the meeting is held from its first sound");
+        let name = recording.as_str().to_owned();
+        assert!(!phone.inventory().documents.keys().any(|held| held.to_string().contains(&name)));
+        assert!(!phone.inventory().audio.contains_key(&recording));
+
+        connect(&computer, &phone);
+        assert!(computer.session.meeting(&recording).is_err() && !computer.has_audio(&name));
+        phone.session.apply(Request::Recorder(Command::Stop));
+        phone.session.settled();
+        connect(&computer, &phone);
+        assert!(computer.session.meeting(&recording).is_ok() && computer.has_audio(&name));
+    }
+
+    #[test]
+    fn a_device_forgotten_during_the_synchronisation_is_served_nothing_and_its_documents_are_refused() {
+        let (phone, computer) = linked_and_apart();
+        rename(&computer, "recorded-2", "Revue");
+        let key = linked_key(&phone, &computer);
+        let mut duo = Duo::new(phone.session.dial(&key).unwrap(), computer.session.answer());
+        // Up to the first document on its way.
+        while duo.sent[1] < 1_000 && !duo.is_over() {
+            duo.step();
+        }
+        phone.session.apply(Request::ForgetDevice(PublicKey::parse(&key).unwrap()));
+        duo.run();
+        assert_eq!(said(duo.ended()[0])["type"], "refused");
+        assert_eq!(said(duo.ended()[0])["why"], "forgotten");
+        assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None, "nothing applied after the oblivion");
+    }
+
+    // An app that is at fault must not make every device forget this one, nor a key nobody linked: only the user's choice
+    // of a device linked here goes (ADR 0020, rule 33).
+    #[test]
+    fn forgetting_a_device_asks_for_one_linked_here_and_never_this_one() {
+        let (phone, computer) = linked_and_apart();
+        let own = PublicKey::parse(&phone.session.library().identity().unwrap().public().to_string()).unwrap();
+        let stranger = PublicKey::parse(&"7".repeat(64)).unwrap();
+        let before = (phone.inventory().documents[&Name::Devices], phone.told.last("devices"));
+        for key in [own, stranger] {
+            phone.session.apply(Request::ForgetDevice(key));
+            assert_eq!((phone.inventory().documents[&Name::Devices], phone.told.last("devices")), before);
+        }
+        let key = PublicKey::parse(&linked_key(&phone, &computer)).unwrap();
+        phone.session.apply(Request::ForgetDevice(key));
+        assert_ne!(phone.inventory().documents[&Name::Devices], before.0);
+        assert_eq!(phone.told.last("devices").unwrap()["devices"], serde_json::json!([]));
+    }
+
+    // The phone, listening, for the computer it knows.
+    fn listening(phone: &Peer, computer: &Peer) -> Exchange {
+        let key = PublicKey::parse(&linked_key(phone, computer)).unwrap();
+        Exchange::new(phone.session.clone(), key, false)
+    }
+
+    fn bytes_of(peer: &Peer, name: &Name) -> Vec<u8> {
+        peer.session.library().document(name).unwrap().bytes().unwrap()
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_read_is_left_and_the_others_still_pass() {
+        let (phone, computer) = linked_and_apart();
+        rename(&computer, "recorded-2", "Revue");
+        computer.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::Week) }));
+        let mut exchange = listening(&phone, &computer);
+        let mut out = Outgoing::default();
+        let say = |exchange: &mut Exchange, out: &mut Outgoing, message| exchange.receive(message, out);
+        say(&mut exchange, &mut out, Message::Inventory(computer.inventory())).unwrap();
+        say(&mut exchange, &mut out, Message::Want(Want::default())).unwrap();
+        let damaged = Message::Document { name: Name::Meeting(id("recorded-2")), bytes: br#"{"version":99}"#.to_vec() };
+        say(&mut exchange, &mut out, damaged).unwrap();
+        let settings = Message::Document { name: Name::Settings, bytes: bytes_of(&computer, &Name::Settings) };
+        say(&mut exchange, &mut out, settings).unwrap();
+        say(&mut exchange, &mut out, Message::Over).unwrap();
+        exchange.send(&mut out, ROOM).unwrap();
+        assert!(exchange.is_done());
+        assert_eq!(exchange.into_report().documents, 1, "the settings were taken, the damaged meeting left");
+        assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None);
+        // A document nobody asked for is a fault, whatever it holds.
+        let mut exchange = listening(&phone, &computer);
+        say(&mut exchange, &mut out, Message::Inventory(Inventory::default())).unwrap();
+        say(&mut exchange, &mut out, Message::Want(Want::default())).unwrap();
+        let unasked = Message::Document { name: Name::Settings, bytes: Vec::new() };
+        assert_eq!(say(&mut exchange, &mut out, unasked), Err(Refused::Broken));
+    }
+
+    #[test]
+    fn a_meeting_this_device_cannot_read_is_not_asked_and_the_others_still_pass() {
+        let nine = id("recorded-9");
+        let phone = Peer::with_files(1, &[recorded("recorded-1", 1)], &[("recorded-9.notitia", br#"{"version":99}"#)]);
+        let computer = Peer::new(2, START, &[recorded("recorded-2", 2), recorded("recorded-9", 2)], &[]);
+        pair(&phone, &computer);
+        rename(&computer, "recorded-2", "Revue");
+        let duo = connect(&phone, &computer);
+        assert_eq!(counts(duo.ended()[0]), (1, 0));
+        assert!(phone.session.meeting(&nine).is_err());
+        assert_eq!(fs::read(phone.path("recorded-9.notitia")).unwrap(), br#"{"version":99}"#);
+    }
+
+    #[test]
+    fn the_turn_that_opens_the_channel_carries_the_inventory_of_the_one_who_opens() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        let mut duo = Duo::new(phone.session.dial(&key).unwrap(), computer.session.answer());
+        let opened = |duo: &Duo| matches!(duo.sides[0].connection.stage, Stage::Exchange { .. });
+        while !opened(&duo) {
+            let sent = duo.sent[0];
+            duo.step();
+            if opened(&duo) {
+                assert!(duo.sent[0] > sent, "the turn that opens says something");
+                assert!(!duo.sides[0].more, "and all it has to say: the inventory goes with it");
+            }
+        }
+        duo.run();
+        assert_eq!(counts(duo.ended()[0]), (0, 0));
+    }
+
+    #[test]
+    fn a_device_forgotten_while_it_is_served_is_served_nothing_and_what_it_sends_is_refused() {
+        let (phone, computer) = linked_and_apart();
+        rename(&phone, "recorded-1", "Point");
+        rename(&computer, "recorded-2", "Revue");
+        let key = linked_key(&phone, &computer);
+        let mut duo = Duo::new(phone.session.dial(&key).unwrap(), computer.session.answer());
+        let exchanging =
+            |duo: &Duo| duo.sides.iter().all(|side| matches!(side.connection.stage, Stage::Exchange { .. }));
+        while !exchanging(&duo) {
+            duo.step();
+        }
+        let forgotten = linked_key(&computer, &phone);
+        computer.session.apply(Request::ForgetDevice(PublicKey::parse(&forgotten).unwrap()));
+        duo.run();
+        assert_eq!(said(duo.ended()[1]), serde_json::json!({"type": "refused", "why": "forgotten"}));
+        assert_eq!(computer.session.meeting(&id("recorded-1")).unwrap().title, None, "what it sent was refused");
+        assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None, "and nothing more was served");
+    }
+
+    // A deletion and a copy edited elsewhere: the one holding the trace asks for the copy and learns what it said, the other
+    // takes the trace, so that the two hold the same after one connection and not after two (ADR 0020, rule 28).
+    #[test]
+    fn a_deletion_and_a_copy_edited_elsewhere_are_equal_after_one_connection() {
+        for deleter_opens in [true, false] {
+            let (phone, computer) = linked_and_apart();
+            computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-2")] }));
+            rename(&phone, "recorded-2", "Revue");
+            let duo = if deleter_opens { connect(&computer, &phone) } else { connect(&phone, &computer) };
+            assert!(duo.ended().into_iter().all(|over| said(over)["type"] == "synced"));
+            assert_eq!(phone.inventory().documents, computer.inventory().documents, "deleter opens: {deleter_opens}");
+            assert!(phone.session.meeting(&id("recorded-2")).is_err(), "the deletion wins over the copy");
+            let lost: usize =
+                duo.ended().into_iter().map(|over| said(over)["conflicts"].as_array().unwrap().len()).sum();
+            assert!(lost > 0, "the copy told what the deletion had not seen");
+        }
+    }
+
+    #[test]
+    fn a_meeting_deleted_after_the_inventory_is_served_as_its_deletion() {
+        let (phone, computer) = linked_and_apart();
+        rename(&computer, "recorded-2", "Revue");
+        let mut exchange = listening(&computer, &phone);
+        let (mut out, mut messages) = (Outgoing::default(), Messages::default());
+        let name = Name::Meeting(id("recorded-2"));
+        let mut say = |exchange: &mut Exchange, message| exchange.receive(message, &mut out).unwrap();
+        say(&mut exchange, Message::Inventory(phone.inventory()));
+        say(&mut exchange, Message::Want(Want { documents: [name].into(), audio: BTreeMap::new() }));
+        computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-2")] }));
+        say(&mut exchange, Message::Over);
+        exchange.send(&mut out, ROOM).unwrap();
+        messages.push(out.take(ROOM));
+        let mut sent = Vec::new();
+        while let Some(message) = messages.next().unwrap() {
+            sent.push(message);
+        }
+        let served = sent.iter().find_map(|message| match message {
+            Message::Document { name, .. } => Some(name.clone()),
+            _ => None,
+        });
+        assert_eq!(served, Some(Name::Deleted(id("recorded-2"))));
+        // And the one that asked for the copy takes its deletion for it, and nothing else unasked.
+        let mut taker = listening(&phone, &computer);
+        let mut out = Outgoing::default();
+        let mut hear = |message| taker.receive(message, &mut out);
+        hear(Message::Inventory(computer.inventory())).unwrap();
+        hear(Message::Want(Want::default())).unwrap();
+        let deletion = Message::Document {
+            name: Name::Deleted(id("recorded-2")),
+            bytes: bytes_of(&computer, &Name::Deleted(id("recorded-2"))),
+        };
+        assert_eq!(hear(deletion), Ok(()));
+    }
+
+    // The messages of a whole synchronisation as the opener says it: what each state of an exchange reads, whole.
+    fn conversation(computer: &Peer) -> Vec<u8> {
+        let name = Name::Meeting(id("recorded-2"));
+        let messages = [
+            Message::Inventory(computer.inventory()),
+            Message::Want(Want { documents: [name.clone()].into(), audio: BTreeMap::new() }),
+            Message::Document { bytes: bytes_of(computer, &name), name },
+            Message::Over,
+        ];
+        messages.iter().flat_map(|message| message.encode().unwrap()).collect()
+    }
+
+    #[test]
+    fn bytes_damaged_in_any_way_and_given_to_an_exchange_of_either_side_end_it_or_pass_never_panic() {
+        let (phone, computer) = linked_and_apart();
+        rename(&computer, "recorded-2", "Revue");
+        let key = PublicKey::parse(&linked_key(&phone, &computer)).unwrap();
+        let witness = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v1.wire")).unwrap();
+        let good = conversation(&computer);
+        each_damaged(&[&witness, &good], 300, |bytes| {
+            for opens in [false, true] {
+                let mut exchange = Exchange::new(phone.session.clone(), key, opens);
+                let (mut out, mut messages) = (Outgoing::default(), Messages::default());
+                exchange.send(&mut out, ROOM).unwrap();
+                messages.push(bytes);
+                while let Ok(Some(message)) = messages.next() {
+                    if exchange.receive(message, &mut out).is_err() || exchange.send(&mut out, ROOM).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn audio_is_neither_offered_nor_taken_past_30_days_by_the_clock_of_the_one_who_judges() {
+        let (one, two) = (id("recorded-1"), id("recorded-2"));
+        // The meetings began on 10 November: 30 days old on 10 December.
+        let late = START + time::Duration::days(9);
+        let phone = Peer::new(1, late, &[recorded("recorded-1", 1)], &[(&one, 3, 1)]);
+        let computer = Peer::new(2, START, &[recorded("recorded-2", 2)], &[(&two, 2, 1)]);
+        let duo = pair(&phone, &computer);
+        assert_eq!(counts(duo.ended()[0]).1, 0);
+        assert_eq!(counts(duo.ended()[1]).1, 0);
+        // The phone refuses a copy it would erase at once, and does not offer what it will.
+        assert!(!phone.has_audio("recorded-2") && !computer.has_audio("recorded-1"));
+        assert_eq!(phone.inventory().documents, computer.inventory().documents);
+    }
+
+    #[test]
+    fn no_bytes_given_to_a_connection_make_it_panic() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        let mut draw = Draw(7);
+        for _ in 0..200 {
+            let mut connections = [phone.session.dial(&key).unwrap(), phone.session.answer()];
+            for connection in &mut connections {
+                for _ in 0..5 {
+                    let size = draw.below(80_000);
+                    let bytes: Vec<u8> = (0..size).map(|_| draw.next() as u8).collect();
+                    let turn = connection.receive(&bytes);
+                    if turn.end.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}

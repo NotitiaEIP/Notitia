@@ -20,6 +20,10 @@ class RustCoreTest {
         assertEquals(CoreFailure.Broken, closed.apply("{}"))
         assertEquals(CoreFailure.Broken, closed.sound("recorded-1", fromMs = 0, lengthMs = 1_000).failure)
         assertEquals(CoreFailure.Broken, closed.offer("[]") { _, _, _ -> ENGINE_FAILED })
+        assertEquals(null, closed.invite("Ordinateur", "192.168.1.20:4242"))
+        assertEquals(null, closed.dial("7".repeat(64)))
+        assertEquals(null, closed.join("qr", "Téléphone"))
+        assertEquals(null, closed.answer())
         // The microphone's thread gets nothing back, not even an exception.
         closed.hear(0, ByteArray(3_200))
     }

@@ -15,6 +15,10 @@ pub const FRAME_SAMPLES: usize = SAMPLE_RATE / FRAMES_PER_SECOND;
 pub const FRAME_MS: u64 = 1_000 / FRAMES_PER_SECOND as u64;
 pub const SAMPLES_PER_MS: usize = SAMPLE_RATE / 1_000;
 
+// The microphone on a phone; the microphone and the computer's sound on a computer. A file says its own count, so one
+// written with more is still read.
+pub const MOST_TRACKS: usize = 2;
+
 pub type Frame = [i16; FRAME_SAMPLES];
 
 // Says nothing of the sound: an error may end up in a log (product rule 1).
@@ -132,7 +136,11 @@ pub fn seconds(mut file: File) -> Result<u64, AudioError> {
 
 impl Reader {
     pub fn open(file: File, key: &Key) -> Result<Self, AudioError> {
-        sealed::Reader::open(file, key).map(|sealed| Self { sealed })
+        sealed::Reader::open(file, key).map(Self::new)
+    }
+
+    pub fn new(sealed: sealed::Reader) -> Self {
+        Self { sealed }
     }
 
     pub fn tracks(&self) -> usize {

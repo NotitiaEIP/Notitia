@@ -78,6 +78,7 @@ internal class CoreSession(
     private val recording = MutableStateFlow<RecorderState>(RecorderState.Idle)
     private val able = MutableStateFlow(Abilities.None)
     private val keeping = MutableStateFlow<KeepAudio?>(null)
+    private val linked = MutableStateFlow(emptyList<LinkedDevice>())
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
     private val day = MutableStateFlow<LocalDate?>(null)
@@ -117,6 +118,9 @@ internal class CoreSession(
 
     // null until the core has said, and for good when it could not open.
     val keepAudio: StateFlow<KeepAudio?> = keeping.asStateFlow()
+
+    // The devices linked to this one, as the core tells them: empty until it has, and while it cannot read the list.
+    val linkedDevices: StateFlow<List<LinkedDevice>> = linked.asStateFlow()
 
     // The board of the day shown, with the meetings held when it came. null until it is there.
     val board: StateFlow<ActionBoard?> = placed.asStateFlow()
@@ -182,6 +186,20 @@ internal class CoreSession(
     fun hear(pcm: ByteArray) {
         if (opened) core.hear(0, pcm)
     }
+
+    // The linking, on this thread like every call to the core: a connection made here then lives on a thread of its own
+    // and does not wait for the others (docs/adr/0004-pont-json.md, rule 5). All null while the core is not open.
+    suspend fun invite(name: String, address: String): String? = linking { it.invite(name, address) }
+
+    suspend fun scanned(text: String): String? = linking { it.scanned(text) }
+
+    suspend fun dial(key: String): CoreConnection? = linking { it.dial(key) }
+
+    suspend fun join(text: String, name: String): CoreConnection? = linking { it.join(text, name) }
+
+    suspend fun answer(): CoreConnection? = linking { it.answer() }
+
+    private suspend fun <T> linking(call: (NotitiaCore) -> T?): T? = withContext(calls) { if (opened) call(core) else null }
 
     // The whole meeting, lines included. null when it cannot be read.
     suspend fun meeting(id: String): Meeting? = withContext(calls) {
@@ -265,6 +283,7 @@ internal class CoreSession(
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
             is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
             is CoreEvent.Settings -> keeping.value = read.keepAudio
+            is CoreEvent.Devices -> linked.value = read.devices
         }
     }
 

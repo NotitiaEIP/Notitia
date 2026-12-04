@@ -294,7 +294,7 @@ mod tests {
 
     use super::*;
     use crate::meeting::testing::meeting;
-    use crate::meeting::{Extra, Minutes};
+    use crate::meeting::{Extra, Marks, Minutes};
 
     const TODAY: Date = date!(2026 - 10 - 26);
 
@@ -356,6 +356,7 @@ mod tests {
                     done: spec.done,
                     reminder: false,
                     source: None,
+                    marks: Marks::default(),
                     extra: Extra::new(),
                 };
                 let minutes = Minutes {
@@ -908,6 +909,7 @@ mod tests {
             done: spec.done,
             reminder: false,
             source: None,
+            marks: Marks::default(),
             extra: Extra::new(),
         };
         let actions = specs.iter().enumerate().map(action).collect();
