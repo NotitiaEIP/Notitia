@@ -206,3 +206,15 @@ main {
   color: var(--text-secondary);
   font: var(--caption);
 }
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-l);
+}
+
+.site-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}

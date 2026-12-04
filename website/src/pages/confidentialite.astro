@@ -1,0 +1,281 @@
+---
+import Base from "../layouts/Base.astro";
+import { betaDataUntil, contact, director, policyUpdated, publisher } from "../site";
+---
+
+<Base
+  title="Confidentialité"
+  description="Ce que Notitia fait de vos données : rien ne quitte votre appareil. Politique de confidentialité et mentions légales."
+>
+  <section class="intro">
+    <h1>Ce que Notitia fait de vos données</h1>
+    <p class="lead">
+      Rien. Vos réunions restent sur votre appareil&nbsp;: nous ne les voyons jamais, et aucun serveur ne les reçoit.
+    </p>
+    <p class="note">
+      Lire aussi la <a href="#politique">politique de confidentialité</a> et les <a href="#mentions-legales">mentions légales</a>.
+    </p>
+  </section>
+
+  <section class="section">
+    <h2>Ce qui reste sur votre appareil</h2>
+    <figure class="diagram">
+      <div class="device">
+        <p class="device-name">Votre téléphone ou votre ordinateur</p>
+        <ul>
+          <li><strong>L’audio</strong> <span>chiffré, effacé au bout de 30&nbsp;jours au plus</span></li>
+          <li><strong>La transcription</strong> <span>chiffrée, gardée jusqu’à ce que vous l’effaciez</span></li>
+          <li><strong>Le compte rendu</strong> <span>chiffré, gardé jusqu’à ce que vous l’effaciez</span></li>
+          <li><strong>La clé de chiffrement</strong> <span>dans le coffre du système</span></li>
+        </ul>
+      </div>
+      <div class="wall" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24">
+          <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path>
+        </svg>
+      </div>
+      <div class="outside">
+        <strong>Internet, le cloud, nos serveurs</strong>
+        <span>Rien de vos réunions n’y va. Seul part ce que vous partagez vous-même, depuis le partage de votre appareil.</span>
+      </div>
+      <figcaption>Tout ce qu’une réunion produit reste sur l’appareil qui l’a enregistrée.</figcaption>
+    </figure>
+  </section>
+
+  <section class="section">
+    <h2>Cinq règles que l’app ne contourne jamais</h2>
+    <ol class="rules">
+      <li>
+        <h3>Rien ne quitte l’appareil</h3>
+        <p>
+          Ni l’audio, ni la transcription, ni le compte rendu ne partent sur Internet. Sur Android, l’app n’a même pas la
+          permission d’y accéder&nbsp;: elle ne demande que le micro. Elle n’embarque aucun outil de statistiques ni de
+          rapport de plantage.
+        </p>
+      </li>
+      <li>
+        <h3>Un code public, sans secret</h3>
+        <p>
+          Le <a href="https://github.com/NotitiaEIP/Notitia">code de Notitia</a> est public&nbsp;: chacun peut vérifier ce
+          que fait l’app. Il ne contient aucune clé ni aucun mot de passe.
+        </p>
+      </li>
+      <li>
+        <h3>Pas de sauvegarde dans le cloud</h3>
+        <p>
+          Vos réunions ne vont ni dans la sauvegarde de Google ni dans iCloud. Elles sont chiffrées sur l’appareil, avec
+          une clé que garde le coffre du système&nbsp;: le Keystore d’Android, le trousseau de l’iPhone.
+        </p>
+      </li>
+      <li>
+        <h3>Ni empreinte de voix, ni émotions</h3>
+        <p>Notitia ne garde aucune empreinte de votre voix, et ne devine jamais ce que ressentent les personnes.</p>
+      </li>
+      <li>
+        <h3>L’audio s’efface</h3>
+        <p>
+          L’audio est compressé et gardé 30&nbsp;jours au plus. Vous pouvez choisir moins&nbsp;: une semaine, un jour, ou
+          seulement jusqu’à la transcription. La transcription et le compte rendu restent jusqu’à ce que vous les
+          effaciez.
+        </p>
+      </li>
+    </ol>
+    <p class="note">
+      Avant d’enregistrer une réunion, prévenez les participants et demandez leur accord&nbsp;: c’est à la personne qui
+      enregistre de le faire.
+    </p>
+  </section>
+
+  <section class="section legal" id="politique">
+    <h2>Politique de confidentialité</h2>
+    <p class="note">Mise à jour le {policyUpdated}.</p>
+
+    <h3>L’app</h3>
+    <p>
+      Notitia ne collecte aucune donnée. Ce que vous enregistrez reste sur votre appareil, et l’équipe n’y a jamais
+      accès. L’app demande une seule autorisation, le micro, pour enregistrer vos réunions. Ses modèles d’IA tournent
+      sur l’appareil.
+    </p>
+
+    <h3>Ce site</h3>
+    <p>
+      Pas de cookie, pas de traceur, pas de statistiques de visite. Le site est hébergé par GitHub Pages (GitHub,
+      États-Unis), qui enregistre l’adresse IP des visiteurs pour sa sécurité.
+    </p>
+
+    <h3>La bêta</h3>
+    <p>
+      Si vous demandez une place dans la bêta, nous gardons votre adresse e-mail, votre métier et vos appareils, avec
+      votre accord, pour vous inviter. Le formulaire est hébergé par Tally (Belgique), qui garde les réponses dans
+      l’Union européenne. Pour vous inviter, nous donnons votre adresse à Google (test du Play Store) ou à Apple
+      (TestFlight), qui envoient l’invitation. Nous l’effaçons, de Tally comme des listes de testeurs, à la fin de la
+      bêta, au plus tard le {betaDataUntil}.
+    </p>
+
+    <h3>Nous écrire</h3>
+    <p>
+      Un message à <a href={`mailto:${contact}`}>{contact}</a> est gardé par Proton (Suisse) le temps d’y répondre.
+    </p>
+
+    <h3>Vos droits</h3>
+    <p>
+      Vous pouvez demander à voir, corriger ou effacer ce que nous gardons sur vous, et retirer votre accord à tout
+      moment&nbsp;: écrivez à <a href={`mailto:${contact}`}>{contact}</a>. Nous répondons sous un mois. Vous pouvez
+      aussi adresser une réclamation à la <a href="https://www.cnil.fr">CNIL</a>.
+    </p>
+    <p>Le responsable de ces données est l’équipe Notitia, représentée par {director}.</p>
+  </section>
+
+  <section class="section legal" id="mentions-legales">
+    <h2>Mentions légales</h2>
+    <dl>
+      <dt>Éditeur</dt>
+      <dd>{publisher}</dd>
+      <dt>Directeur de la publication</dt>
+      <dd>{director}</dd>
+      <dt>Contact</dt>
+      <dd><a href={`mailto:${contact}`}>{contact}</a></dd>
+      <dt>Hébergeur</dt>
+      <dd>GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis</dd>
+    </dl>
+  </section>
+</Base>
+
+<style>
+  .intro,
+  .section {
+    display: grid;
+    gap: var(--space-l);
+  }
+
+  .intro {
+    gap: var(--space-xl);
+  }
+
+  .section {
+    margin-top: var(--space-xxxl);
+  }
+
+  .note {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+
+  .diagram {
+    display: grid;
+    justify-items: center;
+    gap: 0;
+    margin: 0;
+  }
+
+  .device,
+  .outside {
+    width: 100%;
+    padding: var(--space-l);
+    border-radius: var(--radius-card);
+  }
+
+  .device {
+    border: 2px solid var(--accent-content);
+    background: var(--surface);
+    box-shadow: var(--card-shadow);
+  }
+
+  .device-name {
+    margin-bottom: var(--space-m);
+    color: var(--accent-content);
+    font: var(--label);
+  }
+
+  .device ul {
+    display: grid;
+    gap: var(--space-m);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .device li,
+  .outside {
+    display: grid;
+    gap: var(--space-xxs);
+  }
+
+  .device span,
+  .outside span {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+
+  /* The line from the device to the outside, cut in the middle. */
+  .wall {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 72px;
+    color: var(--text-secondary);
+    background: linear-gradient(var(--outline), var(--outline)) center / 2px 100% no-repeat;
+  }
+
+  .wall svg {
+    padding: var(--space-xs);
+    border-radius: var(--radius-full);
+    background: var(--background);
+  }
+
+  .outside {
+    border: 2px dashed var(--outline);
+  }
+
+  .outside strong {
+    text-decoration: line-through;
+    text-decoration-thickness: 2px;
+  }
+
+  figcaption {
+    margin-top: var(--space-m);
+    color: var(--text-secondary);
+    font: var(--callout);
+    justify-self: start;
+  }
+
+  .rules {
+    display: grid;
+    gap: var(--space-xl);
+    margin: 0;
+    padding-left: var(--space-xl);
+  }
+
+  .rules li::marker {
+    font: var(--title3);
+    color: var(--accent-content);
+  }
+
+  /* Spaced by margins, not a grid, so each rule keeps its number. */
+  .rules li > * + * {
+    margin-top: var(--space-xs);
+  }
+
+  h3 {
+    font: var(--title3);
+  }
+
+  .legal h3 {
+    margin-top: var(--space-s);
+  }
+
+  dl {
+    display: grid;
+    gap: var(--space-xs);
+    margin: 0;
+  }
+
+  dt {
+    margin-top: var(--space-m);
+    font: var(--label);
+  }
+
+  dd {
+    margin: 0;
+  }
+</style>

@@ -28,8 +28,8 @@ Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro 
 
 | Dossier | Ce qu'il contient |
 | --- | --- |
-| `src/pages/` | Une page par fichier : `index.astro` l'accueil, `beta.astro` l'inscription à la bêta, `telecharger.astro` les téléchargements et l'aide à l'installation, `404.astro` la page introuvable |
-| `src/site.ts` | Ce qui change sans toucher aux pages : le lien du formulaire de la bêta, l'adresse de contact, la date où les inscriptions sont effacées, les liens de téléchargement |
+| `src/pages/` | Une page par fichier : `index.astro` l'accueil, `beta.astro` l'inscription à la bêta, `telecharger.astro` les téléchargements et l'aide à l'installation, `confidentialite.astro` ce que Notitia fait des données, la politique de confidentialité et les mentions légales, `404.astro` la page introuvable |
+| `src/site.ts` | Ce qui change sans toucher aux pages : le lien du formulaire de la bêta, l'adresse de contact, la date où les inscriptions sont effacées, les liens de téléchargement, l'éditeur du site |
 | `src/versions.ts` | La dernière version de chaque plateforme, lue dans les tags du repo quand le site se construit |
 | `src/layouts/Base.astro` | L'en-tête, le pied de page et les balises communes à toutes les pages |
 | `src/components/` | Les morceaux de page réutilisés, comme `Screen.astro` pour une capture de l'app |
@@ -57,3 +57,7 @@ Le workflow `.github/workflows/website.yml` construit le site à chaque PR qui t
 ## Publier un téléchargement
 
 Le jour où une version sort, mets son lien dans `downloads`, dans `src/site.ts` : la carte de son système passe de « Bientôt » à un bouton « Télécharger ». Pour Android et iPhone, c'est le lien du test fermé du Play Store et celui de TestFlight ; pour Windows et Linux, celui de la release GitHub qui porte les installeurs.
+
+## La politique de confidentialité
+
+`https://notitiaeip.github.io/Notitia/confidentialite/` est l'adresse à déclarer dans les deux stores (T-99). Elle ne dit que ce que l'app fait vraiment : si l'app change ce qu'elle garde, demande ou envoie, la page change dans la même PR, avec sa date de mise à jour (`policyUpdated`, dans `src/site.ts`). Quand le site passe sur `notitia.fr`, l'adresse déclarée dans les stores change avec lui.
