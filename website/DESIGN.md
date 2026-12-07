@@ -1,23 +1,28 @@
 # DESIGN.md du site
 
-La charte de l'app, le `DESIGN.md` de la racine, donne au site ses couleurs, sa police et sa façon d'écrire : le violet, Schibsted Grotesk, le vouvoiement. Ce fichier ajoute ce qui est propre au site : la composition d'une page produit, inspirée des pages iPhone d'Apple. On en reprend la retenue et le rythme, jamais l'identité.
+Le site a sa propre charte, décrite ici : le `DESIGN.md` de la racine est celui de l'app, et le site n'en garde que la façon d'écrire (le vouvoiement, l'apostrophe typographique, pas d'emoji). Ses couleurs sont « Encre », du noir sur du blanc ; sa police, celle du système ; sa composition, celle d'une page produit inspirée des pages iPhone d'Apple, dont on reprend la retenue et le rythme, jamais l'identité.
 
 | En bref | |
 | --- | --- |
+| Couleurs | « Encre » : noir sur blanc, en clair par défaut ; le visiteur passe en sombre avec l'icône de l'en-tête |
+| Police | Celle du système : SF Pro sur les appareils Apple, Segoe UI sur Windows, Roboto sur Android |
 | Page | Blanche, coupée de bandes gris clair sur toute la largeur |
 | Titre | Très grand, centré, en 600 et serré, jamais en 700 |
 | Produit | Une vraie capture, juste sous ses mots, sans ombre |
 | Cartes | Blanches sur une bande, coins de 28, sans ombre ni bordure |
-| Accent | Le violet, seulement pour les liens et les boutons d'action |
+| Accent | Le noir (le blanc en sombre), seulement pour les liens et les boutons d'action |
 | Rythme | 90 px entre deux bandes, 20 px entre éléments liés, 28 px dans une carte |
 
 ## Les variables
 
-Tout vient de `src/styles/tokens.css`. Ses premières variables recopient la charte de l'app ; les suivantes sont celles du site.
+Tout vient de `src/styles/tokens.css`. Le clair est la valeur de `:root` ; le sombre, celle de `:root[data-scheme="dark"]`, posé par l'icône de l'en-tête et gardé d'une visite à l'autre. Le réglage clair ou sombre du système n'y change rien : le site s'ouvre en clair.
 
 | Variable | Rôle |
 | --- | --- |
-| `--canvas` | Le fond blanc de la page et des chapitres (`--background` de l'app en sombre) |
+| `--text`, `--text-secondary`, `--text-tertiary` | Le texte, puis le texte d'appoint, puis les mentions les plus discrètes |
+| `--accent`, `--on-accent`, `--accent-content`, `--accent-soft` | Le fond d'un bouton plein, son texte, un lien, et le fond d'un bouton discret |
+| `--font` | La police du système |
+| `--canvas` | Le fond blanc de la page et des chapitres, noir en sombre |
 | `--band` | Le fond gris clair d'une bande pleine largeur, et du pied de page |
 | `--panel` | Une carte posée sur une bande |
 | `--ring` | Le filet de 1 px qui détache un élément sans ombre |
@@ -46,7 +51,7 @@ Tout vient de `src/styles/tokens.css`. Ses premières variables recopient la cha
 Sous le titre, un portable, ou un téléphone quand la page est étroite, affiche Notitia. Au défilement, il tourne pour se mettre face au visiteur, puis la vue plonge dans son écran et se fond dans la bande qui suit. En remontant, tout repart en arrière.
 
 - **Rien ne bouge seul** : la scène suit le défilement et s'arrête avec lui. Pas de rotation automatique ni de vidéo.
-- **Des appareils génériques**, dessinés en code (`src/scripts/devices.js`) : ni logo ni forme propre à une marque, en graphite sur une page claire et en argent sur une page sombre.
+- **Des appareils génériques**, dessinés en code (`src/scripts/devices.js`) : ni logo ni forme propre à une marque, en graphite en clair et en argent en sombre, selon le choix du visiteur.
 - **Un vrai écran** : une capture de l'app, jamais une maquette.
 - **Pour tous** : sans WebGL, ou si le visiteur a demandé moins d'animations, la capture reste à sa place, sans rien télécharger de plus.
 
@@ -55,7 +60,7 @@ Sous le titre, un portable, ou un téléphone quand la page est étroite, affich
 - Alterner la page blanche et les bandes gris clair : la profondeur vient des surfaces, pas des ombres.
 - Montrer le produit en grand, juste sous ses mots : une vraie capture de l'app, aux coins de 28.
 - Titrer en 600, serré de -0,015 em, avec `text-wrap: balance` pour équilibrer les lignes.
-- Un seul bouton plein par bloc, en violet ; les autres chemins sont des liens « … › ».
+- Un seul bouton plein par bloc, en noir (en blanc en sombre) ; les autres chemins sont des liens « … › ».
 - Séparer par la couleur des surfaces, ou un filet de 1 px quand une capture blanche touche une page blanche.
 - Laisser respirer : `--section-gap` entre deux bandes, jamais moins de 64 px.
 
@@ -66,8 +71,9 @@ Sous le titre, un portable, ou un téléphone quand la page est étroite, affich
 - Un titre en 700, ou plus grand que `--hero`.
 - Une pastille de couleur pour dire un état : le titre de la bande, ou un mot en petit, suffisent.
 - Des coins de 8, 12 ou 16 sur les cartes du site : c'est 28.
-- Le violet en fond de bande ou pour un texte courant.
-- SF Pro ou le bleu d'Apple : on s'inspire de la composition, pas de l'identité. SF Pro n'est d'ailleurs pas sous licence pour le web.
+- Une couleur vive : le site reste en noir et blanc, la couleur vient des captures de l'app.
+- Servir SF Pro ou une autre police : on demande celle du système, que l'appareil a déjà. SF Pro n'est pas sous licence pour être copiée sur un site.
+- Suivre le réglage clair ou sombre du système : le site s'ouvre en clair, et seul le visiteur le passe en sombre.
 - Une police, une image ou un script venus d'un autre site.
 
 ## Vérifier une page

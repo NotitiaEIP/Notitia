@@ -1,28 +1,3 @@
-/* Served from the site itself: no font comes from another site. */
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("../assets/fonts/schibsted-grotesk-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("../assets/fonts/schibsted-grotesk-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("../assets/fonts/schibsted-grotesk-700.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 *,
 *::before,
 *::after {
@@ -213,8 +188,24 @@ a {
   color: var(--accent-content);
 }
 
-/* On a narrow phone the icon names the site, and the name stays for screen readers. */
+.site-nav .short {
+  display: none;
+}
+
+/* On a narrow phone the icon names the site, and the name stays for screen readers; the button says less. */
 @media (max-width: 420px) {
+  .site-nav {
+    gap: var(--space-s);
+  }
+
+  .site-nav .long {
+    display: none;
+  }
+
+  .site-nav .short {
+    display: inline;
+  }
+
   .brand-name {
     position: absolute;
     width: 1px;

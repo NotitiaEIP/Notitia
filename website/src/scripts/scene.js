@@ -15,7 +15,6 @@ import {
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { laptop, phone } from "./devices.js";
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
 // The phone where the page is as narrow as a phone, the laptop elsewhere.
 const narrow = matchMedia("(max-width: 700px)");
 
@@ -64,7 +63,8 @@ export async function mount(stage, describe) {
 
   async function build() {
     const kind = narrow.matches ? "phone" : "laptop";
-    const theme = dark.matches ? "dark" : "light";
+    // Light unless the visitor chose dark with the button of the header.
+    const theme = document.documentElement.dataset.scheme === "dark" ? "dark" : "light";
     const texture = await loader.loadAsync(stage.dataset[`${kind}${theme === "dark" ? "Dark" : "Light"}`]);
     texture.colorSpace = SRGBColorSpace;
     texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -148,6 +148,6 @@ export async function mount(stage, describe) {
 
   addEventListener("scroll", follow, { passive: true });
   addEventListener("resize", resize);
-  dark.addEventListener("change", build);
+  document.addEventListener("schemechange", build);
   narrow.addEventListener("change", build);
 }
