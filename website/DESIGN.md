@@ -55,6 +55,17 @@ Sous le titre, un portable, ou un téléphone quand la page est étroite, affich
 - **Un vrai écran** : une capture de l'app, jamais une maquette.
 - **Pour tous** : sans WebGL, ou si le visiteur a demandé moins d'animations, la capture reste à sa place, sans rien télécharger de plus.
 
+## Le mouvement
+
+Le mouvement aide à suivre, jamais il ne décore. Rien ne bouge pour qui a demandé moins d'animations.
+
+- **D'une page à l'autre** : l'en-tête reste en place, la page change en fondu (transitions natives du navigateur, `@view-transition` dans `src/styles/global.css`). Un navigateur qui ne les connaît pas change simplement de page.
+- **Au survol** (souris et pavé tactile seulement, un téléphone n'a pas de survol) : un bouton grandit un peu sur un ressort, 3 % pour le bouton noir, 4 % pour le gris, 8 % pour l'icône du mode sombre, qui pivote aussi ; le bouton noir s'éclaircit et prend un anneau de 4 px, le gris fonce ; le soulignement d'un lien monte et apparaît, et le chevron d'un lien « … › » glisse de 4 px vers où il mène.
+- **À l'appui** : le bouton s'enfonce à 94 % sur un ressort plus ferme, comme une vraie touche, puis revient. Au changement de mode, la nouvelle icône entre en tournant.
+- Tout le mouvement est Motion (licence MIT), dans `src/scripts/motion.js` ; les couleurs du survol sont en CSS, dans `src/styles/global.css`.
+- **Au défilement** : un bloc marqué `data-reveal` monte de 24 px en apparaissant, les cartes d'une rangée l'une après l'autre. Ce que le visiteur voit déjà ne clignote jamais, et sans JavaScript tout est là tout de suite.
+- **Deux ressorts** pour tout le site : celui du survol et du retour (raideur 420, amortissement 26), qui se pose avec un seul petit dépassement, et celui de l'appui (raideur 700, amortissement 34), plus sec.
+
 ## À faire
 
 - Alterner la page blanche et les bandes gris clair : la profondeur vient des surfaces, pas des ombres.
@@ -66,7 +77,7 @@ Sous le titre, un portable, ou un téléphone quand la page est étroite, affich
 
 ## À éviter
 
-- Une ombre sur une carte, une capture ou un bouton.
+- Une ombre portée sur une carte, une capture ou un bouton : au survol, le bouton noir prend un anneau net, pas une ombre.
 - Un dégradé : la couleur vient du produit.
 - Un titre en 700, ou plus grand que `--hero`.
 - Une pastille de couleur pour dire un état : le titre de la bande, ou un mot en petit, suffisent.
