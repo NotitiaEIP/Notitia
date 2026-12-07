@@ -33,14 +33,13 @@ const { light, dark, alt, caption } = Astro.props;
     display: none;
   }
 
-  @media (prefers-color-scheme: dark) {
-    .light {
-      display: none;
-    }
+  /* The capture in the colours the visitor chose with the button of the header. */
+  :global(:root[data-scheme="dark"]) .light {
+    display: none;
+  }
 
-    .dark {
-      display: block;
-    }
+  :global(:root[data-scheme="dark"]) .dark {
+    display: block;
   }
 
   img {

@@ -17,9 +17,9 @@ Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro 
 
 ## Les règles du site
 
-- **La charte de l'app, la composition d'une page produit.** Couleurs et police viennent du `DESIGN.md` de la racine ; surfaces, grands titres, espaces, rayons et ombres suivent [`DESIGN.md`](DESIGN.md), celui du site. Tout est en variables dans `src/styles/tokens.css` : une page n'écrit jamais une couleur ou une taille en dur. Le thème clair ou sombre suit le réglage du visiteur.
-- **Du JavaScript seulement quand une page en a besoin.** Deux pages en envoient. Télécharger : quelques lignes qui mettent en premier la carte de l'appareil du visiteur. L'accueil : la scène 3D, dont Three.js (licence MIT) ne se télécharge que quand elle arrive à l'écran, et seulement si le navigateur a WebGL et que le visiteur n'a pas demandé moins d'animations. Sans elles, les deux pages marchent pareil, avec une capture à la place de la scène.
-- **Rien d'un autre site.** La police Schibsted Grotesk est servie par le site lui-même (`src/assets/fonts/`, avec sa licence OFL). Aucun traceur, aucune police ni script chargés ailleurs : pas de bandeau cookies. Le formulaire de la bêta est un lien vers Tally (Belgique, réponses gardées dans l'UE), jamais intégré dans une page, en attendant de passer sur le VPS de l'école.
+- **Sa propre charte.** Couleurs, police et composition suivent [`DESIGN.md`](DESIGN.md), celui du site : le `DESIGN.md` de la racine est celui de l'app. Tout est en variables dans `src/styles/tokens.css` : une page n'écrit jamais une couleur ou une taille en dur. Le site s'ouvre en clair ; l'icône de l'en-tête le passe en sombre, et il s'en souvient.
+- **Du JavaScript seulement quand une page en a besoin.** Chaque page en envoie quelques lignes pour le mode sombre : avant l'affichage, pour ne jamais montrer un éclair blanc à qui l'a choisi, et pour l'icône de l'en-tête. Deux pages en envoient plus. Télécharger : quelques lignes qui mettent en premier la carte de l'appareil du visiteur. L'accueil : la scène 3D, dont Three.js (licence MIT) ne se télécharge que quand elle arrive à l'écran, et seulement si le navigateur a WebGL et que le visiteur n'a pas demandé moins d'animations. Sans elles, les deux pages marchent pareil, avec une capture à la place de la scène.
+- **Rien d'un autre site.** La police est celle du système, aucun fichier de police n'est servi. Aucun traceur, aucune police ni script chargés ailleurs : pas de bandeau cookies. Le formulaire de la bêta est un lien vers Tally (Belgique, réponses gardées dans l'UE), jamais intégré dans une page, en attendant de passer sur le VPS de l'école.
 - **Aucun secret.** Le code d'un site est lu par chaque visiteur : aucune clé d'API, même « cachée » dans une variable de build.
 - **Accessible.** Contrastes AA de la charte, cibles de 48 px, un lien « Aller au contenu », lisible sur un téléphone de 360 px de large. Visé : 95 ou plus au score d'accessibilité de Lighthouse.
 - **Écrit comme l'app.** On vouvoie, pas d'emoji ni de point d'exclamation, l'apostrophe typographique (’), et une espace insécable (`&nbsp;`) avant « : ; ! ? ».
@@ -32,10 +32,9 @@ Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro 
 | `src/site.ts` | Ce qui change sans toucher aux pages : le lien du formulaire de la bêta, l'adresse de contact, la date où les inscriptions sont effacées, les liens de téléchargement, l'éditeur du site |
 | `src/versions.ts` | La dernière version de chaque plateforme, lue dans les tags du repo quand le site se construit |
 | `src/layouts/Base.astro` | L'en-tête, le pied de page et les balises communes à toutes les pages |
-| `src/components/` | Les morceaux de page réutilisés : `Screen.astro` pour une capture de l'app, `Showcase.astro` pour la scène 3D de l'accueil |
+| `src/components/` | Les morceaux de page réutilisés : `Screen.astro` pour une capture de l'app, `Showcase.astro` pour la scène 3D de l'accueil, `SchemeToggle.astro` pour l'icône du mode sombre |
 | `src/scripts/` | La scène 3D : `showcase.js` la lance là où elle peut tourner, `scene.js` la fait avancer au défilement, `devices.js` dessine le portable et le téléphone |
 | `src/styles/` | Les variables de la charte (`tokens.css`) et les styles communs (`global.css`) |
-| `src/assets/fonts/` | La police, en WOFF2, et sa licence |
 | `src/assets/screens/` | Les captures de l'app, en clair et en sombre |
 | `scripts/screens.mjs` | Ce qui refait ces captures |
 | `public/` | Les fichiers servis tels quels : l'icône de l'onglet et celle de l'écran d'accueil |

@@ -1,6 +1,7 @@
 ---
 import "../styles/tokens.css";
 import "../styles/global.css";
+import SchemeToggle from "../components/SchemeToggle.astro";
 import { contact, home } from "../site";
 
 interface Props {
@@ -28,9 +29,14 @@ const onDownload = page.endsWith("/telecharger");
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title ? `${title} · Notitia` : "Notitia"}</title>
     <meta name="description" content={description} />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b0a0f" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <script is:inline>
+      // Before the first paint, so a visitor who chose dark never sees the page flash white.
+      try {
+        if (localStorage.getItem("scheme") === "dark") document.documentElement.dataset.scheme = "dark";
+      } catch {}
+    </script>
     <link rel="icon" type="image/png" href={`${home}favicon.png`} />
     <link rel="apple-touch-icon" href={`${home}apple-touch-icon.png`} />
   </head>
@@ -46,11 +52,13 @@ const onDownload = page.endsWith("/telecharger");
           <a class="nav-link" href={`${home}telecharger/`} aria-current={onDownload ? "page" : undefined}>Télécharger</a>
           {
             !onBeta && (
-              <a class="button compact" href={`${home}beta/`}>
-                Rejoindre la bêta
+              <a class="button compact" href={`${home}beta/`} aria-label="Rejoindre la bêta">
+                <span class="long">Rejoindre la bêta</span>
+                <span class="short" aria-hidden="true">Bêta</span>
               </a>
             )
           }
+          <SchemeToggle />
         </nav>
       </div>
     </header>

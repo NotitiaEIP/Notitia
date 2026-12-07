@@ -1,0 +1,62 @@
+<button type="button" class="scheme-toggle" data-scheme-toggle aria-pressed="false" aria-label="Mode sombre">
+  <svg class="moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+  </svg>
+  <svg class="sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
+    <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+  </svg>
+</button>
+
+<script>
+  const root = document.documentElement;
+  const button = document.querySelector<HTMLButtonElement>("[data-scheme-toggle]");
+
+  function show() {
+    const dark = root.dataset.scheme === "dark";
+    button?.setAttribute("aria-pressed", String(dark));
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#000000" : "#ffffff");
+  }
+
+  button?.addEventListener("click", () => {
+    const dark = root.dataset.scheme !== "dark";
+    if (dark) root.dataset.scheme = "dark";
+    else delete root.dataset.scheme;
+    try {
+      localStorage.setItem("scheme", dark ? "dark" : "light");
+    } catch {
+      // Private browsing: the choice holds for this page only.
+    }
+    show();
+    document.dispatchEvent(new CustomEvent("schemechange"));
+  });
+  show();
+</script>
+
+<style>
+  .scheme-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .scheme-toggle:hover {
+    background: var(--accent-soft);
+  }
+
+  .sun,
+  :global(:root[data-scheme="dark"]) .moon {
+    display: none;
+  }
+
+  :global(:root[data-scheme="dark"]) .sun {
+    display: block;
+  }
+</style>

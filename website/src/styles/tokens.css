@@ -1,19 +1,20 @@
-/* Colors and type: the tokens of DESIGN.md, the same values as NotitiaTheme in the app. */
+/* The site's own colors and type (website/DESIGN.md), apart from the app's: ink on white, light unless the visitor
+   picks dark. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
-  --background: #f3f2f7;
+  --background: #f4f4f4;
   --surface: #ffffff;
-  --track: #e5e3ea;
-  --divider: #e5e3ea;
-  --outline: #8a8895;
-  --text: #121117;
-  --text-secondary: #5e5c69;
-  --text-tertiary: #6f6d7a;
-  --accent: #882dcd;
+  --track: #f4f4f4;
+  --divider: #e2e2e2;
+  --outline: #767676;
+  --text: #0a0a0a;
+  --text-secondary: #5a5a5a;
+  --text-tertiary: #767676;
+  --accent: #0a0a0a;
   --on-accent: #ffffff;
-  --accent-content: #882dcd;
-  --accent-soft: rgb(136 45 205 / 10%);
+  --accent-content: #0a0a0a;
+  --accent-soft: rgb(0 0 0 / 6%);
 
   /* In rem, so the text follows the browser's size setting like sp follows the phone's. */
   --display: 700 2.125rem / 2.5rem var(--font);
@@ -26,7 +27,8 @@
   --label-small: 600 0.875rem / 1.125rem var(--font);
   --badge: 600 0.8125rem / 1rem var(--font);
   --caption: 400 0.8125rem / 1.125rem var(--font);
-  --font: "Schibsted Grotesk", system-ui, sans-serif;
+  /* The system's own: SF Pro on Apple devices, Segoe UI on Windows, Roboto on Android. Nothing to serve. */
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 
   --space-xxs: 2px;
   --space-xs: 4px;
@@ -46,7 +48,7 @@
 :root {
   /* A white page cut by bands, white panels on the bands: depth comes from that, never from a shadow. */
   --canvas: #ffffff;
-  --band: #f3f2f7;
+  --band: #f4f4f4;
   --panel: #ffffff;
   --ring: 0 0 0 1px var(--divider);
   --card-shadow: none;
@@ -71,21 +73,24 @@
   --page-max-width: 980px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0b0a0f;
-    --surface: #1e1d25;
-    --track: #16151c;
-    --divider: #2c2b36;
-    --outline: #6f6d7a;
-    --text: #f4f3f7;
-    --text-secondary: #a3a1ad;
-    --text-tertiary: #8c8a97;
-    --accent-content: #cb95f3;
-    --accent-soft: rgb(136 45 205 / 22%);
+/* Dark only when the visitor asks for it, with the button of the header: the site opens light. */
+:root[data-scheme="dark"] {
+  color-scheme: dark;
 
-    --canvas: #0b0a0f;
-    --band: #16151c;
-    --panel: #1e1d25;
-  }
+  --background: #111111;
+  --surface: #1a1a1a;
+  --track: #111111;
+  --divider: #2e2e2e;
+  --outline: #8a8a8a;
+  --text: #fafafa;
+  --text-secondary: #a8a8a8;
+  --text-tertiary: #8a8a8a;
+  --accent: #fafafa;
+  --on-accent: #0a0a0a;
+  --accent-content: #fafafa;
+  --accent-soft: rgb(255 255 255 / 10%);
+
+  --canvas: #000000;
+  --band: #111111;
+  --panel: #1a1a1a;
 }
