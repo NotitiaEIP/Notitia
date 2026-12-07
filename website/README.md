@@ -48,7 +48,7 @@ cd desktop && npx vite
 cd website && npm run screens
 ```
 
-Le script pilote Chrome sans fenêtre : il ouvre une réunion, puis les actions, en clair et en sombre, et remplace les fichiers de `src/assets/screens/`. Il prend aussi le panneau du compte rendu aux proportions d'un téléphone (`telephone-*.webp`), l'écran du téléphone 3D en attendant une capture de l'app du téléphone. Si Chrome n'est pas à sa place habituelle, donne son chemin dans `CHROME`.
+Le script pilote Chrome sans fenêtre : il ouvre une réunion, puis les actions, en clair et en sombre, et remplace les fichiers de `src/assets/screens/`. Il prend aussi le panneau du compte rendu déroulé sur toute sa hauteur (`compte-rendu-panneau-*.webp`), que l'ordinateur 3D fait défiler dans sa fenêtre, et le même panneau aux proportions d'un téléphone (`telephone-*.webp`), l'écran du téléphone 3D en attendant une capture de l'app du téléphone. Il note dans `panes.json` où le panneau se trouve dans chaque écran et sa hauteur déroulée. Si Chrome n'est pas à sa place habituelle, donne son chemin dans `CHROME`.
 
 ## La mise en ligne
 

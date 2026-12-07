@@ -1,5 +1,8 @@
 // A laptop and a phone drawn in code, with an app capture as their screen. Generic on purpose: no maker's logo, no
 // shape that belongs to one brand. Units are centimetres.
+//
+// A screen is given as { frame, pane, layout }: the capture of the app's window, its minutes pane unrolled to its full
+// height, and where that pane sits in the window, written by scripts/screens.mjs. The phone's screen is the pane alone.
 import {
   CanvasTexture,
   CircleGeometry,
@@ -17,7 +20,9 @@ import {
   Quaternion,
   Shape,
   ShapeGeometry,
+  Vector2,
   Vector3,
+  Vector4,
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
@@ -71,8 +76,55 @@ const metal = (color, roughness = 0.3) =>
   new MeshPhysicalMaterial({ color, metalness: 1, roughness, clearcoat: 0.25, clearcoatRoughness: 0.5 });
 const glass = () =>
   new MeshPhysicalMaterial({ color: 0x060607, metalness: 0, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03 });
-// Unlit and outside tone mapping: the capture shows with the colours the app has.
-const display = (texture) => new MeshBasicMaterial({ map: texture, toneMapped: false });
+// Unlit and outside tone mapping: the capture shows with the colours the app has. Where the minutes pane is, the
+// screen shows the unrolled pane instead, slid by scroll(): the minutes scroll while the rest of the window stays.
+function display({ frame, pane, layout }) {
+  const material = new MeshBasicMaterial({ map: frame, toneMapped: false });
+  const box = layout.pane;
+  const uniforms = {
+    paneMap: { value: pane },
+    // Left, bottom, right and top of the pane, in the screen's texture coordinates, which start at the bottom left.
+    paneBox: {
+      value: new Vector4(
+        box.x / layout.width,
+        1 - (box.y + box.height) / layout.height,
+        (box.x + box.width) / layout.width,
+        1 - box.y / layout.height,
+      ),
+    },
+    // How much of the unrolled pane shows at once, and how far down it is scrolled, as shares of its height.
+    paneView: { value: new Vector2(box.height / box.full, 0) },
+  };
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <map_pars_fragment>",
+        `#include <map_pars_fragment>
+        uniform sampler2D paneMap;
+        uniform vec4 paneBox;
+        uniform vec2 paneView;`,
+      )
+      // Both captures are read everywhere, then one is kept: a read inside a branch would blur the pane's edge.
+      .replace(
+        "#include <map_fragment>",
+        `vec2 inPane = (vMapUv - paneBox.xy) / (paneBox.zw - paneBox.xy);
+        vec4 windowColor = texture2D(map, vMapUv);
+        vec4 paneColor = texture2D(paneMap, vec2(inPane.x, 1.0 - paneView.y - (1.0 - inPane.y) * paneView.x));
+        bool inside = all(greaterThanEqual(inPane, vec2(0.0))) && all(lessThanEqual(inPane, vec2(1.0)));
+        diffuseColor *= inside ? paneColor : windowColor;`,
+      );
+  };
+  return {
+    material,
+    // 0 shows the top of the minutes, 1 their end.
+    scroll(amount) {
+      uniforms.paneView.value.y = amount * (1 - uniforms.paneView.value.x);
+    },
+    // The share of the screen's height the pane takes, and how many of its own heights it is long, unrolled.
+    pane: { share: box.height / layout.height, length: box.full / box.height },
+  };
+}
 
 // A soft dark pool under the device, drawn once: lighter than a shadow map, and it never flickers.
 function shadow(width, depth, opacity) {
@@ -92,11 +144,9 @@ function shadow(width, depth, opacity) {
   return pool;
 }
 
-function aspect(texture) {
-  return texture.image.width / texture.image.height;
-}
+const aspect = ({ width, height }) => width / height;
 
-export function laptop(texture, theme) {
+export function laptop(capture, theme) {
   const finish = FINISH[theme];
   const width = 31;
   const depth = 21.6;
@@ -167,8 +217,10 @@ export function laptop(texture, theme) {
   bezel.position.y = lidDepth / 2;
   face.add(bezel);
   const screenWidth = width - 2;
-  const screenHeight = screenWidth / aspect(texture);
-  const screen = new Mesh(flat(screenWidth, screenHeight, 0.25), display(texture));
+  const screenHeight = screenWidth / aspect(capture.layout);
+  const screenRadius = 0.25;
+  const shown = display(capture);
+  const screen = new Mesh(flat(screenWidth, screenHeight, screenRadius), shown.material);
   screen.position.set(0, lidDepth / 2 + 0.35, 0.015);
   face.add(screen);
   const lens = new Mesh(new CircleGeometry(0.17, 24), new MeshBasicMaterial({ color: 0x222226 }));
@@ -189,7 +241,10 @@ export function laptop(texture, theme) {
       normal: new Vector3(0, 0, 1).applyQuaternion(screen.getWorldQuaternion(new Quaternion())),
       width: screenWidth,
       height: screenHeight,
+      radius: screenRadius,
     },
+    pane: shown.pane,
+    scroll: shown.scroll,
     // Seen from above at first, then straight in front of the screen.
     elevation: MathUtils.degToRad(16),
     turn(progress) {
@@ -198,7 +253,7 @@ export function laptop(texture, theme) {
   };
 }
 
-export function phone(texture, theme) {
+export function phone(capture, theme) {
   const finish = FINISH[theme];
   const width = 7.15;
   const height = 14.65;
@@ -218,9 +273,11 @@ export function phone(texture, theme) {
   back.position.z = -thickness / 2 - 0.001;
   root.add(back);
 
-  const screenHeight = Math.min((width - 0.6) / aspect(texture), height - 0.6);
-  const screenWidth = screenHeight * aspect(texture);
-  const screen = new Mesh(flat(screenWidth, screenHeight, 0.8), display(texture));
+  const screenHeight = Math.min((width - 0.6) / aspect(capture.layout), height - 0.6);
+  const screenWidth = screenHeight * aspect(capture.layout);
+  const screenRadius = 0.8;
+  const shown = display(capture);
+  const screen = new Mesh(flat(screenWidth, screenHeight, screenRadius), shown.material);
   screen.position.z = thickness / 2 + 0.014;
   root.add(screen);
   const lens = new Mesh(new CircleGeometry(0.16, 32), new MeshBasicMaterial({ color: 0x050506 }));
@@ -256,7 +313,15 @@ export function phone(texture, theme) {
   return {
     object: root,
     frame: { center: new Vector3(0, -0.8, 0), width: 9.5, height: 18.5, margin: 1.12 },
-    screen: { center: new Vector3(0, 0, thickness / 2), normal: new Vector3(0, 0, 1), width: screenWidth, height: screenHeight },
+    screen: {
+      center: new Vector3(0, 0, thickness / 2),
+      normal: new Vector3(0, 0, 1),
+      width: screenWidth,
+      height: screenHeight,
+      radius: screenRadius,
+    },
+    pane: shown.pane,
+    scroll: shown.scroll,
     elevation: MathUtils.degToRad(4),
     turn(progress) {
       root.rotation.y = MathUtils.lerp(-0.78, 0, progress);
