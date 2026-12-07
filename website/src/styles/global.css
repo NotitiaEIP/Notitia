@@ -10,6 +10,42 @@ html {
   scroll-padding-top: 72px;
 }
 
+/* From page to page, the header stays and the page fades. A browser without view transitions just changes page. */
+@view-transition {
+  navigation: auto;
+}
+
+.site-header {
+  view-transition-name: site-header;
+}
+
+::view-transition-old(root) {
+  animation: var(--quick) var(--ease-out) both page-out;
+}
+
+::view-transition-new(root) {
+  animation: 320ms var(--ease-out) both page-in;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
 /* A class that sets display would otherwise show what the page hides. */
 [hidden] {
   display: none !important;
@@ -67,11 +103,52 @@ a {
 /* A link that leads on, alone at the end of a block: the accent says it is a link, so no underline until hovered. */
 .more {
   color: var(--accent-content);
-  text-decoration: none;
 }
 
-.more:hover {
+/* The underline of a link rises into place under the pointer. */
+.more,
+.nav-link {
   text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 7px;
+}
+
+@media (hover: hover) {
+  .more,
+  .nav-link {
+    transition:
+      text-decoration-color var(--standard) var(--ease-out),
+      text-underline-offset var(--standard) var(--ease-out);
+  }
+
+  .more:hover,
+  .nav-link:hover {
+    text-decoration-color: currentColor;
+    text-underline-offset: 4px;
+  }
+
+  /* Only a real pointer: a phone has no hover, and a held state would stick there. */
+  .button {
+    transition:
+      background-color var(--quick) var(--ease-out),
+      box-shadow var(--standard) var(--ease-out);
+  }
+
+  .button:hover {
+    background: var(--accent-hover);
+    box-shadow: 0 0 0 4px var(--halo);
+  }
+
+  .button.compact:hover {
+    background: var(--accent-soft-hover);
+    box-shadow: none;
+  }
+}
+
+/* A block, so the chevron can lean the way the link leads. */
+.more [aria-hidden] {
+  display: inline-block;
 }
 
 .skip-link {
@@ -123,11 +200,6 @@ a {
   font: var(--label);
   text-align: center;
   text-decoration: none;
-  transition: transform var(--quick) var(--ease-out);
-}
-
-.button:active {
-  transform: scale(0.97);
 }
 
 .button.compact {
@@ -144,12 +216,6 @@ a {
   content: "";
   position: absolute;
   inset: -4px 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .button:active {
-    transform: none;
-  }
 }
 
 /* The whole name is the target: 48 high at least, like the app's buttons. */
@@ -181,7 +247,6 @@ a {
   min-height: 48px;
   color: var(--text);
   font: var(--label-small);
-  text-decoration: none;
 }
 
 .nav-link[aria-current="page"] {

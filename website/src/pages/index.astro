@@ -28,26 +28,26 @@ import actionsLight from "../assets/screens/actions-clair.webp";
 
   <section class="band" aria-labelledby="bref">
     <div class="page chapter">
-      <div class="chapter-head">
+      <div class="chapter-head" data-reveal>
         <h2 id="bref" class="statement">Notitia en bref</h2>
         <a class="more" href={`${home}confidentialite/`}>Ce que Notitia fait de vos données <span aria-hidden="true">›</span></a>
       </div>
       <div class="panels">
-        <article class="panel">
+        <article class="panel" data-reveal>
           <h3>Pour qui</h3>
           <p>
             Les cadres et les équipes dont les réunions sont confidentielles&nbsp;: santé, éducation, industrie. Là où un
             compte rendu ne peut pas passer par le cloud d’un autre.
           </p>
         </article>
-        <article class="panel">
+        <article class="panel" data-reveal>
           <h3>Comment</h3>
           <p>
             Posez le téléphone sur la table et touchez Enregistrer. À la fin, Notitia transcrit la réunion et rédige le
             compte rendu. Chaque décision et chaque action renvoient à la phrase d’où elles viennent.
           </p>
         </article>
-        <article class="panel">
+        <article class="panel" data-reveal>
           <h3>Ce qui ne quitte jamais l’appareil</h3>
           <p>
             L’audio, la transcription et le compte rendu. Ils restent chiffrés sur votre téléphone, sans compte ni
@@ -60,7 +60,7 @@ import actionsLight from "../assets/screens/actions-clair.webp";
 
   <section class="canvas" aria-labelledby="difference">
     <div class="page chapter">
-      <div class="editorial">
+      <div class="editorial" data-reveal>
         <p class="kicker">La différence</p>
         <h2 id="difference" class="statement">Personne d’autre n’entend vos réunions. Pas même nous.</h2>
         <p>
@@ -68,25 +68,27 @@ import actionsLight from "../assets/screens/actions-clair.webp";
           appareil.
         </p>
       </div>
-      <Screen
-        light={actionsLight}
-        dark={actionsDark}
-        alt="La liste des actions de toutes les réunions : trois à faire, dont une en retard, et une terminée."
-        caption="Les actions de toutes vos réunions, avec leur responsable et leur échéance."
-      />
+      <div data-reveal>
+        <Screen
+          light={actionsLight}
+          dark={actionsDark}
+          alt="La liste des actions de toutes les réunions : trois à faire, dont une en retard, et une terminée."
+          caption="Les actions de toutes vos réunions, avec leur responsable et leur échéance."
+        />
+      </div>
       <p class="note">Captures de l’app Windows et Linux, sur des réunions d’exemple.</p>
     </div>
   </section>
 
   <section class="band" aria-labelledby="bientot">
     <div class="page chapter">
-      <h2 id="bientot" class="statement">Bientôt</h2>
+      <h2 id="bientot" class="statement" data-reveal>Bientôt</h2>
       <div class="panels">
-        <article class="panel">
+        <article class="panel" data-reveal>
           <h3>Les visios, depuis l’ordinateur</h3>
           <p>Enregistrer une visio depuis l’ordinateur, sans bot qui rejoint l’appel.</p>
         </article>
-        <article class="panel">
+        <article class="panel" data-reveal>
           <h3>Votre téléphone et votre ordinateur, reliés</h3>
           <p>Relier votre téléphone et votre ordinateur, sans compte.</p>
         </article>

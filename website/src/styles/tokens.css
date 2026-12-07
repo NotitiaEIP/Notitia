@@ -15,6 +15,10 @@
   --on-accent: #ffffff;
   --accent-content: #0a0a0a;
   --accent-soft: rgb(0 0 0 / 6%);
+  /* Under the pointer: the black button a touch lighter, the grey one a touch darker, a thin halo around it. */
+  --accent-hover: #2b2b2b;
+  --accent-soft-hover: rgb(0 0 0 / 11%);
+  --halo: rgb(0 0 0 / 12%);
 
   /* In rem, so the text follows the browser's size setting like sp follows the phone's. */
   --display: 700 2.125rem / 2.5rem var(--font);
@@ -89,6 +93,9 @@
   --on-accent: #0a0a0a;
   --accent-content: #fafafa;
   --accent-soft: rgb(255 255 255 / 10%);
+  --accent-hover: #dedede;
+  --accent-soft-hover: rgb(255 255 255 / 17%);
+  --halo: rgb(255 255 255 / 20%);
 
   --canvas: #000000;
   --band: #111111;
