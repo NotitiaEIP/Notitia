@@ -2,6 +2,9 @@
 import Screen from "./Screen.astro";
 import minutesDark from "../assets/screens/compte-rendu-sombre.webp";
 import minutesLight from "../assets/screens/compte-rendu-clair.webp";
+import paneDark from "../assets/screens/compte-rendu-panneau-sombre.webp";
+import paneLight from "../assets/screens/compte-rendu-panneau-clair.webp";
+import panes from "../assets/screens/panes.json";
 import phoneDark from "../assets/screens/telephone-sombre.webp";
 import phoneLight from "../assets/screens/telephone-clair.webp";
 
@@ -16,12 +19,14 @@ const describe =
   data-describe={describe}
   data-laptop-light={minutesLight.src}
   data-laptop-dark={minutesDark.src}
+  data-laptop-pane-light={paneLight.src}
+  data-laptop-pane-dark={paneDark.src}
   data-phone-light={phoneLight.src}
   data-phone-dark={phoneDark.src}
+  data-panes={JSON.stringify(panes)}
 >
   <div class="stage-sticky">
     <canvas aria-hidden="true"></canvas>
-    <div class="stage-fade" aria-hidden="true"></div>
     <div class="page stage-still">
       <Screen
         light={minutesLight}
@@ -53,8 +58,7 @@ const describe =
     text-align: center;
   }
 
-  canvas,
-  .stage-fade {
+  canvas {
     display: none;
   }
 
@@ -68,22 +72,16 @@ const describe =
     top: 0;
     height: 100vh;
     height: 100svh;
-    overflow: hidden;
   }
 
-  .stage:global(.is-3d) canvas,
-  .stage:global(.is-3d) .stage-fade {
+  /* As high as the view, or a little more on a wide window: the script lets the screen run down to its own edge. */
+  .stage:global(.is-3d) canvas {
     display: block;
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
-  }
-
-  .stage:global(.is-3d) .stage-fade {
-    background: var(--band);
-    opacity: 0;
-    pointer-events: none;
   }
 
   .stage:global(.is-3d) .stage-still {

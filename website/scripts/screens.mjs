@@ -50,6 +50,29 @@ const shoot = async (name, clip) => {
 const window = (width, height, deviceScaleFactor) =>
   send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
 
+const measure = async () => {
+  const { result } = await send("Runtime.evaluate", {
+    expression: `(() => {
+      const pane = document.querySelector(".detail-pane");
+      const box = pane.getBoundingClientRect();
+      return JSON.stringify({ x: box.x, y: box.y, width: box.width, height: pane.clientHeight, full: pane.scrollHeight });
+    })()`,
+    returnByValue: true,
+  });
+  return JSON.parse(result.value);
+};
+// The minutes pane with all of its content: the window grows until the pane no longer scrolls.
+const unrolled = async (width, height, deviceScaleFactor, name) => {
+  await window(width, height, 1);
+  await sleep(800);
+  const pane = await measure();
+  await window(width, height + pane.full - pane.height, deviceScaleFactor);
+  await sleep(800);
+  await shoot(name, { x: pane.x, y: pane.y, width: pane.width, height: pane.full, scale: 1 });
+  return pane;
+};
+
+const layout = {};
 await send("Page.enable");
 for (const [scheme, suffix] of [["light", "clair"], ["dark", "sombre"]]) {
   // Twice the size the page shows them at, for sharp screens.
@@ -64,22 +87,21 @@ for (const [scheme, suffix] of [["light", "clair"], ["dark", "sombre"]]) {
   await run(`document.querySelector('.meeting-list [role="option"]')?.click()`);
   await sleep(800);
   await shoot(`compte-rendu-${suffix}`);
-  // The minutes pane alone, in a phone's proportions: what the phone of the home page shows until a capture of the
-  // phone app replaces it.
-  await window(880, 868, 3);
-  await sleep(800);
-  const { result } = await send("Runtime.evaluate", {
-    expression: `JSON.stringify(document.querySelector(".detail-pane").getBoundingClientRect())`,
-    returnByValue: true,
-  });
-  const pane = JSON.parse(result.value);
-  await shoot(`telephone-${suffix}`, { x: pane.x, y: 0, width: pane.width, height: 868, scale: 1 });
+  // The laptop of the home page scrolls the minutes within the app: the pane in full, where the window sits still.
+  layout.laptop = { width: 1200, height: 760, pane: await unrolled(1200, 760, 2, `compte-rendu-panneau-${suffix}`) };
+  // The minutes pane alone, in a phone's proportions, in full: what the phone of the home page scrolls until a capture
+  // of the phone app replaces it. Under 4096 px high, the largest texture every phone takes.
+  const phone = await unrolled(880, 868, 2.75, `telephone-${suffix}`);
+  layout.phone = { width: phone.width, height: phone.height, pane: { ...phone, x: 0, y: 0 } };
   await window(1200, 760, 2);
   await sleep(800);
   await run(`[...document.querySelectorAll(".nav-row button")].find((button) => button.textContent.includes("Actions"))?.click()`);
   await sleep(800);
   await shoot(`actions-${suffix}`);
 }
+// Where the pane sits in each screen and how tall it is unrolled, for the 3D stage to scroll it.
+writeFileSync(new URL("panes.json", OUT), `${JSON.stringify(layout, null, 2)}\n`);
+console.log("panes.json");
 
 socket.close();
 chrome.kill();
