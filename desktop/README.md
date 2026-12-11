@@ -1,7 +1,7 @@
 # Notitia pour Windows et Linux
 
-L'app de bureau de Notitia : elle enregistre une réunion avec le micro de l'ordinateur, la garde chiffrée, et montre
-le compte rendu (résumé, décisions, actions et responsables) avec la transcription. Une seule interface web, affichée
+L'app de bureau de Notitia : elle enregistre une réunion avec le micro de l'ordinateur, et sous Linux une visio avec
+la voix des autres participants, la garde chiffrée, et montre le compte rendu (résumé, décisions, actions et responsables) avec la transcription. Une seule interface web, affichée
 par [Tauri](https://tauri.app), pour les deux systèmes, posée **directement sur le cœur Rust** de `core/` : pas de
 pont UniFFI, pas de serveur, pas de compte. Rien ne sort de l'ordinateur (règle produit 1).
 
@@ -28,7 +28,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Le modèle de transcription »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
 | **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
-| Capter le son de la visio (haut-parleurs + micro, deux pistes) | Pas fait : prototype de la tâche T-05. L'enregistrement est à **une piste**, le micro |
+| Capter le son de la visio (haut-parleurs + micro, deux pistes) | **Fait sous Linux** (US-73) : le micro sur une piste, ce que joue l'ordinateur sur l'autre, sans bot ni réglage, voir « Enregistrer une visio ». Sous Windows, pas encore (US-72) : le micro seul |
 | Suppression de l'audio au bout de 30 jours (règle 5) | Fait par le cœur ([ADR 0015](../docs/adr/0015-audio-30-jours.md)) : l'app lui demande `tidy` au lancement puis toutes les heures. Une réunion dont l'audio est parti le dit à la place du lecteur |
 | Signature du code, mise à jour automatique | Pas fait, et la mise à jour automatique demanderait le réseau : une PR dédiée (règle 1) |
 
@@ -41,7 +41,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 ├───┼──────────────────────────────┼─────────────────────────────┤
 │  src-tauri/  les commandes, rien d'autre                       │
 │   │                              │                             │
-│  host/  Desktop : le cœur, la clé, le micro                    │
+│  host/  Desktop : le cœur, la clé, le micro, le son du PC      │
 │   │                              │                             │
 │  core/  notitia::Session  ───────┘  (le même code que le      │
 └─────────────────────────────────    téléphone et le Mac)  ─────┘
@@ -50,7 +50,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 - **`core/`** (la crate `notitia`) fait tout le travail : format, stockage chiffré, enregistreur, moteurs. L'app
   l'appelle **sans pont** : `Session`, `Request`, `Event` et `Listener`, exactement ce que `core/src/lib.rs` ouvre aux apps.
 - **`host/`** (`notitia-desktop-host`) est tout ce qui n'est pas une fenêtre : il ouvre la `Session`, tient la clé,
-  écoute le micro et relaie les événements. Il se teste partout, sans GTK ni WebView : `cargo test -p notitia-desktop-host`.
+  écoute le micro et ce que joue l'ordinateur, et relaie les événements. Il se teste partout, sans GTK ni WebView : `cargo test -p notitia-desktop-host`.
 - **`src-tauri/`** n'est que la fenêtre : dix commandes qui appellent `host/`, et l'événement `core`.
 - **`src/`** est l'interface. Elle **ne garde aucune copie qu'elle modifierait elle-même** : une demande part, un
   événement revient, et l'écran se redessine (`src/state.ts`, `reduce`). C'est la règle 1 de l'ADR 0004.
@@ -63,6 +63,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Le modèle de transcription offert au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
+| Ce que joue l'ordinateur (la voix des autres dans une visio), lu sur le moniteur de la sortie | `host/src/computer.rs` ([ADR 0021](../docs/adr/0021-son-de-l-ordinateur.md)) |
 | Les commandes Tauri | `src-tauri/src/lib.rs` |
 | Les droits de la fenêtre, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json`, `src-tauri/tauri.conf.json` |
 | Les types du JSON du cœur | `src/wire.ts` (lus contre `core/tests/fixtures/bridge/` par `src/wire.test.ts`) |
@@ -91,7 +92,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
-`engines`, `settings`) et celui de l'app, `organisation` : tout le classement, après chaque changement. Un type que la
+`engines`, `settings`) et ceux de l'app : `organisation`, tout le classement après chaque changement, et
+`computerSound` (`heard`), qui dit si le son de l'ordinateur est enregistré à côté du micro. Un type que la
 fenêtre ne connaît pas encore est ignoré : un cœur plus récent ne la casse pas. Les erreurs sont des codes (`invalid`, `not_found`, `locked`, `absent`…), **jamais un texte de réunion**.
 
 Ajouter une demande : une variante dans `Change` ou `Command` du cœur, un exemple dans `core/tests/fixtures/bridge/`,
@@ -122,7 +124,8 @@ npm install                       # une fois
 npm run tauri dev                 # l'app, avec rechargement de l'interface
 npm run dev                       # l'interface seule dans un navigateur, sur un faux cœur : pour le design
 npm test                          # tests de l'interface (état, formats, contrat avec les exemples du cœur)
-cargo test -p notitia-desktop-host   # tests de la partie Rust : le cœur réel, un faux trousseau, un faux micro
+cargo test -p notitia-desktop-host   # tests de la partie Rust : le cœur réel, un faux trousseau, un faux micro, un faux son d'ordinateur
+cargo test -p notitia-desktop-host -- --ignored computer   # sous Linux, pendant que l'ordinateur joue : le vrai son de l'ordinateur
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
@@ -155,6 +158,56 @@ qui touche `desktop/` ou `core/`, et fabrique les installateurs quand on pousse 
 main, depuis l'onglet Actions). Les fichiers restent une semaine dans le run : rien n'est publié depuis la CI, la mise
 en ligne sur notitia.fr reste un geste du développeur. Le canal de distribution (store ou téléchargement) n'est pas
 décidé, voir « Ce qui reste à prouver » dans [Windows et Linux](../docs/architecture/windows-linux.md).
+
+## Enregistrer une visio
+
+Sous Linux, l'app enregistre une visio sans bot : **le micro** (ta voix) et **ce que joue l'ordinateur** (la voix des
+autres participants), chacun sur sa piste ([ADR 0021](../docs/adr/0021-son-de-l-ordinateur.md)). Rien à régler : on
+lance l'enregistrement, puis on rejoint la visio, dans Teams, Meet ou Zoom, dans le navigateur ou dans une app.
+
+- **Ce qui est lu** : le moniteur de la *sortie par défaut*, celle des réglages de son du système. L'app regarde chaque
+  seconde si elle a changé : un casque branché en pleine visio est suivi.
+- **Ce que dit la barre d'enregistrement** : « Son de l'ordinateur » quand il est capté, « Micro seul » en orange
+  quand il ne l'est pas : pas de serveur de son ou pas de sortie au départ (l'enregistrement n'a alors qu'une piste),
+  ou sortie perdue en route (le cœur met du silence sur la piste de l'ordinateur jusqu'à ce qu'elle revienne). Dans
+  tous les cas, la réunion continue avec le micro, sans interruption.
+- **Ce qu'il faut sur la machine** : PipeWire (avec `pipewire-pulse`, là par défaut sur Ubuntu et Fedora) ou
+  PulseAudio. Rien de plus pour compiler : le protocole de PulseAudio est parlé en Rust.
+- **Le micro ne change pas** : il est toujours lu par ALSA, et le choix des réglages reste le même.
+- **Windows** : pas encore (US-72, #160). L'enregistrement y reste au micro seul, et la barre affiche « Micro seul ».
+
+À savoir avant une vraie réunion :
+
+- tout ce que joue l'ordinateur est enregistré, une notification ou une vidéo comprises ;
+- une visio qui joue sur une autre sortie que celle par défaut n'est pas entendue (voir « Pièges ») ;
+- avec des haut-parleurs, le micro entend aussi la visio, qui se retrouve deux fois dans l'enregistrement, à quelques
+  dizaines de millisecondes d'écart : un casque donne un son plus propre ;
+- le volume de la sortie s'applique en partie à ce qui est enregistré : garder la visio audible ;
+- comme pour toute réunion, prévenir les participants (le rappel RGPD le redit avant chaque enregistrement).
+
+### L'essayer
+
+Sous Linux, depuis ce dossier, avec un casque si possible :
+
+1. **Le son de l'ordinateur se lit, sans la fenêtre.** Lancer une vidéo ou de la musique, puis
+   `cargo test -p notitia-desktop-host -- --ignored computer`. Le test lit 3 secondes de ce que joue l'ordinateur et
+   vérifie que chaque lecture fait 40 ms au plus. S'il dit « nothing was heard », rien ne jouait.
+2. **Lancer l'app** : `npm run tauri dev`, avec le modèle de transcription en place pour avoir le texte (voir « Le
+   modèle de transcription »).
+3. **Démarrer l'enregistrement** (bouton « Enregistrer » ou `Ctrl+Maj+R`), puis rejoindre la visio. Pour un essai
+   seul : une réunion Teams lancée depuis le navigateur (« Réunion maintenant »), rejointe aussi depuis le téléphone
+   comme second participant ; ou, plus simple, une vidéo où quelqu'un parle.
+4. **La barre affiche « Son de l'ordinateur »**, à côté de « Sur l'appareil ».
+5. **Parler à tour de rôle** pendant une minute : toi au micro du PC, puis l'autre participant (ou la vidéo).
+6. **Arrêter, puis réécouter** la réunion : les deux voix y sont, à leur place, et la transcription contient les
+   phrases des deux.
+7. **Changer de sortie en pleine visio** (brancher un casque, ou en choisir un autre dans les réglages de son) : la
+   voix des autres continue d'être enregistrée, à une seconde de silence près.
+8. *Facultatif.* **Sans serveur de son** : `systemctl --user stop pipewire-pulse.socket pipewire-pulse`, puis un
+   enregistrement : « Micro seul » s'affiche et la voix est enregistrée. `systemctl --user start pipewire-pulse.socket`
+   remet tout en place (le son des autres apps est coupé entre-temps).
+
+Ne colle ni l'audio ni le texte d'une vraie réunion dans une issue ou une PR : le dépôt est public.
 
 ## Le modèle de transcription
 
@@ -243,8 +296,9 @@ Ce que l'app tient par construction, en plus des règles du cœur :
   itinérant. Si le trousseau ne répond pas, **rien n'est enregistré ni modifié** et l'app l'explique, puis réessaie au
   lancement suivant. Un secret qui ne sera jamais une clé est mis de côté (`meetings-key.lost-<ms>`) et une nouvelle clé
   est tirée : les réunions scellées par l'ancienne restent sur le disque, illisibles.
-- **Le micro n'est ouvert que pendant l'enregistrement.** Il est refermé en pause, à l'arrêt, et dès que le cœur
-  n'enregistre plus (micro perdu, disque plein).
+- **Le micro et le son de l'ordinateur ne sont ouverts que pendant l'enregistrement.** Ils sont refermés en pause, à
+  l'arrêt, et dès que le cœur n'enregistre plus (micro perdu, disque plein). Le son de l'ordinateur passe par le socket
+  Unix local du serveur de son, jamais par le réseau.
 - **Rien de ce que dit une réunion ne va dans un journal.** Les erreurs sont des codes, `Meeting` et `Key` n'ont pas de
   `Debug` dans le cœur, et l'interface n'écrit rien dans la console. Le texte d'une réunion est posé dans la page
   comme texte, jamais comme HTML.
@@ -280,6 +334,7 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 5. Enregistrer cinq minutes, arrêter, relancer l'app, réécouter : le son doit être clair et complet.
 6. Débrancher le micro en pleine réunion : l'enregistrement passe à « interrompu » et se reprend.
 7. Ranger une réunion dans un dossier, lui mettre un tag, la mettre à la corbeille, relancer l'app : tout est resté. « Supprimer définitivement » l'efface avec son audio.
+8. Enregistrer une vraie visio, sur Ubuntu LTS et sur Fedora : voir « L'essayer » dans « Enregistrer une visio ».
 
 ## Pièges
 
@@ -291,6 +346,11 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 - **`is cmake not installed?`** pendant la compilation de `notitia-ggml` : installer CMake (`sudo apt install cmake`).
 - **Le port 1420 est pris** : Vite est réglé en `strictPort`, car `tauri.conf.json` y pointe. Libérer le port.
 - **Windows : le micro est muet** : Paramètres › Confidentialité › Microphone, autoriser les apps de bureau.
+- **Linux, « Micro seul » pendant une visio** : aucun serveur de son ne répond. `wpctl status` doit montrer PipeWire,
+  ou `pactl info` (paquet `pulseaudio-utils`) PipeWire ou PulseAudio.
+- **Linux, la visio joue mais n'est pas enregistrée** : elle joue sur une autre sortie que celle par défaut, souvent un
+  casque choisi dans les réglages de Teams. Laisser Teams sur « Par défaut », ou faire de ce casque la sortie par
+  défaut. `wpctl status` marque la sortie par défaut d'une `*`.
 - **Notitia lancé deux fois** ramène la première fenêtre au premier plan, sans rien ouvrir de plus. Deux Notitia ne
   tiennent jamais le même dossier : le cœur verrouille `meetings/`, l'app tout le dossier (`lock`), et le système lâche
   ces verrous à la fin du processus, même après un plantage. Si la première fenêtre ne peut pas être ramenée (pas de

@@ -24,6 +24,8 @@ export interface State {
   // Meetings whose file is behind: the core is still writing them.
   unsaved: string[];
   recorder: Recorder;
+  // Whether the recording under way hears the computer too, as the app last told it.
+  computerSound?: boolean;
   engines: Engines;
   // How long the audio stays, as the core says once the meetings are listed.
   keepAudio?: KeepAudio;
@@ -91,6 +93,8 @@ export function reduce(state: State, event: CoreEvent): State {
     }
     case "settings":
       return { ...state, keepAudio: event.keepAudio };
+    case "computerSound":
+      return { ...state, computerSound: event.heard };
     // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses
     // its state for it.
     default:

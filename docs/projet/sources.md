@@ -50,6 +50,6 @@ Tout ce qui suit a été consulté le 14 novembre 2026. Une source de presse ou 
 ## Ce qu'on n'a pas pu vérifier
 
 - Les options exactes des moteurs Whisper et llama appelés depuis Rust. La fiche T-06 les mesure.
-- Les commandes de capture du son sur Linux. Le prototype de la tâche T-05 les prouve.
+- Les commandes de capture du son sur Linux. Le prototype de la tâche T-05 les prouve. Faite par US-73 (#161), sans commande : l'app lit le moniteur de la sortie par défaut ([ADR 0021](../adr/0021-son-de-l-ordinateur.md)).
 - La technologie exacte de l'app mobile de Plaud : seul le titre d'une offre d'emploi parle de Flutter.
 - Le détail interne de Granola, connu par ses offres d'emploi seulement.

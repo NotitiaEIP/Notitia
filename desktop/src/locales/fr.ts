@@ -84,6 +84,11 @@ export const fr = {
     resume: "Reprendre",
     stop: "Arrêter",
     onDevice: "Sur l’appareil",
+    computerHeard: "Son de l’ordinateur",
+    computerHeardHint: "Votre voix et ce que joue l’ordinateur, la visio comprise, sont enregistrés.",
+    microphoneOnly: "Micro seul",
+    microphoneOnlyHint:
+      "Le son de l’ordinateur n’est pas capté : seule votre voix est enregistrée, pas celle des autres participants de la visio.",
     interruptedBody: "Le son n’arrive plus. Ce qui a été entendu est gardé : vous pouvez reprendre ou arrêter.",
     dismiss: "Compris",
     problems: {
