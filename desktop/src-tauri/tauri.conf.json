@@ -20,6 +20,26 @@
         "minHeight": 600,
         "center": true,
         "dragDropEnabled": false
+      },
+      {
+        "label": "floating",
+        "url": "floating.html",
+        "title": "Notitia",
+        "width": 272,
+        "height": 52,
+        "visible": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

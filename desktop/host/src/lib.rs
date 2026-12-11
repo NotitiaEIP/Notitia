@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod desktop;
+mod floating;
 mod keystore;
 mod mic;
 mod models;
@@ -11,3 +12,4 @@ mod resample;
 mod seal;
 
 pub use desktop::{Desktop, Info, Refusal};
+pub use floating::Floating;

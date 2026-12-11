@@ -205,6 +205,28 @@ export function isRecording(recorder: Recorder): boolean {
   return recorder.state === "recording" || recorder.state === "paused" || recorder.state === "interrupted";
 }
 
+// What the small window of a recording shows, above a call. Nothing once the recording is over: it is hidden then.
+export interface FloatingFace {
+  mark: "live" | "paused" | "alert";
+  recordedMs: number;
+  // Only while sound comes in, from 0 to 1.
+  level?: number;
+  toggle: "pause" | "resume";
+}
+
+export function floatingFace(recorder: Recorder): FloatingFace | undefined {
+  switch (recorder.state) {
+    case "recording":
+      return { mark: "live", recordedMs: recorder.recordedMs, level: Math.min(1, Math.max(0, recorder.level)), toggle: "pause" };
+    case "paused":
+      return { mark: "paused", recordedMs: recorder.recordedMs, toggle: "resume" };
+    case "interrupted":
+      return { mark: "alert", recordedMs: recorder.recordedMs, toggle: "resume" };
+    default:
+      return undefined;
+  }
+}
+
 type Listener = (state: State, previous: State) => void;
 
 export class Store {
