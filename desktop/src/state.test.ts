@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allActions, canRetry, initial, matches, openActions, owedMinutes, reduce, speechStatus } from "./state";
+import { allActions, canRetry, floatingFace, initial, matches, openActions, owedMinutes, reduce, speechStatus } from "./state";
 import type { CoreEvent, Engines, Meeting, Refusal } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
@@ -139,5 +139,33 @@ describe("what minutes still owed wait for", () => {
   it("is a writer once the transcript is whole, unless there is one", () => {
     expect(owedMinutes(meeting("a"), engines(0))).toBe("writer");
     expect(owedMinutes(meeting("a"), engines(1))).toBe("writing");
+  });
+});
+
+describe("the small window of a recording", () => {
+  const startedAt = "2026-12-11T10:00:00Z";
+
+  it("shows the time, the level and a pause while sound comes in", () => {
+    expect(floatingFace({ state: "recording", startedAt, recordedMs: 65_000, level: 0.4 })).toEqual({
+      mark: "live",
+      recordedMs: 65_000,
+      level: 0.4,
+      toggle: "pause",
+    });
+  });
+
+  it("keeps the level within its bar", () => {
+    expect(floatingFace({ state: "recording", startedAt, recordedMs: 0, level: 3 })?.level).toBe(1);
+    expect(floatingFace({ state: "recording", startedAt, recordedMs: 0, level: -1 })?.level).toBe(0);
+  });
+
+  it("offers to resume a pause or an interruption, with no level", () => {
+    expect(floatingFace({ state: "paused", startedAt, recordedMs: 9_000 })).toEqual({ mark: "paused", recordedMs: 9_000, toggle: "resume" });
+    expect(floatingFace({ state: "interrupted", startedAt, recordedMs: 9_000 })).toEqual({ mark: "alert", recordedMs: 9_000, toggle: "resume" });
+  });
+
+  it("shows nothing once the recording is over or failed", () => {
+    expect(floatingFace({ state: "idle" })).toBeUndefined();
+    expect(floatingFace({ state: "failed", problem: "busy" })).toBeUndefined();
   });
 });

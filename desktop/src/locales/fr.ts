@@ -86,6 +86,8 @@ export const fr = {
     onDevice: "Sur l’appareil",
     interruptedBody: "Le son n’arrive plus. Ce qui a été entendu est gardé : vous pouvez reprendre ou arrêter.",
     dismiss: "Compris",
+    backToApp: "Revenir à Notitia",
+    floating: "Enregistrement en cours dans Notitia",
     problems: {
       denied:
         "L’accès au micro est refusé. Autorisez Notitia à utiliser le micro dans les réglages de confidentialité de votre système.",

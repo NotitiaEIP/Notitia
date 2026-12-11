@@ -87,6 +87,8 @@ export const en: Strings = {
     onDevice: "On device",
     interruptedBody: "The sound has stopped coming in. What was heard is kept: you can resume or stop.",
     dismiss: "Got it",
+    backToApp: "Back to Notitia",
+    floating: "Notitia is recording",
     problems: {
       denied:
         "Microphone access is denied. Allow Notitia to use the microphone in the privacy settings of your system.",

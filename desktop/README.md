@@ -13,6 +13,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Fonction | État |
 | --- | --- |
 | Enregistrer (micro par défaut ou choisi), pause, reprise, arrêt | Fait. Le micro n'est ouvert que pendant l'enregistrement, jamais en pause |
+| **Petite fenêtre** au-dessus de la visio pendant un enregistrement : durée, niveau, pause, arrêt | Fait, voir « La petite fenêtre d'un enregistrement » ([ADR 0022](../docs/adr/0022-petite-fenetre-d-enregistrement.md)) |
 | Rappel RGPD avant chaque enregistrement (désactivable, comme sur le Mac) | Fait |
 | Audio compressé (Opus) et chiffré par le cœur | Fait |
 | Réécouter l'audio, depuis le début ou depuis une phrase de la transcription | Fait |
@@ -51,7 +52,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
   l'appelle **sans pont** : `Session`, `Request`, `Event` et `Listener`, exactement ce que `core/src/lib.rs` ouvre aux apps.
 - **`host/`** (`notitia-desktop-host`) est tout ce qui n'est pas une fenêtre : il ouvre la `Session`, tient la clé,
   écoute le micro et relaie les événements. Il se teste partout, sans GTK ni WebView : `cargo test -p notitia-desktop-host`.
-- **`src-tauri/`** n'est que la fenêtre : dix commandes qui appellent `host/`, et l'événement `core`.
+- **`src-tauri/`** n'est que les fenêtres : douze commandes qui appellent `host/`, l'événement `core`, et la petite
+  fenêtre d'un enregistrement qu'il montre ou cache (`floating`).
 - **`src/`** est l'interface. Elle **ne garde aucune copie qu'elle modifierait elle-même** : une demande part, un
   événement revient, et l'écran se redessine (`src/state.ts`, `reduce`). C'est la règle 1 de l'ADR 0004.
 
@@ -64,7 +66,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
 | Les commandes Tauri | `src-tauri/src/lib.rs` |
-| Les droits de la fenêtre, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json`, `src-tauri/tauri.conf.json` |
+| La petite fenêtre d'un enregistrement | `host/src/floating.rs` (quand elle se montre), `src-tauri/src/lib.rs` (`float`, sa place), `floating.html` et `src/floating.ts` (ce qu'elle montre), `floatingFace` dans `src/state.ts` |
+| Les droits des fenêtres, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json` et `floating.json`, `src-tauri/tauri.conf.json` |
 | Les types du JSON du cœur | `src/wire.ts` (lus contre `core/tests/fixtures/bridge/` par `src/wire.test.ts`) |
 | L'état et la façon d'appliquer un événement | `src/state.ts` |
 | Le classement : dossiers, tags, épingles, corbeille, retouches | `host/src/organisation.rs` (le fichier et ses règles), `src/organisation.ts` (ce que voit la fenêtre) |
@@ -89,6 +92,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `recording_command(command)` | `pause`, `resume`, `stop` ou `dismiss` |
 | `microphones` | Les noms des micros que le système montre |
 | `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
+| `floating_drag` | Déplace la petite fenêtre d'un enregistrement, qui n'a pas de cadre, tant que le bouton de la souris est enfoncé |
+| `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
 `engines`, `settings`) et celui de l'app, `organisation` : tout le classement, après chaque changement. Un type que la
@@ -223,12 +228,44 @@ avant d'être codé. Le code est donc un **aperçu** : il contient `notitia://li
 au hasard, **aucune donnée, aucune clé, aucun nom**, et ne relie rien. L'écran le dit en toutes lettres. Quand le
 protocole existera, c'est `src/views/linkDevice.ts` qu'on branchera (le dessin du QR, `qrSvg`, est déjà bon : il se lit avec un lecteur de QR).
 
+## La petite fenêtre d'un enregistrement
+
+Pendant une visio, Notitia est derrière Teams. Dès que la fenêtre principale n'est plus au premier plan et qu'un
+enregistrement tourne, une petite fenêtre apparaît au-dessus de toutes les autres, en bas à droite de l'écran. Elle
+montre le point rouge, la durée et le niveau du son, puis un bouton Pause (ou Reprendre) et un bouton Arrêter. Elle
+disparaît quand on revient dans Notitia, quand l'enregistrement s'arrête ou quand il échoue. Le choix est expliqué dans
+l'[ADR 0022](../docs/adr/0022-petite-fenetre-d-enregistrement.md).
+
+- Elle se **déplace** en la faisant glisser par tout ce qui n'est pas un bouton, et revient où on l'a laissée au
+  prochain enregistrement, jusqu'à la fermeture de l'app.
+- Un clic sur la **durée** ramène Notitia.
+- Elle **ne prend jamais le focus** : un clic sur Pause laisse le clavier à la visio.
+- Elle ne montre **aucun texte de la réunion** et n'ouvre pas le cœur. Elle écoute l'événement `core` et envoie
+  `pause`, `resume` ou `stop` par `recording_command`, comme la barre de la fenêtre principale.
+- **Linux** : sous Wayland, GNOME ne laisse aucune app rester au-dessus des autres. L'app passe donc par XWayland
+  (`GDK_BACKEND=x11`), sauf si `GDK_BACKEND` est déjà réglé. `GDK_BACKEND=wayland npm run tauri dev` revient à
+  Wayland, mais la petite fenêtre ne reste alors plus au-dessus.
+
+### L'essayer
+
+1. `npm run tauri dev`, depuis le Terminal du système (pas celui de VS Code en snap, voir « Pièges »).
+2. Cliquer sur « Enregistrer » : tant que Notitia est au premier plan, seule sa barre du bas se voit.
+3. Passer sur une autre fenêtre (`Alt+Tab`, ou un clic sur le navigateur) : la petite fenêtre apparaît en bas à
+   droite, la durée avance et le niveau bouge quand on parle.
+4. Cliquer sur Pause : la durée s'arrête et le bouton devient Reprendre. Revenir dans Notitia : sa barre dit « En
+   pause » elle aussi, et la petite fenêtre a disparu.
+5. Repasser sur l'autre fenêtre, déplacer la petite fenêtre, la cacher en revenant dans Notitia puis la faire
+   revenir : elle est restée où on l'a posée.
+6. Cliquer sur la durée : Notitia revient au premier plan.
+7. Cliquer sur Arrêter dans la petite fenêtre : elle disparaît, et la réunion est dans la liste.
+8. Fermer Notitia pendant un enregistrement : l'app se ferme entière, aucune petite fenêtre ne reste.
+
 ## Confidentialité
 
 Ce que l'app tient par construction, en plus des règles du cœur :
 
-- **Aucune connexion.** La fenêtre n'a aucune permission de fichier ni de commande système
-  (`capabilities/default.json`). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
+- **Aucune connexion.** Les fenêtres n'ont aucune permission de fichier ni de commande système
+  (`capabilities/default.json`, et `floating.json` pour la petite fenêtre d'un enregistrement, qui ne peut qu'écouter). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
   ouverte quand on relance Notitia. Sa politique de contenu (`tauri.conf.json`) n'autorise que l'interface elle-même et le
   canal interne de Tauri : pas de police, de script ni d'image venus d'Internet. Pas de télémétrie, pas de rapport
   d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener` et
@@ -259,7 +296,7 @@ L'identité est celle de l'app Mac (`macos/docs/DESIGN.md`) : **sobre et discrè
 - Clair et sombre suivent le système.
 - La police du système (Segoe UI Variable sous Windows, la police de l'interface sous Linux), 15 px pour lire, titre de réunion à 30 px.
 - Les espacements 2, 4, 8, 12, 16, 24, 40 et les rayons 6, 10, 14 du Mac (`style.css`, en variables). Largeur de lecture : 760.
-- Trois colonnes comme la fenêtre du Mac : barre latérale, liste, détail. La barre d'enregistrement flotte au bas de la fenêtre, toujours visible.
+- Trois colonnes comme la fenêtre du Mac : barre latérale, liste, détail. La barre d'enregistrement flotte au bas de la fenêtre, toujours visible. Quand la fenêtre est derrière une autre, la petite fenêtre d'un enregistrement prend le relais, avec les mêmes couleurs et les mêmes icônes.
 - Pas d'emoji, des icônes au trait dessinées pour l'app (`src/icons.ts`), pas de bibliothèque d'icônes.
 - Accessible au clavier : tout se fait au clavier, le focus se voit, les rôles ARIA sont posés, les animations
   s'arrêtent si le système le demande. Raccourcis : `Ctrl+Maj+R` enregistre ou arrête, `Ctrl+F` cherche, `Ctrl+K` ouvre une réunion, `Ctrl+,` ouvre les réglages, `↑` `↓` changent de réunion.
@@ -280,6 +317,7 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 5. Enregistrer cinq minutes, arrêter, relancer l'app, réécouter : le son doit être clair et complet.
 6. Débrancher le micro en pleine réunion : l'enregistrement passe à « interrompu » et se reprend.
 7. Ranger une réunion dans un dossier, lui mettre un tag, la mettre à la corbeille, relancer l'app : tout est resté. « Supprimer définitivement » l'efface avec son audio.
+8. La petite fenêtre d'un enregistrement, pendant un vrai appel Teams : elle reste au-dessus, se déplace, ne prend pas le focus (voir « L'essayer », plus haut). Sous Windows 11 comme sous Ubuntu en Wayland.
 
 ## Pièges
 
@@ -300,4 +338,9 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
   `XDG_DATA_DIRS`) à tout ce qu'il lance. Toute app GTK 3 y plante. La lancer depuis le Terminal du système.
 - **`npm run tauri dev` ramène l'app installée** au lieu de s'ouvrir : les deux ont le même identifiant et le même
   dossier. Fermer l'app installée avant de développer.
+- **La petite fenêtre d'un enregistrement passe derrière la visio** (Linux) : l'app tourne en Wayland natif, où rien
+  ne peut rester au-dessus. Vérifier que `GDK_BACKEND` n'est pas réglé à `wayland` dans le terminal, et que XWayland
+  est là (`echo $DISPLAY` ne doit pas être vide).
+- **Texte un peu flou sous Linux**, avec une mise à l'échelle de 125 % ou 150 % : c'est XWayland. GNOME peut l'éviter
+  avec `gsettings set org.gnome.mutter experimental-features "['scale-monitor-framebuffer', 'xwayland-native-scaling']"`.
 - **Recharger la fenêtre en dev** rouvre le cœur, une fois l'ancien fermé : un enregistrement en cours est alors repris comme après un arrêt brutal, rien n'est perdu mais il faut le reprendre.

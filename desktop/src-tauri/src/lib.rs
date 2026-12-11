@@ -3,14 +3,25 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use notitia_desktop_host::Desktop;
+use notitia_desktop_host::{Desktop, Floating};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent};
 use tauri_plugin_single_instance as single_instance;
 
 // The core, once the window has asked for it: the window listens first, then opens, so it misses no event.
 #[derive(Default)]
 struct Core(Mutex<Option<Arc<Desktop>>>);
+
+const MAIN: &str = "main";
+// The small window of a recording (tauri.conf.json), shown while the main one is behind a call.
+const FLOATING: &str = "floating";
+
+// When the small window shows, and where the user left it: it comes back there for the next recording.
+#[derive(Default)]
+struct Small {
+    floating: Mutex<Floating>,
+    placed: Mutex<Option<PhysicalPosition<i32>>>,
+}
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -33,7 +44,12 @@ async fn core_open(app: AppHandle) -> Result<String, String> {
     let bundled = app.path().resource_dir().ok().map(|resources| resources.join("models"));
     let emitter = app.clone();
     let emit = Arc::new(move |event: String| {
+        let shown = locked(&emitter.state::<Small>().floating).heard(&event);
         let _ = emitter.emit("core", event);
+        // After the event, so that the small window shows the recording it was told of.
+        if let Some(shown) = shown {
+            float(&emitter, shown);
+        }
     });
     // A window that reloads opens again: the one before is closed first, or the folder would be held twice. Seconds at
     // most, off the threads that serve the window.
@@ -97,6 +113,17 @@ async fn microphones(core: State<'_, Core>) -> Result<Vec<String>, String> {
     Ok(desktop(&core)?.microphones())
 }
 
+// The small window has no frame: it is moved by its body. On the main thread, where the press of the mouse is.
+#[tauri::command]
+fn floating_drag(window: WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+#[tauri::command]
+fn main_front(app: AppHandle) {
+    bring_to_front(&app);
+}
+
 // Once the model is put in place by hand, or memory freed: the core looks at the models again.
 #[tauri::command]
 async fn model_retry(core: State<'_, Core>) -> Result<(), String> {
@@ -105,10 +132,34 @@ async fn model_retry(core: State<'_, Core>) -> Result<(), String> {
 }
 
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    drawn_through_x11();
     // First, so that a second launch ends before it opens anything.
     let built = tauri::Builder::default()
         .plugin(single_instance::init(|app, _, _| bring_to_front(app)))
         .manage(Core::default())
+        .manage(Small::default())
+        .on_window_event(|window, event| {
+            if window.label() != MAIN {
+                return;
+            }
+            match event {
+                WindowEvent::Focused(in_front) => {
+                    let shown = locked(&window.state::<Small>().floating).focused(*in_front);
+                    if let Some(shown) = shown {
+                        float(window.app_handle(), shown);
+                    }
+                }
+                // The small window, hidden, would keep the app open with no window to close it from, and the core
+                // would not be closed.
+                WindowEvent::Destroyed => {
+                    if let Some(small) = window.app_handle().get_webview_window(FLOATING) {
+                        let _ = small.destroy();
+                    }
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             core_open,
             core_apply,
@@ -119,7 +170,9 @@ pub fn run() {
             recording_start,
             recording_command,
             microphones,
-            model_retry
+            model_retry,
+            floating_drag,
+            main_front
         ]);
     let Ok(app) = built.build(tauri::generate_context!()) else {
         // The window cannot open: there is nothing left to show the reason in.
@@ -157,9 +210,51 @@ fn close_when_the_system_asks(app: &AppHandle) {
 }
 
 fn bring_to_front(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+fn float(app: &AppHandle, shown: bool) {
+    let Some(small) = app.get_webview_window(FLOATING) else { return };
+    let placed = &app.state::<Small>().placed;
+    if shown {
+        let at = *locked(placed);
+        if let Some(at) = at.or_else(|| corner(app, &small)) {
+            let _ = small.set_position(at);
+        }
+        let _ = small.show();
+        // Some window managers forget it once the window is hidden.
+        let _ = small.set_always_on_top(true);
+    } else {
+        if let Ok(at) = small.outer_position() {
+            *locked(placed) = Some(at);
+        }
+        let _ = small.hide();
+    }
+}
+
+// The bottom right corner of the screen the main window is on, where a call shows the fewest of its buttons.
+fn corner(app: &AppHandle, small: &WebviewWindow) -> Option<PhysicalPosition<i32>> {
+    let monitor = app.get_webview_window(MAIN)?.current_monitor().ok()??;
+    let area = monitor.work_area();
+    let size = small.outer_size().ok()?;
+    let margin = (24.0 * monitor.scale_factor()).round() as i32;
+    Some(PhysicalPosition::new(
+        area.position.x + area.size.width as i32 - size.width as i32 - margin,
+        area.position.y + area.size.height as i32 - size.height as i32 - margin,
+    ))
+}
+
+// GNOME under Wayland lets no window keep itself above the others, and the small window of a recording must stay above
+// the call: the app is drawn through XWayland instead, unless the user chose a backend of their own.
+#[cfg(target_os = "linux")]
+fn drawn_through_x11() {
+    use std::env::var_os;
+    if var_os("GDK_BACKEND").is_none() && var_os("WAYLAND_DISPLAY").is_some() && var_os("DISPLAY").is_some() {
+        // SAFETY: first thing the app does, while no other thread runs to read the environment.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
     }
 }
