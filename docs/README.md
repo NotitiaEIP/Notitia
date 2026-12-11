@@ -53,6 +53,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0018](adr/0018-modeles-du-coeur.md) | Les modèles que le cœur fait tourner : nommés dans l'offre, un seul en mémoire, une garde contre la boucle de plantages, les refus dits à l'app | Proposée le 28 novembre 2026 |
 | [0019](adr/0019-whisper.md) | whisper.cpp, le moteur de voix ouvert du cœur : Whisper small, compilé pour les processeurs de l'app, livré hors du dépôt | Proposée le 28 novembre 2026 |
 | [0020](adr/0020-lien-entre-appareils.md) | Le lien entre appareils : chaque valeur datée par une horloge hybride avec ce que son auteur avait vu, une fusion par état, Noise, le réseau hors du cœur | Proposée le 2 décembre 2026 |
+| [0021](adr/0021-son-de-l-ordinateur.md) | Le son de l'ordinateur sous Linux : le moniteur de la sortie par défaut, lu par le protocole de PulseAudio en Rust, suivi d'une sortie à l'autre, sur sa propre piste | Proposée le 10 décembre 2026 |
 
 ## Ailleurs dans le repo
 

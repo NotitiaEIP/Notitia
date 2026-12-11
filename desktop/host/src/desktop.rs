@@ -1,6 +1,7 @@
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -10,35 +11,53 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::keystore::{self, NoKey, SystemVault, Vault};
-use crate::mic::{self, Cut, Mic, Sink};
+use crate::mic::{self, Capture, Cut, Sink};
 use crate::models::{Models, Wanted};
 use crate::organisation::{self, OrganisationError, Store};
 
 // What the window gets from the core, one line of JSON at a time, as the phones get it (docs/adr/0004-pont-json.md).
 pub type Emit = Arc<dyn Fn(String) + Send + Sync>;
 
-// Holds the microphone while it is heard. Dropping it closes it.
+// Holds a sound while it is heard. Dropping it closes it.
 pub trait Hearing: Send {}
 
-impl Hearing for Mic {}
+impl Hearing for Capture {}
 
-// Where the sound comes from: the microphone of the system, or a stand-in in the tests.
+// Where the sound comes from: the microphone and what the computer plays, or stand-ins in the tests.
 pub trait Source: Send + Sync {
     fn open(&self, wanted: Option<&str>, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut>;
     fn names(&self) -> Vec<String>;
+    // Refused where the system offers no way to it: a recording then has the microphone alone.
+    fn computer(&self, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut>;
 }
 
-struct SystemMic;
+struct SystemSound;
 
-impl Source for SystemMic {
+impl Source for SystemSound {
     fn open(&self, wanted: Option<&str>, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut> {
-        Ok(Box::new(Mic::open(wanted, sink)?))
+        Ok(Box::new(Capture::microphone(wanted, sink)?))
     }
 
     fn names(&self) -> Vec<String> {
         mic::names()
     }
+
+    fn computer(&self, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut> {
+        Ok(Box::new(Capture::computer(sink)?))
+    }
 }
+
+// The tracks of a recording on a computer (docs/adr/0005-audio.md, point 5).
+const MICROPHONE: u8 = 0;
+const COMPUTER: u8 = 1;
+
+// The microphone and, when the recording has its track, what the computer plays: closed together.
+struct Ears {
+    _microphone: Box<dyn Hearing>,
+    _computer: Option<Box<dyn Hearing>>,
+}
+
+impl Hearing for Ears {}
 
 // Why a call is refused. Only a code leaves: nothing a meeting holds ever rides on an error (product rule 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,11 +148,11 @@ struct Said {
     state: Mutex<String>,
 }
 
-// Relays the events, and lets the microphone go as soon as the recorder is no longer recording: a recording that was
-// cut, or failed, or whose meeting was deleted, must not leave the light of the system on.
+// Relays the events, and lets the sound go as soon as the recorder is no longer recording: a recording that was cut, or
+// failed, or whose meeting was deleted, must not leave the light of the system on.
 struct Relay {
     emit: Emit,
-    mic: Arc<Mutex<Option<Box<dyn Hearing>>>>,
+    ears: Arc<Mutex<Option<Box<dyn Hearing>>>>,
     said: Arc<Said>,
     organisation: Arc<Mutex<Store>>,
 }
@@ -147,7 +166,7 @@ impl Listener for Relay {
             // A pause is left to its own call, which has shut the microphone already: the resume that follows may
             // have opened another before this reaches here.
             if matches!(state.as_str(), "idle" | "interrupted" | "failed") {
-                *held(&self.mic) = None;
+                *held(&self.ears) = None;
             }
             *held(&self.said.state) = state;
         }
@@ -181,17 +200,54 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-// The microphone's way into the core, and back to it when the microphone fails.
-struct Feed(Arc<Session>);
+// The microphone's way into the core, and back to it when the microphone fails. Its first sound lets the computer's in.
+struct Feed {
+    session: Arc<Session>,
+    played: Arc<Played>,
+}
 
 impl Sink for Feed {
     fn sound(&self, pcm: Vec<u8>) {
-        self.0.hear(0, pcm);
+        self.session.hear(MICROPHONE, pcm);
+        self.played.counts.store(true, Ordering::Release);
     }
 
     fn lost(&self, cut: Cut) {
-        ask(&self.0, json!({"type": "cut", "problem": cut.code()}));
+        ask(&self.session, json!({"type": "cut", "problem": cut.code()}));
     }
+}
+
+// What the computer plays, into its track. Left out until the microphone gives its first sound: the microphone is the
+// clock of a recording, and the core brings a track that falls behind it into step, never one ahead of it
+// (docs/adr/0006-enregistreur.md, point 11). A microphone that gives nothing then leaves no meeting, however long the
+// computer plays, as on the phone (point 4).
+struct Played {
+    session: Arc<Session>,
+    emit: Emit,
+    counts: AtomicBool,
+}
+
+impl Sink for Played {
+    fn sound(&self, pcm: Vec<u8>) {
+        if self.counts.load(Ordering::Acquire) {
+            self.session.hear(COMPUTER, pcm);
+        }
+    }
+
+    // The meeting goes on without it: the core fills its track with silence, and the window says so.
+    fn lost(&self, _: Cut) {
+        (self.emit)(computer_sound(false));
+    }
+
+    fn found(&self) {
+        (self.emit)(computer_sound(true));
+    }
+}
+
+// Told by the app, not the core: whether what the computer plays, the voices of a call, is recorded beside the
+// microphone.
+fn computer_sound(heard: bool) -> String {
+    json!({"type": "computerSound", "heard": heard}).to_string()
 }
 
 fn ask(session: &Session, request: Value) {
@@ -202,10 +258,12 @@ fn ask(session: &Session, request: Value) {
 
 pub struct Desktop {
     emit: Emit,
-    // Before the session, so dropped first: the microphone is closed before the core it feeds.
-    mic: Arc<Mutex<Option<Box<dyn Hearing>>>>,
+    // Before the session, so dropped first: the sound is closed before the core it feeds.
+    ears: Arc<Mutex<Option<Box<dyn Hearing>>>>,
     source: Box<dyn Source>,
     chosen: Mutex<Option<String>>,
+    // The recording under way has a track for what the computer plays: a resume opens it again.
+    computer_track: AtomicBool,
     said: Arc<Said>,
     organisation: Arc<Mutex<Store>>,
     session: Arc<Session>,
@@ -248,7 +306,7 @@ impl Desktop {
     // `root` holds everything the app keeps: the meetings of the core in `meetings/`, and the file of the organisation.
     // `bundled`: the folder of the models the installer brought.
     pub fn open(root: &Path, bundled: Option<PathBuf>, emit: Emit) -> Result<Self, Refusal> {
-        Self::open_with(root, bundled, &SystemVault, Box::new(SystemMic), emit)
+        Self::open_with(root, bundled, &SystemVault, Box::new(SystemSound), emit)
     }
 
     pub fn open_with(
@@ -268,11 +326,11 @@ impl Desktop {
             &root.join("organisation.seal"),
             material.as_ref().ok().map(|material| material.bytes()),
         )));
-        let mic: Arc<Mutex<Option<Box<dyn Hearing>>>> = Arc::default();
+        let ears: Arc<Mutex<Option<Box<dyn Hearing>>>> = Arc::default();
         let said = Arc::new(Said::default());
         let listener = Arc::new(Relay {
             emit: emit.clone(),
-            mic: mic.clone(),
+            ears: ears.clone(),
             said: said.clone(),
             organisation: organisation.clone(),
         });
@@ -284,9 +342,10 @@ impl Desktop {
         emit(held(&organisation).event());
         Ok(Self {
             emit,
-            mic,
+            ears,
             source,
             chosen: Mutex::new(None),
+            computer_track: AtomicBool::new(false),
             said,
             organisation,
             session: Arc::new(session),
@@ -383,32 +442,39 @@ impl Desktop {
     pub fn start(&self, offset_minutes: i16, device: Option<String>) {
         // What the recorder was asked before is told before this reads its state.
         self.flush();
-        let mut mic = held(&self.mic);
+        let mut ears = held(&self.ears);
         // A recording under way, paused or cut included, is taken up with `resume`, not started again.
-        if mic.is_some() || matches!(held(&self.said.state).as_str(), "recording" | "paused" | "interrupted") {
+        if ears.is_some() || matches!(held(&self.said.state).as_str(), "recording" | "paused" | "interrupted") {
             return;
         }
         *held(&self.chosen) = device;
-        ask(&self.session, json!({"type": "start", "tracks": 1, "offsetMinutes": offset_minutes}));
-        // Without a key the core has already failed the recording: the microphone stays shut.
-        if self.key.is_ok() {
-            self.listen(&mut mic);
+        // Without a key the core fails the recording at once: nothing is opened.
+        if self.key.is_err() {
+            ask(&self.session, json!({"type": "start", "tracks": 1, "offsetMinutes": offset_minutes}));
+            return;
         }
+        // Opened before the start, which says how many tracks the recording has.
+        let played = self.played();
+        let computer = self.source.computer(played.clone()).ok();
+        self.computer_track.store(computer.is_some(), Ordering::Release);
+        let tracks = if computer.is_some() { 2 } else { 1 };
+        ask(&self.session, json!({"type": "start", "tracks": tracks, "offsetMinutes": offset_minutes}));
+        self.listen(&mut ears, computer, played);
     }
 
-    // `pause`, `resume`, `stop` or `dismiss`. The microphone is shut on a pause as on a stop: a meeting paused is not
+    // `pause`, `resume`, `stop` or `dismiss`. The sound is shut on a pause as on a stop: a meeting paused is not
     // listened to, and the light of the system says so.
     pub fn recording(&self, command: &str) -> Result<(), Refusal> {
         match command {
             "pause" | "dismiss" => {
-                let mut mic = held(&self.mic);
-                *mic = None;
+                let mut ears = held(&self.ears);
+                *ears = None;
                 ask(&self.session, json!({"type": command}));
             }
             "stop" => {
                 {
-                    let mut mic = held(&self.mic);
-                    *mic = None;
+                    let mut ears = held(&self.ears);
+                    *ears = None;
                     ask(&self.session, json!({"type": "stop"}));
                 }
                 // Outside the lock its event needs: a start that follows must not meet the end of this recording,
@@ -416,10 +482,16 @@ impl Desktop {
                 self.flush();
             }
             "resume" => {
-                let mut mic = held(&self.mic);
-                *mic = None;
+                let mut ears = held(&self.ears);
+                *ears = None;
+                let played = self.played();
+                let computer = if self.computer_track.load(Ordering::Acquire) {
+                    self.source.computer(played.clone()).ok()
+                } else {
+                    None
+                };
                 ask(&self.session, json!({"type": "resume"}));
-                self.listen(&mut mic);
+                self.listen(&mut ears, computer, played);
             }
             _ => return Err(Refusal::Invalid),
         }
@@ -427,20 +499,30 @@ impl Desktop {
     }
 
     // Returns once the recorder has done what it was asked and told it: a deletion of no meeting at all, which waits for
-    // the recorder and the pipeline to let go and changes nothing. Never called with the lock of the microphone, which
-    // the events it waits for may need.
+    // the recorder and the pipeline to let go and changes nothing. Never called with the lock of the sound, which the
+    // events it waits for may need.
     fn flush(&self) {
         if let Some(request) = Request::read(r#"{"type":"delete","meetings":[]}"#) {
             self.session.apply(request);
         }
     }
 
-    fn listen(&self, mic: &mut Option<Box<dyn Hearing>>) {
+    // `computer` feeds `played`, which the microphone opens at its first sound. A computer that cannot be heard in a
+    // recording that has its track leaves it to the silence the core fills it with.
+    fn listen(&self, ears: &mut Option<Box<dyn Hearing>>, computer: Option<Box<dyn Hearing>>, played: Arc<Played>) {
         let chosen = held(&self.chosen).clone();
-        match self.source.open(chosen.as_deref(), Arc::new(Feed(self.session.clone()))) {
-            Ok(opened) => *mic = Some(opened),
-            Err(cut) => ask(&self.session, json!({"type": "cut", "problem": cut.code()})),
-        }
+        let feed = Feed { session: self.session.clone(), played };
+        let microphone = match self.source.open(chosen.as_deref(), Arc::new(feed)) {
+            Ok(opened) => opened,
+            Err(cut) => return ask(&self.session, json!({"type": "cut", "problem": cut.code()})),
+        };
+        (self.emit)(computer_sound(computer.is_some()));
+        *ears = Some(Box::new(Ears { _microphone: microphone, _computer: computer }));
+    }
+
+    fn played(&self) -> Arc<Played> {
+        let (session, emit) = (self.session.clone(), self.emit.clone());
+        Arc::new(Played { session, emit, counts: AtomicBool::new(false) })
     }
 
     #[cfg(test)]
@@ -487,12 +569,14 @@ mod tests {
         }
     }
 
-    // A microphone that gives what the test pushes.
+    // A sound that gives what the test pushes: the microphone, or what the computer plays.
     #[derive(Default)]
     struct Pushed {
         sink: Mutex<Option<Arc<dyn Sink>>>,
         refuses: Option<Cut>,
         opened: Mutex<u32>,
+        // Plays a second while this opens, as a computer would while a microphone is slow to open.
+        meanwhile: Option<Arc<Pushed>>,
     }
 
     struct Guard(Arc<Pushed>);
@@ -505,42 +589,69 @@ mod tests {
         }
     }
 
-    struct Fake(Arc<Pushed>);
+    #[derive(Default)]
+    struct Fake {
+        mic: Arc<Pushed>,
+        computer: Arc<Pushed>,
+    }
 
     impl Source for Fake {
         fn open(&self, _: Option<&str>, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut> {
-            if let Some(cut) = self.0.refuses {
-                return Err(cut);
-            }
-            *self.0.sink.lock().unwrap() = Some(sink);
-            *self.0.opened.lock().unwrap() += 1;
-            Ok(Box::new(Guard(self.0.clone())))
+            Pushed::give(&self.mic, sink)
         }
 
         fn names(&self) -> Vec<String> {
             vec!["Micro de test".into()]
         }
+
+        fn computer(&self, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut> {
+            Pushed::give(&self.computer, sink)
+        }
     }
 
     impl Pushed {
+        fn refusing(cut: Cut) -> Arc<Self> {
+            Arc::new(Pushed { refuses: Some(cut), ..Pushed::default() })
+        }
+
+        fn give(pushed: &Arc<Self>, sink: Arc<dyn Sink>) -> Result<Box<dyn Hearing>, Cut> {
+            if let Some(cut) = pushed.refuses {
+                return Err(cut);
+            }
+            *pushed.sink.lock().unwrap() = Some(sink);
+            *pushed.opened.lock().unwrap() += 1;
+            if let Some(other) = &pushed.meanwhile {
+                other.say(1);
+            }
+            Ok(Box::new(Guard(pushed.clone())))
+        }
+
         fn open(&self) -> bool {
             self.sink.lock().unwrap().is_some()
         }
 
-        // A second of a tone, as the microphone would give it.
-        fn say(&self, seconds: usize) {
-            let sink = self.sink.lock().unwrap().clone().unwrap();
-            for second in 0..seconds {
-                for tenth in 0..10 {
-                    let at = (second * 10 + tenth) * 1_600;
-                    let pcm: Vec<u8> = (at..at + 1_600)
-                        .map(|n| ((f64::from(n as u32) * 0.2).sin() * 8_000.0) as i16)
-                        .flat_map(i16::to_le_bytes)
-                        .collect();
-                    sink.sound(pcm);
-                }
-            }
+        fn sink(&self) -> Arc<dyn Sink> {
+            self.sink.lock().unwrap().clone().unwrap()
         }
+
+        // A tenth of a second as the system would give it: a tone, or silence.
+        fn tenth(&self, at: usize, tone: bool) {
+            let pcm: Vec<u8> = (at * 1_600..(at + 1) * 1_600)
+                .map(|n| if tone { ((f64::from(n as u32) * 0.2).sin() * 8_000.0) as i16 } else { 0 })
+                .flat_map(i16::to_le_bytes)
+                .collect();
+            self.sink().sound(pcm);
+        }
+
+        // Seconds of a tone.
+        fn say(&self, seconds: usize) {
+            (0..seconds * 10).for_each(|at| self.tenth(at, true));
+        }
+    }
+
+    // The loudest sample of a sound the desktop gives.
+    fn loudest(sound: &[u8]) -> i32 {
+        sound.as_chunks::<2>().0.iter().map(|pair| i32::from(i16::from_le_bytes(*pair)).abs()).max().unwrap_or(0)
     }
 
     struct Opened {
@@ -549,6 +660,7 @@ mod tests {
         desktop: Desktop,
         told: Arc<Mutex<Vec<Value>>>,
         mic: Arc<Pushed>,
+        computer: Arc<Pushed>,
     }
 
     // A meeting written by the phone, as the core keeps it: the same file the core's own tests read.
@@ -560,7 +672,7 @@ mod tests {
     }
 
     fn open_with_vault(folder: &Path, vault: &dyn Vault) -> Result<Desktop, Refusal> {
-        Desktop::open_with(folder, None, vault, Box::new(Fake(Arc::default())), Arc::new(|_| {}))
+        Desktop::open_with(folder, None, vault, Box::new(Fake::default()), Arc::new(|_| {}))
     }
 
     #[test]
@@ -592,6 +704,10 @@ mod tests {
     }
 
     fn opened_in(vault: &dyn Vault, mic: Arc<Pushed>, meetings: &[(&str, &str)]) -> Opened {
+        opened_from(vault, Fake { mic, computer: Arc::default() }, meetings)
+    }
+
+    fn opened_from(vault: &dyn Vault, fake: Fake, meetings: &[(&str, &str)]) -> Opened {
         let folder = TempDir::new().unwrap();
         fs::create_dir_all(folder.path().join("meetings")).unwrap();
         for (id, file) in meetings {
@@ -600,8 +716,13 @@ mod tests {
         let told: Arc<Mutex<Vec<Value>>> = Arc::default();
         let into = told.clone();
         let emit: Emit = Arc::new(move |event| into.lock().unwrap().push(serde_json::from_str(&event).unwrap()));
-        let desktop = Desktop::open_with(folder.path(), None, vault, Box::new(Fake(mic.clone())), emit).unwrap();
-        Opened { _folder: folder, desktop, told, mic }
+        let (mic, computer) = (fake.mic.clone(), fake.computer.clone());
+        let desktop = Desktop::open_with(folder.path(), None, vault, Box::new(fake), emit).unwrap();
+        Opened { _folder: folder, desktop, told, mic, computer }
+    }
+
+    fn opened_hearing(mic: Arc<Pushed>, computer: Arc<Pushed>) -> Opened {
+        opened_from(&Memory::default(), Fake { mic, computer }, &[])
     }
 
     fn opened_with(vault: &dyn Vault, mic: Arc<Pushed>) -> Opened {
@@ -617,6 +738,19 @@ mod tests {
             self.desktop.settled();
             let told = self.told.lock().unwrap();
             told.iter().rev().find(|event| event["type"] == "recorder").cloned().unwrap_or(Value::Null)
+        }
+
+        // What the window was told last of the computer's sound.
+        fn computer_sound(&self) -> Value {
+            let told = self.told.lock().unwrap();
+            let last = told.iter().rev().find(|event| event["type"] == "computerSound");
+            last.map_or(Value::Null, |event| event["heard"].clone())
+        }
+
+        fn only_meeting(&self) -> String {
+            let meetings = self.meetings();
+            assert_eq!(meetings.len(), 1, "{meetings:?}");
+            meetings[0]["id"].as_str().unwrap().to_owned()
         }
 
         // As the window keeps them: the list, then each change in its place.
@@ -672,17 +806,20 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_closes_the_microphone_and_a_resume_opens_it_again() {
+    fn a_pause_closes_the_microphone_and_the_computer_and_a_resume_opens_them_again() {
         let app = opened();
         app.desktop.start(0, None);
         app.mic.say(1);
         app.desktop.recording("pause").unwrap();
         assert_eq!(app.state()["state"], "paused");
         assert!(!app.mic.open());
+        assert!(!app.computer.open());
         app.desktop.recording("resume").unwrap();
         assert_eq!(app.state()["state"], "recording");
         assert!(app.mic.open());
+        assert!(app.computer.open());
         assert_eq!(*app.mic.opened.lock().unwrap(), 2);
+        assert_eq!(*app.computer.opened.lock().unwrap(), 2);
     }
 
     #[test]
@@ -721,13 +858,13 @@ mod tests {
 
     #[test]
     fn a_microphone_the_system_refuses_fails_the_recording() {
-        let mic = Arc::new(Pushed { refuses: Some(Cut::Denied), ..Pushed::default() });
-        let app = opened_with(&Memory::default(), mic);
+        let app = opened_with(&Memory::default(), Pushed::refusing(Cut::Denied));
         app.desktop.start(0, None);
         let state = app.state();
         assert_eq!(state["state"], "failed");
         assert_eq!(state["problem"], "denied");
         assert!(app.meetings().is_empty());
+        assert!(!app.computer.open(), "the computer is listened to without a microphone");
         app.desktop.recording("dismiss").unwrap();
         assert_eq!(app.state()["state"], "idle");
     }
@@ -737,10 +874,10 @@ mod tests {
         let app = opened();
         app.desktop.start(0, None);
         app.mic.say(1);
-        let sink = app.mic.sink.lock().unwrap().clone().unwrap();
-        sink.lost(Cut::Unavailable);
+        app.mic.sink().lost(Cut::Unavailable);
         assert_eq!(app.state()["state"], "interrupted");
         assert!(!app.mic.open(), "the light of the system stays on");
+        assert!(!app.computer.open());
     }
 
     #[test]
@@ -751,6 +888,75 @@ mod tests {
         let state = app.state();
         assert_eq!((state["state"].as_str(), state["problem"].as_str()), (Some("failed"), Some("storage")));
         assert_eq!(*app.mic.opened.lock().unwrap(), 0);
+        assert_eq!(*app.computer.opened.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_call_is_recorded_with_what_the_computer_plays_beside_the_microphone() {
+        let app = opened();
+        app.desktop.start(0, None);
+        assert!(app.mic.open() && app.computer.open());
+        assert_eq!(app.computer_sound(), true);
+        // The microphone hears nothing: what the meeting holds, the computer played.
+        for at in 0..20 {
+            app.mic.tenth(at, false);
+            app.computer.tenth(at, true);
+        }
+        app.desktop.recording("stop").unwrap();
+        assert!(!app.computer.open(), "the computer is still listened to after the stop");
+        let id = app.only_meeting();
+        assert!(loudest(&app.desktop.sound(&id, 0, 1_000).unwrap()) > 4_000, "the voices of the call are missing");
+    }
+
+    #[test]
+    fn without_the_computer_s_sound_the_microphone_is_recorded_alone_and_the_window_told() {
+        let app = opened_hearing(Arc::default(), Pushed::refusing(Cut::Unavailable));
+        app.desktop.start(0, None);
+        assert_eq!(app.state()["state"], "recording");
+        assert_eq!(app.computer_sound(), false);
+        app.mic.say(2);
+        app.desktop.recording("pause").unwrap();
+        app.desktop.recording("resume").unwrap();
+        assert_eq!(app.computer_sound(), false);
+        app.desktop.recording("stop").unwrap();
+        let id = app.only_meeting();
+        assert!(loudest(&app.desktop.sound(&id, 0, 1_000).unwrap()) > 4_000);
+    }
+
+    #[test]
+    fn what_the_computer_plays_while_the_microphone_opens_is_left_out() {
+        let computer = Arc::new(Pushed::default());
+        let mic = Arc::new(Pushed { meanwhile: Some(computer.clone()), ..Pushed::default() });
+        let app = opened_hearing(mic, computer);
+        app.desktop.start(0, None);
+        (0..10).for_each(|at| app.mic.tenth(at, false));
+        app.desktop.recording("stop").unwrap();
+        let id = app.only_meeting();
+        // Kept, it would lie a second ahead of the microphone that heard nothing then.
+        assert!(loudest(&app.desktop.sound(&id, 0, 1_000).unwrap()) < 500);
+    }
+
+    #[test]
+    fn a_microphone_that_gives_nothing_leaves_no_meeting_however_long_the_computer_plays() {
+        let app = opened();
+        app.desktop.start(0, None);
+        app.computer.say(3);
+        assert!(app.meetings().is_empty(), "a meeting with no microphone in it");
+        app.desktop.recording("stop").unwrap();
+        assert!(app.meetings().is_empty());
+    }
+
+    #[test]
+    fn a_computer_that_goes_quiet_mid_call_leaves_the_meeting_recording_and_the_window_told() {
+        let app = opened();
+        app.desktop.start(0, None);
+        app.mic.say(1);
+        app.computer.sink().lost(Cut::Unavailable);
+        assert_eq!(app.computer_sound(), false);
+        assert_eq!(app.state()["state"], "recording");
+        assert!(app.mic.open());
+        app.computer.sink().found();
+        assert_eq!(app.computer_sound(), true);
     }
 
     #[test]

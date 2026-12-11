@@ -131,7 +131,10 @@ export type CoreEvent =
   | ({ type: "recorder" } & Recorder)
   | ({ type: "engines" } & Engines)
   | { type: "settings"; keepAudio: KeepAudio }
-  | ({ type: "organisation" } & Organisation);
+  | ({ type: "organisation" } & Organisation)
+  // Told by the app at each start and resume, and when it changes mid-meeting: whether what the computer plays, the
+  // voices of a call, is recorded beside the microphone.
+  | { type: "computerSound"; heard: boolean };
 
 export type Edit =
   | { type: "rename"; title: string }

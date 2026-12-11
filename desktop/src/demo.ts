@@ -316,6 +316,7 @@ export function createDemo(): Backend {
       recordingId = `demo-${Date.now()}`;
       let recordedMs = 0;
       setRecorder({ state: "recording", startedAt, recordedMs, level: 0 });
+      tell({ type: "computerSound", heard: true });
       timer = setInterval(() => {
         recordedMs += 100;
         const level = Math.min(1, Math.max(0, 0.35 + Math.sin(recordedMs / 230) * 0.25 + Math.random() * 0.25));

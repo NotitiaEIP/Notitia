@@ -21,7 +21,8 @@ zeroize = "1.9.1"
 # The key of the app lives in the vault of the system: Credential Manager on Windows, Secret Service on Linux. The
 # stores are named one by one, as keyring-core asks of an app: the `keyring` crate would choose their settings for us.
 keyring-core = "1.1.0"
-# The microphone. On Linux it needs the ALSA headers to build (libasound2-dev).
+# The microphone, and on Linux what the computer plays (below). On Linux it needs the ALSA headers to build
+# (libasound2-dev).
 cpal = "0.18.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -30,6 +31,10 @@ windows-native-keyring-store = { version = "1.1.0", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The session with the Secret Service is encrypted in Rust: no OpenSSL (deny.toml).
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+# What the computer plays, the voices of a call among it, is read from the monitor of the output, which only a sound
+# server offers. Its protocol is spoken in Rust (the `pulseaudio` crate), so the build needs no library more, and
+# PipeWire answers it as PulseAudio does (pipewire-pulse).
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
 
 [dev-dependencies]
 tempfile.workspace = true

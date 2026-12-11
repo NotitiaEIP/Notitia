@@ -917,6 +917,16 @@ ol {
   color: var(--text-2);
 }
 
+.badge[hidden] {
+  display: none;
+}
+
+/* The voices of a call are not recorded: the one badge of the bar that asks to be read. */
+.badge.warning {
+  background: color-mix(in srgb, var(--orange) 16%, var(--field));
+  color: var(--text);
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.35;

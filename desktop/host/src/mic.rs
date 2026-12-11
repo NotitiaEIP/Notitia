@@ -1,13 +1,13 @@
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, Error, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{Device, Error, ErrorKind, FromSample, Host, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 
 use crate::resample::Resampler;
 
-// Why a microphone cannot be heard, in the words of the recorder (`cut`): what the user can do about each differs.
+// Why a sound cannot be heard, in the words of the recorder (`cut`): what the user can do about each differs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cut {
     Denied,
@@ -33,17 +33,29 @@ impl Cut {
     }
 }
 
-// Where the sound goes, and who is told when the microphone stops giving it. Both are called from the audio thread:
-// they return at once.
+// Where the sound goes, and who is told when it stops coming, or comes back. All are called from the threads of the
+// system's sound: they return at once.
 pub trait Sink: Send + Sync + 'static {
     fn sound(&self, pcm: Vec<u8>);
     fn lost(&self, cut: Cut);
+    // Heard again after it was lost: only what the computer plays comes back by itself (computer.rs).
+    fn found(&self) {}
 }
 
 // The names of the microphones the system shows, for a choice in the settings.
 pub fn names() -> Vec<String> {
-    let devices = cpal::default_host().input_devices();
+    let devices = host().input_devices();
     devices.map(|devices| devices.filter_map(|device| name(&device)).collect()).unwrap_or_default()
+}
+
+// On Linux the microphones are still looked for through ALSA. The PulseAudio host that the computer's sound brings would
+// list the monitors of the outputs as microphones, and rename the one the settings chose.
+fn host() -> Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(alsa) = cpal::host_from_id(cpal::HostId::Alsa) {
+        return alsa;
+    }
+    cpal::default_host()
 }
 
 fn name(device: &Device) -> Option<String> {
@@ -51,7 +63,7 @@ fn name(device: &Device) -> Option<String> {
 }
 
 fn find(wanted: Option<&str>) -> Result<Device, Cut> {
-    let host = cpal::default_host();
+    let host = host();
     let found = match wanted {
         Some(wanted) => {
             host.input_devices().ok().and_then(|mut all| all.find(|device| name(device).as_deref() == Some(wanted)))
@@ -62,26 +74,40 @@ fn find(wanted: Option<&str>) -> Result<Device, Cut> {
     found.or_else(|| host.default_input_device()).ok_or(Cut::Unavailable)
 }
 
-// The microphone while it is heard. The stream lives on a thread of its own, as some systems do not let one move
-// between threads, and it is closed, with the light of the system, as soon as this is dropped.
-pub struct Mic {
+// A sound of the system while it is heard: the microphone, or what the computer plays. Its stream lives on a thread of
+// its own, as some systems do not let one move between threads, and it is closed, with the light of the system, as
+// soon as this is dropped.
+pub struct Capture {
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Mic {
-    pub fn open(wanted: Option<&str>, sink: Arc<dyn Sink>) -> Result<Self, Cut> {
+impl Capture {
+    pub fn microphone(wanted: Option<&str>, sink: Arc<dyn Sink>) -> Result<Self, Cut> {
         let wanted = wanted.map(str::to_owned);
+        let open = move || microphone(&find(wanted.as_deref())?, sink);
+        Self::on_thread("notitia-mic", open, |stream, stopped| {
+            // Until the Capture is dropped: the sender is gone then, and recv returns.
+            let _ = stopped.recv();
+            drop(stream);
+        })
+    }
+
+    // Both run on the thread: `open` says whether the sound could be opened, and `hold` keeps what it gave until
+    // `stopped` is told.
+    pub(crate) fn on_thread<T>(
+        name: &str,
+        open: impl FnOnce() -> Result<T, Cut> + Send + 'static,
+        hold: impl FnOnce(T, Receiver<()>) + Send + 'static,
+    ) -> Result<Self, Cut> {
         let (stop, stopped) = mpsc::channel::<()>();
         let (ready, told) = mpsc::channel::<Result<(), Cut>>();
         let thread = thread::Builder::new()
-            .name("notitia-mic".into())
-            .spawn(move || match stream(wanted.as_deref(), sink) {
-                Ok(stream) => {
+            .name(name.into())
+            .spawn(move || match open() {
+                Ok(opened) => {
                     let _ = ready.send(Ok(()));
-                    // Until the Mic is dropped: the sender is gone then, and recv returns.
-                    let _ = stopped.recv();
-                    drop(stream);
+                    hold(opened, stopped);
                 }
                 Err(cut) => {
                     let _ = ready.send(Err(cut));
@@ -99,7 +125,7 @@ impl Mic {
     }
 }
 
-impl Drop for Mic {
+impl Drop for Capture {
     fn drop(&mut self) {
         self.stop = None;
         if let Some(thread) = self.thread.take() {
@@ -108,18 +134,32 @@ impl Drop for Mic {
     }
 }
 
-fn stream(wanted: Option<&str>, sink: Arc<dyn Sink>) -> Result<Stream, Cut> {
-    let device = find(wanted)?;
+// What the device gives when nothing else is asked of it.
+pub(crate) fn native(device: &Device) -> Result<(StreamConfig, SampleFormat), Cut> {
     let supported = device.default_input_config().map_err(|error| Cut::of(&error))?;
-    let config: StreamConfig = supported.into();
+    Ok((supported.into(), supported.sample_format()))
+}
+
+fn microphone(device: &Device, sink: Arc<dyn Sink>) -> Result<Stream, Cut> {
+    let (config, format) = native(device)?;
+    stream(device, &config, format, sink)
+}
+
+// The device's sound, as the core hears it: 16 kHz, one channel.
+pub(crate) fn stream(
+    device: &Device,
+    config: &StreamConfig,
+    format: SampleFormat,
+    sink: Arc<dyn Sink>,
+) -> Result<Stream, Cut> {
     let resampler = Resampler::new(config.channels, config.sample_rate);
-    let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &config, resampler, sink),
-        SampleFormat::I16 => build::<i16>(&device, &config, resampler, sink),
-        SampleFormat::I32 => build::<i32>(&device, &config, resampler, sink),
-        SampleFormat::U16 => build::<u16>(&device, &config, resampler, sink),
-        SampleFormat::I8 => build::<i8>(&device, &config, resampler, sink),
-        SampleFormat::U8 => build::<u8>(&device, &config, resampler, sink),
+    let stream = match format {
+        SampleFormat::F32 => build::<f32>(device, config, resampler, sink),
+        SampleFormat::I16 => build::<i16>(device, config, resampler, sink),
+        SampleFormat::I32 => build::<i32>(device, config, resampler, sink),
+        SampleFormat::U16 => build::<u16>(device, config, resampler, sink),
+        SampleFormat::I8 => build::<i8>(device, config, resampler, sink),
+        SampleFormat::U8 => build::<u8>(device, config, resampler, sink),
         _ => Err(Cut::Unavailable),
     }?;
     stream.play().map_err(|error| Cut::of(&error))?;

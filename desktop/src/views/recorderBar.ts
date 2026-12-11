@@ -12,6 +12,8 @@ export function recorderBar(app: App): HTMLElement {
   const root = h("div", { class: "recorder", role: "region", "aria-label": t.recorder.recording, hidden: true });
   let timer: HTMLElement | undefined;
   let meter: HTMLElement | undefined;
+  // Whether the voices of a call are recorded: it can change mid-meeting, without the bar being built again.
+  let heard: HTMLElement | undefined;
   let shown = "";
 
   const button = (label: string, glyph: "pause" | "play" | "stop", kind: string, command: "pause" | "resume" | "stop" | "dismiss") =>
@@ -20,6 +22,7 @@ export function recorderBar(app: App): HTMLElement {
   const build = (recorder: Recorder) => {
     timer = undefined;
     meter = undefined;
+    heard = undefined;
     root.dataset.state = recorder.state;
     switch (recorder.state) {
       case "idle":
@@ -59,17 +62,29 @@ export function recorderBar(app: App): HTMLElement {
         root.hidden = false;
         timer = h("span", { class: "timer" });
         meter = h("span", { class: "meter" }, h("span", { class: "meter-fill" }));
-        return replace(
+        heard = h("span", { class: "badge", hidden: true });
+        replace(
           root,
           h("span", { class: "live-dot", "aria-hidden": "true" }),
           h("strong", { "aria-live": "polite" }, t.recorder.recording),
           timer,
           meter,
+          heard,
           h("span", { class: "badge" }, icon("lock", 13), t.recorder.onDevice),
           button(t.recorder.pause, "pause", "", "pause"),
           button(t.recorder.stop, "stop", "danger", "stop"),
         );
+        return tell(app.store.state.computerSound);
     }
+  };
+
+  // Shown once the app has said it, as it does at each start and resume.
+  const tell = (computer: boolean | undefined) => {
+    if (!heard) return;
+    heard.hidden = computer === undefined;
+    heard.classList.toggle("warning", computer === false);
+    heard.title = computer ? t.recorder.computerHeardHint : t.recorder.microphoneOnlyHint;
+    replace(heard, icon(computer ? "computer" : "mic", 13), computer ? t.recorder.computerHeard : t.recorder.microphoneOnly);
   };
 
   const draw = (recorder: Recorder) => {
@@ -85,6 +100,7 @@ export function recorderBar(app: App): HTMLElement {
 
   app.store.subscribe((state, previous) => {
     if (state.recorder !== previous.recorder) draw(state.recorder);
+    if (state.computerSound !== previous.computerSound) tell(state.computerSound);
   });
   draw(app.store.state.recorder);
   return root;

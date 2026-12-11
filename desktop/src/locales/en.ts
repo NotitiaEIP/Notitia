@@ -85,6 +85,11 @@ export const en: Strings = {
     resume: "Resume",
     stop: "Stop",
     onDevice: "On device",
+    computerHeard: "Computer sound",
+    computerHeardHint: "Your voice and what the computer plays, the call included, are recorded.",
+    microphoneOnly: "Microphone only",
+    microphoneOnlyHint:
+      "The computer's sound is not captured: only your voice is recorded, not the other people on the call.",
     interruptedBody: "The sound has stopped coming in. What was heard is kept: you can resume or stop.",
     dismiss: "Got it",
     problems: {

@@ -51,6 +51,13 @@ describe("the events of the core, applied", () => {
     expect(after.engines).toEqual({ speech: [{ name: "a", remote: false }], text: [], embedding: [], refused });
   });
 
+  it("keeps whether the computer is heard beside the microphone, as the app last told it", () => {
+    const heard = reduce(listed, { type: "computerSound", heard: true });
+    expect(heard.computerSound).toBe(true);
+    expect(reduce(heard, { type: "computerSound", heard: false }).computerSound).toBe(false);
+    expect(listed.computerSound).toBeUndefined();
+  });
+
   it("keeps how long the audio stays", () => {
     expect(reduce(listed, { type: "settings", keepAudio: "week" }).keepAudio).toBe("week");
   });
