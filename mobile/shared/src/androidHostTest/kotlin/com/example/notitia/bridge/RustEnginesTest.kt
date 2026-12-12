@@ -104,11 +104,12 @@ class RustEnginesTest {
                 meeting = synchronized(told) { told.firstNotNullOfOrNull { it["meeting"]?.jsonPrimitive?.content } }
                 if (meeting == null) delay(10)
             }
-            // Whole once it no longer says how far it is heard.
-            var whole = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject
-            while ("transcribedMs" in whole) {
+            // Told while it is recorded, the meeting reads only once the core has written it: whole once it no longer
+            // says how far it is heard.
+            var whole: JsonObject? = null
+            while (whole == null || "transcribedMs" in whole) {
                 delay(10)
-                whole = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject
+                whole = core.meeting(meeting).text?.let { CoreJson.parseToJsonElement(it).jsonObject }
             }
             whole
         }
