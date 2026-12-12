@@ -331,11 +331,11 @@ impl Desktop {
         self.models.offer(&self.session);
     }
 
-    // A change to the meetings (a title, an action, a deletion), or a linked device forgotten. The recorder has its
-    // own calls, below.
+    // A change to the meetings (a title, an action, a deletion), a linked device forgotten, or the conflicts of a meeting
+    // read. The recorder has its own calls, below.
     pub fn apply(&self, request: &str) -> Result<(), Refusal> {
         match Request::read(request) {
-            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_))) => {
+            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_) | Request::DismissConflicts(_))) => {
                 self.session.apply(request);
                 Ok(())
             }

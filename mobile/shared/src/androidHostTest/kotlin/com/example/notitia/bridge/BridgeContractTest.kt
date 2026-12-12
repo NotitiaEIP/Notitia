@@ -155,12 +155,25 @@ class BridgeContractTest {
         assertEquals(fixture.getValue("forget"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), ForgetDevice(key)))
         val told = CoreEvent.Devices(
             listOf(
-                LinkedDevice(key, "computer-1", "Ordinateur de Clément"),
+                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z")),
                 LinkedDevice("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
             ),
         )
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
         assertEquals(CoreEvent.Devices(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
+    }
+
+    // The conflicts of the meetings are told, and dismissed, in the text the core writes and reads.
+    @Test
+    fun theConflictsAreToldAndDismissedAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("conflicts.json").readText()).jsonObject
+        assertEquals(fixture.getValue("dismiss"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), DismissConflicts("recorded-1")))
+        val told = CoreEvent.Conflicts(
+            "phone-2",
+            listOf(Conflict("recorded-1", "title", "phone-2", "computer-1"), Conflict("recorded-1", "actions/0/done", "computer-1", "phone-2")),
+        )
+        assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
+        assertEquals(CoreEvent.Conflicts("phone-2", emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
     }
 
     // How a connection ends, in the text the core writes: each of the three, and every reason of a refusal.

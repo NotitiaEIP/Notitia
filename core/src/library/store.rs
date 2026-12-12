@@ -12,6 +12,7 @@ use super::identity;
 use super::index::{Index, Stat};
 use super::sealed::{self, Kind};
 use super::settings::{self, Settings};
+use super::synced::{self, Synced};
 use crate::format::{self, versioned};
 use crate::meeting::{Meeting, MeetingId, Trace};
 use crate::secret::Key;
@@ -32,6 +33,7 @@ const SETTINGS: &str = "settings";
 // The key pair of this device, and the devices it is linked to (docs/adr/0020-lien-entre-appareils.md).
 const LINK: &str = "link";
 const DEVICES: &str = "devices";
+const SYNCED: &str = "synced";
 // The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
 const CALL: &str = "call";
 // Locked by the one session that keeps the meetings of the folder (Library::open_at), tried for half a second.
@@ -176,6 +178,14 @@ impl Store {
 
     pub fn keep_devices(&self, devices: &Devices) -> io::Result<()> {
         self.write_sealed(DEVICES, Kind::Devices, &devices::encode(devices).ok_or(io::ErrorKind::InvalidData)?)
+    }
+
+    pub fn synced(&self) -> io::Result<Found<Synced>> {
+        self.found(SYNCED, Kind::Synced, synced::decode)
+    }
+
+    pub fn keep_synced(&self, synced: &Synced) -> io::Result<()> {
+        self.write_sealed(SYNCED, Kind::Synced, &synced::encode(synced).ok_or(io::ErrorKind::InvalidData)?)
     }
 
     // None when there is no file, or it cannot be read: the guard then starts afresh.

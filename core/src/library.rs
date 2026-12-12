@@ -6,6 +6,7 @@ pub(crate) mod pairing;
 mod sealed;
 mod settings;
 mod store;
+mod synced;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -25,6 +26,8 @@ use pairing::{Invitation, Known, Own};
 pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
+pub use synced::Noted;
+use synced::Notes;
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -52,15 +55,22 @@ pub enum Event {
     // The devices linked to this one, "My devices" without this device: at launch, and when one is linked, renamed or
     // forgotten. Empty while the list cannot be read: nobody is to be called then.
     Devices { devices: Vec<Linked> },
+    // The values of meetings that two devices wrote and this one kept of only one, until the user reads them: at
+    // launch, and at each change. `device` is this one, as `kept` and `lost` name it.
+    Conflicts { device: String, conflicts: Vec<Noted> },
 }
 
 // A device the user linked to this one: its key says which to call, which is all a connection needs.
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(rename_all = "camelCase")]
 pub struct Linked {
     pub key: String,
     pub device: String,
     pub name: String,
+    // When it last synced with this device. Absent until it has.
+    #[serde(with = "meeting::instant::option", skip_serializing_if = "Option::is_none")]
+    pub synced_at: Option<UtcDateTime>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -151,6 +161,8 @@ pub struct Library {
     identity: Mutex<Own>,
     // "My devices", shared by the devices that are linked. Same.
     devices: Mutex<Known>,
+    // What the synchronisations left on this device: taken after `behind` or `announcing`, never with another.
+    notes: Mutex<Notes>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
@@ -190,6 +202,7 @@ impl Library {
         // A file this app cannot read is not rewritten until the user chooses: a newer app may have written it.
         let settings = store.settings().unwrap_or_default();
         let known = Known::read(store.devices());
+        let notes = Notes::read(store.synced());
         // From where the files say the clock was: nothing else is kept of it, so a launch never sets it back.
         let stamper = Stamper::new(device);
         let ticks = stored.iter().flat_map(Meeting::ticks).chain(settings.marks.ticks()).chain(known.devices.ticks());
@@ -245,11 +258,13 @@ impl Library {
             settings: Mutex::new(Chosen { settings, unwritten: false }),
             identity: Mutex::new(Own::Unread),
             devices: Mutex::new(known),
+            notes: Mutex::new(notes),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
             receiving: Arc::default(),
         };
         library.tell_devices();
+        library.tell_notes();
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
     }
@@ -291,6 +306,9 @@ impl Library {
         behind.extend(told.files);
         if let Some(event) = told.event {
             self.listener.on_event(&event);
+            if let Event::Removed { meetings } = &event {
+                self.forget_conflicts(meetings);
+            }
         }
         self.catch_up(&mut behind, &were_behind);
         made
@@ -759,6 +777,13 @@ pub(crate) mod testing {
         let mut writer = Writer::open(store.audio(meeting, true).unwrap(), &key(key_byte), tracks).unwrap();
         (0..seconds).for_each(|second| writer.append(&packets(second, tracks)).unwrap());
     }
+
+    // The devices whose last sync the folder keeps.
+    pub fn synced_devices(folder: &Path, key_byte: u8) -> usize {
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        let store::Found::Read(synced) = store.synced().unwrap() else { panic!("the notes are read") };
+        synced.devices.len()
+    }
 }
 
 #[cfg(test)]
@@ -785,8 +810,8 @@ mod tests {
     const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
-    // What a launch tells: the list, the choices of the user, then the devices linked.
-    const AT_LAUNCH: usize = 3;
+    // What a launch tells: the list, the choices of the user, the devices linked, then the conflicts noted.
+    const AT_LAUNCH: usize = 4;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -820,7 +845,7 @@ mod tests {
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
                 Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
-                Event::Devices { .. } => {}
+                Event::Devices { .. } | Event::Conflicts { .. } => {}
             }
         }
     }

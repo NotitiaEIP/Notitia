@@ -128,6 +128,8 @@ export interface LinkedDevice {
   key: string;
   device: string;
   name: string;
+  // When it last synced with this computer: absent until it has.
+  syncedAt?: string;
 }
 
 // Why two devices did not open, or one was refused on the way (rule 22).
@@ -157,6 +159,9 @@ export type CoreEvent =
   | { type: "settings"; keepAudio: KeepAudio }
   | ({ type: "organisation" } & Organisation)
   | { type: "devices"; devices: LinkedDevice[] }
+  // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
+  // computer, as kept and lost name it.
+  | { type: "conflicts"; device: string; conflicts: Array<Conflict & { meeting: string }> }
   // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
   | { type: "connection"; end: ConnectionEnd };
 
@@ -172,7 +177,9 @@ export type Change =
   | { type: "delete"; meetings: string[] }
   | { type: "rewrite"; meeting: string }
   // For good, on every linked device after the next synchronisation.
-  | { type: "forgetDevice"; key: string };
+  | { type: "forgetDevice"; key: string }
+  // The user read the conflicts of a meeting: on this computer only.
+  | { type: "dismissConflicts"; meeting: string };
 
 // What the settings show of the installation.
 export interface Info {

@@ -3,12 +3,13 @@ package com.example.notitia.meeting
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
 // A device the user linked to this one, as the core names it in its devices event: key says which to call or forget,
-// device is its id in the marks of a meeting, name what the user reads.
+// device is its id in the marks of a meeting, name what the user reads, syncedAt when it last synced with this one.
 @Serializable
-data class LinkedDevice(val key: String, val device: String, val name: String)
+data class LinkedDevice(val key: String, val device: String, val name: String, val syncedAt: Instant? = null)
 
 // Where the linking of this phone to a computer stands, from the QR scanned to how it ended.
 sealed interface Linking {

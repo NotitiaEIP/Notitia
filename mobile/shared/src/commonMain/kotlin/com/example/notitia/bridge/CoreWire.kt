@@ -80,6 +80,11 @@ enum class ExitCause {
 @SerialName("forgetDevice")
 internal data class ForgetDevice(val key: String) : CoreRequest
 
+// The user read the conflicts of a meeting: on this device only.
+@Serializable
+@SerialName("dismissConflicts")
+internal data class DismissConflicts(val meeting: String) : CoreRequest
+
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
 @Serializable
@@ -200,6 +205,12 @@ internal sealed interface CoreEvent {
     @Serializable
     @SerialName("devices")
     data class Devices(val devices: List<LinkedDevice>) : CoreEvent
+
+    // The values of meetings two devices wrote, of which this one kept one, until the user reads them: once the meetings
+    // are listed, then at each change. device is this one, as kept and lost name it.
+    @Serializable
+    @SerialName("conflicts")
+    data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
 
     // The board of the day asked, told to the one who asked. A group this app does not know makes it unreadable, so
     // it is skipped and the board shown before stays.

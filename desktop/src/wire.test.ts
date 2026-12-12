@@ -61,10 +61,25 @@ describe("the examples of the core", () => {
   it("tell the linked devices, and forget one as the window asks it", () => {
     const devices = fixture<{ forget: Change; event: CoreEvent; none: CoreEvent }>("devices");
     const linked = reduce(initial, devices.event);
-    expect(linked.devices.map((device) => device.name)).toEqual(["Ordinateur de Clément", "Pixel de Lucas"]);
+    expect(linked.devices.map((device) => [device.name, device.syncedAt])).toEqual([
+      ["Ordinateur de Clément", "2026-12-12T14:32:00Z"],
+      ["Pixel de Lucas", undefined],
+    ]);
     expect(reduce(linked, devices.none).devices).toEqual([]);
     const forget: Change = { type: "forgetDevice", key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" };
     expect(devices.forget).toEqual(forget);
+  });
+
+  it("tell the conflicts of the meetings, and dismiss them as the window asks it", () => {
+    const conflicts = fixture<{ event: CoreEvent; none: CoreEvent; dismiss: Change }>("conflicts");
+    const told = reduce(initial, conflicts.event);
+    expect(told.conflicts?.conflicts.map((conflict) => [conflict.meeting, conflict.what])).toEqual([
+      ["recorded-1", "title"],
+      ["recorded-1", "actions/0/done"],
+    ]);
+    expect(reduce(told, conflicts.none).conflicts?.conflicts).toEqual([]);
+    const dismiss: Change = { type: "dismissConflicts", meeting: "recorded-1" };
+    expect(conflicts.dismiss).toEqual(dismiss);
   });
 
   it("end a connection as the window reads it, each end counted", () => {

@@ -96,6 +96,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is Exited -> Unit
             // The same: the core forgets a device and tells the list.
             is ForgetDevice -> Unit
+            // The same: the core forgets what it noted and tells the conflicts left.
+            is DismissConflicts -> Unit
         }
         return null
     }

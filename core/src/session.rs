@@ -36,6 +36,8 @@ pub enum Request {
     Exited(Cause),
     // The user forgets a linked device: for good, on every device after the next synchronisation.
     ForgetDevice(PublicKey),
+    // The user read the conflicts of a meeting: on this device only.
+    DismissConflicts(MeetingId),
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -47,6 +49,7 @@ enum Asked {
     Board(Ask),
     Exited { cause: Cause },
     ForgetDevice { key: PublicKey },
+    DismissConflicts { meeting: MeetingId },
 }
 
 impl Request {
@@ -61,6 +64,7 @@ impl Request {
                 Asked::Board(ask) => Request::Board(ask),
                 Asked::Exited { cause } => Request::Exited(cause),
                 Asked::ForgetDevice { key } => Request::ForgetDevice(key),
+                Asked::DismissConflicts { meeting } => Request::DismissConflicts(meeting),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -246,6 +250,7 @@ impl Session {
             Request::ForgetDevice(key) => {
                 self.library.forget_linked(key);
             }
+            Request::DismissConflicts(meeting) => self.library.dismiss_conflicts(&meeting),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             Request::Board(ask) => {
                 let board = self.library.view(|meetings| Board::of(meetings, &ask));
@@ -326,9 +331,10 @@ mod tests {
     use crate::engine::compiled::Runtimes;
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
-    use crate::library::Linked;
     use crate::library::link::Name;
+    use crate::library::{Linked, Noted};
     use crate::meeting::Trace;
+    use crate::meeting::merge::Conflict;
     use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::testing::id;
     use crate::meeting::{ActionId, KeepAudio, MinutesState, key};
@@ -343,6 +349,7 @@ mod tests {
     const CHANGES: &str = include_str!("../tests/fixtures/bridge/changes.json");
     const ENGINES: &str = include_str!("../tests/fixtures/bridge/engines.json");
     const DEVICES: &str = include_str!("../tests/fixtures/bridge/devices.json");
+    const CONFLICTS: &str = include_str!("../tests/fixtures/bridge/conflicts.json");
     const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
     const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
@@ -427,16 +434,26 @@ mod tests {
     #[test]
     fn the_devices_are_told_and_forgotten_as_the_apps_read_them() {
         let fixture: Value = serde_json::from_str(DEVICES).unwrap();
-        let linked =
-            |key: &str, device: &str, name: &str| Linked { key: key.into(), device: device.into(), name: name.into() };
+        let linked = |key: &str, device: &str, name: &str, synced_at| Linked {
+            key: key.into(),
+            device: device.into(),
+            name: name.into(),
+            synced_at,
+        };
         let told = library::Event::Devices {
             devices: vec![
                 linked(
                     "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
                     "computer-1",
                     "Ordinateur de Clément",
+                    Some(time::macros::utc_datetime!(2026-12-12 14:32)),
                 ),
-                linked("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
+                linked(
+                    "2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6",
+                    "phone-2",
+                    "Pixel de Lucas",
+                    None,
+                ),
             ],
         };
         assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
@@ -449,13 +466,31 @@ mod tests {
     }
 
     #[test]
+    fn the_conflicts_are_told_and_dismissed_as_the_apps_read_them() {
+        let fixture: Value = serde_json::from_str(CONFLICTS).unwrap();
+        let noted = |what: &str, kept: &str, lost: &str| Noted {
+            meeting: id("recorded-1"),
+            conflict: Conflict { what: what.into(), kept: kept.into(), lost: lost.into() },
+        };
+        let told = library::Event::Conflicts {
+            device: "phone-2".into(),
+            conflicts: vec![noted("title", "phone-2", "computer-1"), noted("actions/0/done", "computer-1", "phone-2")],
+        };
+        assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
+        let none = library::Event::Conflicts { device: "phone-2".into(), conflicts: Vec::new() };
+        assert_eq!(serde_json::to_value(none).unwrap(), fixture["none"]);
+        assert_eq!(Request::read(&fixture["dismiss"].to_string()), Some(Request::DismissConflicts(id("recorded-1"))));
+        assert_eq!(Request::read(r#"{"type":"dismissConflicts","meeting":"../recorded-1"}"#), None);
+    }
+
+    #[test]
     fn the_engines_are_told_once_the_meetings_are_listed_then_at_each_offer() {
         let fixture: Value = serde_json::from_str(ENGINES).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["listed", "settings", "devices", "engines"]);
-        assert_eq!(app.told()[3], fixture["events"][0]);
+        assert_eq!(kinds, ["listed", "settings", "devices", "conflicts", "engines"]);
+        assert_eq!(app.told()[4], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();

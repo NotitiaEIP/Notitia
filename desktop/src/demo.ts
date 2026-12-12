@@ -268,6 +268,8 @@ export function createDemo(): Backend {
         tell({ type: "devices", devices: [] });
         return;
       }
+      // The demo links no device, so it never has a conflict to dismiss.
+      if (change.type === "dismissConflicts") return;
       const entry = stored.find((candidate) => candidate.meeting.id === change.meeting);
       if (!entry) throw new BackendError("not_found");
       if (change.type === "rewrite") {

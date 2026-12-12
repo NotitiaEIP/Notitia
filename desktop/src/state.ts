@@ -30,6 +30,8 @@ export interface State {
   organisation: Organisation;
   // The devices linked to this computer, as the core says once the meetings are listed and at each change.
   devices: LinkedDevice[];
+  // The conflicts of meetings the user has not read, as the core says once the meetings are listed and at each change.
+  conflicts?: Extract<CoreEvent, { type: "conflicts" }>;
   // The end of the last connection to this computer, and how many have ended: the panel of a QR reads only those that
   // ended after it showed it.
   connection?: { end: ConnectionEnd; count: number };
@@ -99,6 +101,8 @@ export function reduce(state: State, event: CoreEvent): State {
       return { ...state, keepAudio: event.keepAudio };
     case "devices":
       return { ...state, devices: event.devices };
+    case "conflicts":
+      return { ...state, conflicts: event };
     case "connection":
       return { ...state, connection: { end: event.end, count: (state.connection?.count ?? 0) + 1 } };
     // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses

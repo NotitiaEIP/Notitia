@@ -178,7 +178,12 @@ impl Library {
             Document::Devices(devices) => self.stamper.saw(devices.ticks(), now),
         }
         match document {
-            Document::Meeting(meeting) => self.changing(|told| self.receive_meeting(meeting, told)),
+            Document::Meeting(meeting) => self.changing(|told| {
+                let id = meeting.id.clone();
+                let received = self.receive_meeting(meeting, told)?;
+                self.note_conflicts(&id, &received.conflicts);
+                Ok(received)
+            }),
             Document::Deleted { meeting, trace } => self.changing(|told| self.receive_trace(meeting, trace, told)),
             // Under its own lock, never with another.
             Document::Settings(settings) => self.receive_settings(settings),
@@ -354,8 +359,8 @@ mod tests {
     use crate::testing::each_damaged;
 
     pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
-    // What a launch tells: the list, the choices of the user, then the devices linked.
-    const AT_LAUNCH: usize = 3;
+    // What a launch tells: the list, the choices of the user, the devices linked, then the conflicts noted.
+    const AT_LAUNCH: usize = 4;
 
     #[derive(Default)]
     pub(super) struct App(Mutex<Vec<Event>>);

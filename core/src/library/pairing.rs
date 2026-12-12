@@ -257,13 +257,23 @@ impl Library {
         let own = self.identity().map(|identity| identity.public());
         let known = self.known();
         let linked = known.devices.linked.iter().filter(|(key, _)| Some(**key) != own);
-        let linked = linked.map(|(key, paired)| Linked {
-            key: key.to_string(),
-            device: paired.device.clone(),
-            name: paired.name.clone(),
-        });
-        let devices = if known.is_open() { linked.collect() } else { Vec::new() };
+        let linked: Vec<(PublicKey, Linked)> = linked
+            .map(|(key, paired)| {
+                let told = Linked {
+                    key: key.to_string(),
+                    device: paired.device.clone(),
+                    name: paired.name.clone(),
+                    synced_at: None,
+                };
+                (*key, told)
+            })
+            .collect();
+        let open = known.is_open();
         drop(known);
+        let keys: Vec<PublicKey> = linked.iter().map(|(key, _)| *key).collect();
+        let synced_at = self.synced_at(open.then_some(keys.as_slice()));
+        let linked = linked.into_iter().map(|(key, told)| Linked { synced_at: synced_at.get(&key).copied(), ..told });
+        let devices = if open { linked.collect() } else { Vec::new() };
         self.listener.on_event(&Event::Devices { devices });
     }
 

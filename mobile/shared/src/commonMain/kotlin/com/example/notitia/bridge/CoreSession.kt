@@ -83,6 +83,7 @@ internal class CoreSession(
     private val able = MutableStateFlow(Abilities.None)
     private val keeping = MutableStateFlow<KeepAudio?>(null)
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
+    private val noted = MutableStateFlow<CoreEvent.Conflicts?>(null)
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
     private val day = MutableStateFlow<LocalDate?>(null)
@@ -125,6 +126,9 @@ internal class CoreSession(
 
     // The devices linked to this one, as the core tells them: empty until it has, and while it cannot read the list.
     val linkedDevices: StateFlow<List<LinkedDevice>> = linked.asStateFlow()
+
+    // The conflicts of the meetings the user has not read, as the core tells them: null until it has.
+    val conflicts: StateFlow<CoreEvent.Conflicts?> = noted.asStateFlow()
 
     // The board of the day shown, with the meetings held when it came. null until it is there.
     val board: StateFlow<ActionBoard?> = placed.asStateFlow()
@@ -300,6 +304,7 @@ internal class CoreSession(
             is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
             is CoreEvent.Settings -> keeping.value = read.keepAudio
             is CoreEvent.Devices -> linked.value = read.devices
+            is CoreEvent.Conflicts -> noted.value = read
         }
     }
 

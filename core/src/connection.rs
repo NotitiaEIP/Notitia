@@ -245,7 +245,7 @@ impl Connection {
             && exchange.is_done()
             && let Stage::Exchange { exchange, .. } = self.leave()
         {
-            turn.end = Some(Over::Synced(exchange.into_report()));
+            turn.end = Some(Over::Synced(exchange.finish()));
         }
         Ok(())
     }
@@ -380,6 +380,100 @@ mod tests {
     fn counts(over: &Over) -> (u64, u64) {
         let said = synced(over);
         (said["documents"].as_u64().unwrap(), said["audios"].as_u64().unwrap())
+    }
+
+    fn noted(peer: &Peer) -> Value {
+        peer.told.last("conflicts").unwrap()
+    }
+
+    fn dismiss(peer: &Peer, meeting: &str) {
+        let asked = format!(r#"{{"type":"dismissConflicts","meeting":"{meeting}"}}"#);
+        peer.session.apply(Request::read(&asked).unwrap());
+    }
+
+    // What the user is told of a sync once it is over, on each device: when it synced, and the values of a meeting
+    // both wrote, until the user has read them. Never the settings' nor the devices'.
+    #[test]
+    fn what_a_sync_left_is_noted_on_each_device_until_the_user_reads_it() {
+        let (phone, computer) = linked_and_apart();
+        let synced_at = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["syncedAt"].clone();
+        assert_eq!(
+            (synced_at(&phone), synced_at(&computer)),
+            ("2026-12-02T10:00:00Z".into(), "2026-12-02T10:00:00Z".into())
+        );
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        rename(&phone, "recorded-1", "Revue");
+        *computer.hour.lock().unwrap() = START + time::Duration::minutes(5);
+        rename(&computer, "recorded-1", "Point produit");
+        phone.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::Week) }));
+        computer.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::UntilHeard) }));
+        *phone.hour.lock().unwrap() = START + time::Duration::minutes(10);
+        let duo = connect(&phone, &computer);
+        // The computer merged first, and saw both; it told the phone the title, which the phone could not see. The
+        // settings are no meeting's.
+        let what = |over: &Over| {
+            let told = synced(over)["conflicts"].clone();
+            told.as_array().unwrap().iter().map(|one| one["what"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let [from_phone, from_computer] = duo.ended();
+        assert_eq!(
+            (what(from_phone), what(from_computer)),
+            (vec!["title".to_owned()], vec!["keepAudio".into(), "title".into()])
+        );
+        let title =
+            serde_json::json!([{"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1"}]);
+        assert_eq!(noted(&phone), serde_json::json!({"type": "conflicts", "device": "device-1", "conflicts": title}));
+        assert_eq!(
+            noted(&computer),
+            serde_json::json!({"type": "conflicts", "device": "device-2", "conflicts": title})
+        );
+        assert_eq!(
+            (synced_at(&phone), synced_at(&computer)),
+            ("2026-12-02T10:10:00Z".into(), "2026-12-02T10:05:00Z".into())
+        );
+        drop(duo);
+        // Kept sealed across a launch, and never offered to another device.
+        let phone = phone.relaunched();
+        assert_eq!(noted(&phone)["conflicts"], title);
+        assert_eq!(synced_at(&phone), "2026-12-02T10:10:00Z");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"recorded-1".len()).any(|bytes| bytes == b"recorded-1"), "sealed");
+        assert_eq!(phone.inventory(), computer.inventory());
+        dismiss(&phone, "recorded-1");
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&computer)["conflicts"], title, "on this device only");
+        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_meeting_deleted_here_or_by_a_trace_takes_its_conflicts_with_it() {
+        let (phone, computer) = linked_and_apart();
+        rename(&phone, "recorded-1", "Revue");
+        rename(&computer, "recorded-1", "Point produit");
+        connect(&phone, &computer);
+        assert_eq!(noted(&phone)["conflicts"].as_array().unwrap().len(), 1);
+        computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-1")] }));
+        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        // A copy renamed meanwhile loses to the deletion: no meeting is left to tell it in.
+        rename(&phone, "recorded-1", "Revue de sprint");
+        connect(&phone, &computer);
+        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        assert!(!phone.meetings().contains(&id("recorded-1")));
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_device_forgotten_takes_its_last_sync_with_it() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        let phone = phone.relaunched();
+        assert_eq!(
+            crate::library::testing::synced_devices(phone.folder.path(), 1),
+            0,
+            "nothing kept of a device forgotten"
+        );
     }
 
     #[test]
@@ -646,10 +740,10 @@ mod tests {
         say(&mut exchange, &mut out, damaged).unwrap();
         let settings = Message::Document { name: Name::Settings, bytes: bytes_of(&computer, &Name::Settings) };
         say(&mut exchange, &mut out, settings).unwrap();
-        say(&mut exchange, &mut out, Message::Over).unwrap();
+        say(&mut exchange, &mut out, Message::Over(Vec::new())).unwrap();
         exchange.send(&mut out, ROOM).unwrap();
         assert!(exchange.is_done());
-        assert_eq!(exchange.into_report().documents, 1, "the settings were taken, the damaged meeting left");
+        assert_eq!(exchange.finish().documents, 1, "the settings were taken, the damaged meeting left");
         assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None);
         // A document nobody asked for is a fault, whatever it holds.
         let mut exchange = listening(&phone, &computer);
@@ -739,7 +833,7 @@ mod tests {
         say(&mut exchange, Message::Inventory(phone.inventory()));
         say(&mut exchange, Message::Want(Want { documents: [name].into(), audio: BTreeMap::new() }));
         computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-2")] }));
-        say(&mut exchange, Message::Over);
+        say(&mut exchange, Message::Over(Vec::new()));
         exchange.send(&mut out, ROOM).unwrap();
         messages.push(out.take(ROOM));
         let mut sent = Vec::new();
@@ -771,7 +865,7 @@ mod tests {
             Message::Inventory(computer.inventory()),
             Message::Want(Want { documents: [name.clone()].into(), audio: BTreeMap::new() }),
             Message::Document { bytes: bytes_of(computer, &name), name },
-            Message::Over,
+            Message::Over(Vec::new()),
         ];
         messages.iter().flat_map(|message| message.encode().unwrap()).collect()
     }
@@ -781,9 +875,11 @@ mod tests {
         let (phone, computer) = linked_and_apart();
         rename(&computer, "recorded-2", "Revue");
         let key = PublicKey::parse(&linked_key(&phone, &computer)).unwrap();
-        let witness = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v1.wire")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let witness = fs::read(fixtures.join("exchange-v1.wire")).unwrap();
+        let witness_v2 = fs::read(fixtures.join("exchange-v2.wire")).unwrap();
         let good = conversation(&computer);
-        each_damaged(&[&witness, &good], 300, |bytes| {
+        each_damaged(&[&witness, &witness_v2, &good], 300, |bytes| {
             for opens in [false, true] {
                 let mut exchange = Exchange::new(phone.session.clone(), key, opens);
                 let (mut out, mut messages) = (Outgoing::default(), Messages::default());
