@@ -123,6 +123,30 @@ export type OrganisationChange =
   | { type: "decisions"; meeting: string; decisions: string[] | null }
   | { type: "line"; meeting: string; atMs: number; text: string | null };
 
+// A device linked to this one (docs/adr/0020-lien-entre-appareils.md, rule 19). The core never lists this one.
+export interface LinkedDevice {
+  key: string;
+  device: string;
+  name: string;
+}
+
+// Why two devices did not open, or one was refused on the way (rule 22).
+export type Verdict = "newer" | "older" | "forgotten" | "unknown" | "expired" | "broken" | "locked";
+
+// A value two devices wrote and one lost: meeting is null for the settings and the devices. Never a word of a meeting.
+export interface Conflict {
+  meeting: string | null;
+  what: string;
+  kept: string;
+  lost: string;
+}
+
+// How a connection ended (core/tests/fixtures/bridge/connection.json).
+export type ConnectionEnd =
+  | { type: "synced"; peer: string; documents: number; audios: number; conflicts: Conflict[] }
+  | { type: "refused"; why: Verdict }
+  | { type: "cut"; opened: boolean };
+
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }
   | { type: "changed"; meeting: Meeting; at: number }
@@ -131,7 +155,10 @@ export type CoreEvent =
   | ({ type: "recorder" } & Recorder)
   | ({ type: "engines" } & Engines)
   | { type: "settings"; keepAudio: KeepAudio }
-  | ({ type: "organisation" } & Organisation);
+  | ({ type: "organisation" } & Organisation)
+  | { type: "devices"; devices: LinkedDevice[] }
+  // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
+  | { type: "connection"; end: ConnectionEnd };
 
 export type Edit =
   | { type: "rename"; title: string }
@@ -143,7 +170,9 @@ export type Edit =
 export type Change =
   | { type: "edit"; meeting: string; edit: Edit }
   | { type: "delete"; meetings: string[] }
-  | { type: "rewrite"; meeting: string };
+  | { type: "rewrite"; meeting: string }
+  // For good, on every linked device after the next synchronisation.
+  | { type: "forgetDevice"; key: string };
 
 // What the settings show of the installation.
 export interface Info {

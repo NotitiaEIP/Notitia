@@ -27,6 +27,11 @@ export interface Backend {
   microphones(): Promise<string[]>;
   // Looks at the models again, once one is put in place by hand or memory freed: the core answers with `engines`.
   retryModel(): Promise<void>;
+  // The text of the QR a phone scans to link to this computer, which listens while it lives: 5 minutes at most, until a
+  // phone is linked, or until `stopInviting`. `fallback` names the computer when its system gives no name. Rejects with
+  // `offline` (no local network) or `locked` (the core cannot link now).
+  invite(fallback: string): Promise<string>;
+  stopInviting(): Promise<void>;
 }
 
 export const SOUND_RATE = 16_000;

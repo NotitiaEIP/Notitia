@@ -5,6 +5,7 @@
 mod desktop;
 mod floating;
 mod keystore;
+mod link;
 mod mic;
 mod models;
 mod organisation;

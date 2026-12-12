@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, CoreEvent, EngineName, Engines, Info, KeepAudio, Meeting, Organisation, Recorder, Refusal } from "./wire";
+import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, Info, KeepAudio, LinkedDevice, Meeting, Organisation, Recorder, Refusal, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -28,6 +28,11 @@ export interface State {
   // How long the audio stays, as the core says once the meetings are listed.
   keepAudio?: KeepAudio;
   organisation: Organisation;
+  // The devices linked to this computer, as the core says once the meetings are listed and at each change.
+  devices: LinkedDevice[];
+  // The end of the last connection to this computer, and how many have ended: the panel of a QR reads only those that
+  // ended after it showed it.
+  connection?: { end: ConnectionEnd; count: number };
   prefs: Prefs;
   nav: Nav;
   search: string;
@@ -45,6 +50,7 @@ export const initial: State = {
   recorder: { state: "idle" },
   engines: { speech: [], text: [], embedding: [], refused: [] },
   organisation: empty,
+  devices: [],
   prefs: defaults,
   nav: { kind: "all" },
   search: "",
@@ -91,6 +97,10 @@ export function reduce(state: State, event: CoreEvent): State {
     }
     case "settings":
       return { ...state, keepAudio: event.keepAudio };
+    case "devices":
+      return { ...state, devices: event.devices };
+    case "connection":
+      return { ...state, connection: { end: event.end, count: (state.connection?.count ?? 0) + 1 } };
     // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses
     // its state for it.
     default:
@@ -225,6 +235,41 @@ export function floatingFace(recorder: Recorder): FloatingFace | undefined {
     default:
       return undefined;
   }
+}
+
+// The QR shown in the panel « Appareils »: its text, until when it lives, and how many connections had ended before it.
+export interface Invitation {
+  qr: string;
+  until: number;
+  endedBefore: number;
+}
+
+// What the panel of a QR shows. A stranger on the network, or a phone that scanned an old code, ends its connection as
+// broken or cut before opening: the QR still lives, and the phone tells its own user. Once the QR has given its answer
+// (`before`: linked, refused, cut or expired), it stays, whatever a stranger's connection says after.
+export type LinkStep =
+  | { kind: "idle" }
+  | { kind: "failed"; code: string }
+  | { kind: "showing"; qr: string; leftMs: number }
+  | { kind: "expired" }
+  | { kind: "linked"; name?: string }
+  | { kind: "refused"; why: Verdict }
+  | { kind: "cut" };
+
+export function linkStep(state: Pick<State, "connection" | "devices">, invitation: Invitation | undefined, now: number, failed?: string, before?: LinkStep): LinkStep {
+  if (failed) return { kind: "failed", code: failed };
+  if (!invitation) return { kind: "idle" };
+  if (before && before.kind !== "idle" && before.kind !== "showing" && before.kind !== "failed") return before;
+  const { connection } = state;
+  if (connection && connection.count > invitation.endedBefore) {
+    const { end } = connection;
+    if (end.type === "synced") return { kind: "linked", name: state.devices.find((device) => device.key === end.peer)?.name };
+    if (end.type === "cut" && end.opened) return { kind: "cut" };
+    if (end.type === "refused" && end.why === "expired") return { kind: "expired" };
+    if (end.type === "refused" && end.why !== "broken") return { kind: "refused", why: end.why };
+  }
+  const leftMs = invitation.until - now;
+  return leftMs > 0 ? { kind: "showing", qr: invitation.qr, leftMs } : { kind: "expired" };
 }
 
 type Listener = (state: State, previous: State) => void;
