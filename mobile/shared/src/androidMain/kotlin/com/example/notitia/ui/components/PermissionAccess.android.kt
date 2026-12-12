@@ -23,7 +23,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 // Before Android 13 there is no question to ask: notifications are on unless turned off in the settings.
 @Composable
 actual fun rememberNotificationAccess(): PermissionAccess = rememberPermissionAccess(
-    permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null,
+    permissions = listOfNotNull(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null,
+    ),
     allowed = { NotificationManagerCompat.from(it).areNotificationsEnabled() },
     settings = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -36,23 +38,43 @@ actual fun rememberNotificationAccess(): PermissionAccess = rememberPermissionAc
 
 @Composable
 actual fun rememberMicrophoneAccess(): PermissionAccess = rememberPermissionAccess(
-    permission = Manifest.permission.RECORD_AUDIO,
-    allowed = { it.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
+    permissions = listOf(Manifest.permission.RECORD_AUDIO),
+    allowed = { it.allows(Manifest.permission.RECORD_AUDIO) },
     settings = ::appDetails,
 )
+
+// Android 17 guards the local network for an app that targets it: without it, the connection to the computer only
+// times out. Both are asked at once, when the user scans.
+@Composable
+actual fun rememberLinkAccess(): PermissionAccess {
+    val needed = remember {
+        listOfNotNull(
+            Manifest.permission.CAMERA,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) Manifest.permission.ACCESS_LOCAL_NETWORK else null,
+        )
+    }
+    return rememberPermissionAccess(
+        permissions = needed,
+        allowed = { context -> needed.all(context::allows) },
+        settings = ::appDetails,
+    )
+}
+
+private fun Context.allows(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
 private fun appDetails(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
 
 @Composable
 private fun rememberPermissionAccess(
-    permission: String?,
+    // Asked together, the system's way; none to ask where the system grants it without a question.
+    permissions: List<String>,
     allowed: (Context) -> Boolean,
     settings: (Context) -> Intent,
 ): PermissionAccess {
     val context = LocalContext.current
-    val access = remember(context) { AndroidPermissionAccess(context, permission, allowed, settings) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { access.answered() }
+    val access = remember(context) { AndroidPermissionAccess(context, permissions, allowed, settings) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { access.answered() }
     SideEffect { access.launcher = launcher }
     LifecycleResumeEffect(access) {
         access.refresh()
@@ -63,13 +85,13 @@ private fun rememberPermissionAccess(
 
 private class AndroidPermissionAccess(
     private val context: Context,
-    private val permission: String?,
+    private val permissions: List<String>,
     private val allowed: (Context) -> Boolean,
     private val settings: (Context) -> Intent,
 ) : PermissionAccess {
     override var granted by mutableStateOf(allowed(context))
         private set
-    var launcher: ManagedActivityResultLauncher<String, Boolean>? = null
+    var launcher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>? = null
     private var onResult: ((Boolean) -> Unit)? = null
 
     fun refresh() {
@@ -85,11 +107,11 @@ private class AndroidPermissionAccess(
     override fun request(onResult: (granted: Boolean) -> Unit) {
         refresh()
         val launcher = launcher
-        if (granted || permission == null || launcher == null) {
+        if (granted || permissions.isEmpty() || launcher == null) {
             onResult(granted)
         } else {
             this.onResult = onResult
-            launcher.launch(permission)
+            launcher.launch(permissions.toTypedArray())
         }
     }
 

@@ -38,7 +38,7 @@ import { betaDataUntil, contact, director, policyUpdated, publisher } from "../s
         <strong>Internet, le cloud, nos serveurs</strong>
         <span>Rien de vos réunions n’y va. Seul part ce que vous partagez vous-même, depuis le partage de votre appareil.</span>
       </div>
-      <figcaption>Tout ce qu’une réunion produit reste sur l’appareil qui l’a enregistrée.</figcaption>
+      <figcaption>Tout ce qu’une réunion produit reste sur l’appareil qui l’a enregistrée, et sur ceux que vous y avez reliés.</figcaption>
     </figure>
   </section>
 
@@ -48,9 +48,11 @@ import { betaDataUntil, contact, director, policyUpdated, publisher } from "../s
       <li>
         <h3>Rien ne quitte l’appareil</h3>
         <p>
-          Ni l’audio, ni la transcription, ni le compte rendu ne partent sur Internet. Sur Android, l’app n’a même pas la
-          permission d’y accéder&nbsp;: elle ne demande que le micro. Elle n’embarque aucun outil de statistiques ni de
-          rapport de plantage.
+          Ni l’audio, ni la transcription, ni le compte rendu ne partent sur Internet. Si vous reliez votre téléphone à
+          votre ordinateur, vos réunions passent de l’un à l’autre sur votre Wi-Fi, chiffrées de bout en bout, sans
+          compte ni serveur&nbsp;: c’est pour cela seulement que l’app Android peut ouvrir le réseau, et qu’elle demande la
+          caméra, pour lire le QR code de l’ordinateur. Elle n’embarque aucun outil de statistiques ni de rapport de
+          plantage.
         </p>
       </li>
       <li>
@@ -93,8 +95,10 @@ import { betaDataUntil, contact, director, policyUpdated, publisher } from "../s
     <h3>L’app</h3>
     <p>
       Notitia ne collecte aucune donnée. Ce que vous enregistrez reste sur votre appareil, et l’équipe n’y a jamais
-      accès. L’app demande une seule autorisation, le micro, pour enregistrer vos réunions. Ses modèles d’IA tournent
-      sur l’appareil.
+      accès. L’app demande le micro, pour enregistrer vos réunions. Si vous reliez votre téléphone à votre ordinateur,
+      elle demande aussi la caméra, pour lire le QR code de l’ordinateur, et l’accès aux appareils à proximité, pour le
+      joindre sur votre Wi-Fi&nbsp;: vos réunions passent alors directement de l’un à l’autre, chiffrées de bout en bout,
+      sans qu’aucun serveur les voie. Ses modèles d’IA tournent sur l’appareil.
     </p>
 
     <h3>Ce site</h3>

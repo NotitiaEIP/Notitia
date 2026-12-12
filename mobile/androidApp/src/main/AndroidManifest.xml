@@ -3,6 +3,16 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The link to the user's own computer, on the local network, sealed end to end by the core (product rule 1):
+         the camera reads its QR, and Android 17 asks before an app reaches the local network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Brought by media3, which CameraX's preview pulls for its video: the app reads no state of the network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- CAMERA would otherwise make Play keep the app from phones without a back camera or its autofocus. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- allowBackup alone still lets Android 12+ copy the data to a new phone: the rules close that too. -->
     <application

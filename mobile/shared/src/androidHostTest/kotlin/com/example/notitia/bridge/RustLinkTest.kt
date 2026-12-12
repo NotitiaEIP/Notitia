@@ -1,7 +1,10 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
@@ -12,9 +15,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// Two real cores, each in a folder of its own, linked and synchronised through the bridge of the phone, over a pipe of
-// memory cut at random: what no fake can prove, that the loop of an app written once in the ADR is enough, and that
-// the events and the ends of a connection are read as the core writes them.
+// Two real cores, each in a folder of its own, linked and synchronised through the bridge of the phone, by the loop of
+// the app and the socket of Android: what no fake can prove, that the loop written once is enough, and that the events
+// and the ends of a connection are read as the core writes them.
 class RustLinkTest {
     private val folder = createTempDirectory("rust-link").toFile()
 
@@ -44,41 +47,25 @@ class RustLinkTest {
         return device
     }
 
-    // One end of a socket, driven as an app drives it from one thread.
-    private class End(val connection: CoreConnection) {
-        var inbox = ByteArray(0)
-        var more = false
-        var began = false
-        var end: ConnectionEnd? = null
-    }
-
-    // Each end writes what it was handed, pulls what is left, and reads a few bytes at a time otherwise: how both ended.
-    private fun between(opens: CoreConnection, answers: CoreConnection, random: Random = Random(7)): List<ConnectionEnd> {
-        val ends = listOf(End(opens), End(answers))
-        repeat(100_000) {
-            if (ends.all { it.end != null }) return ends.map { checkNotNull(it.end) }
-            for (at in 0..1) {
-                val me = ends[at]
-                val other = ends[1 - at]
-                if (me.end != null) continue
-                val gone = other.end != null
-                val turn = when {
-                    me.inbox.isEmpty() && gone -> me.connection.closed()
-                    !me.began || me.more -> me.connection.receive(ByteArray(0)).also { me.began = true }
-                    me.inbox.isEmpty() -> continue
-                    else -> {
-                        val size = minOf(me.inbox.size, 1 + random.nextInt(4_096))
-                        val bytes = me.inbox.copyOfRange(0, size)
-                        me.inbox = me.inbox.copyOfRange(size, me.inbox.size)
-                        me.connection.receive(bytes)
-                    }
-                }
-                me.more = turn.more
-                me.end = turn.end?.let { checkNotNull(readConnectionEnd(it)) { "an end the app cannot read: $it" } }
-                if (!gone) other.inbox += turn.send
-            }
+    // Each connection carried by the loop of the app, on a thread of its own, over a socket of this machine: how both
+    // ended. The one that opens reads a few bytes at a time, cut anywhere, as a Wi-Fi may: on this machine, TCP would
+    // hand each write whole.
+    private fun between(opens: CoreConnection, answers: CoreConnection): List<ConnectionEnd> =
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val answered = AtomicReference<String>()
+            val computer = thread { answered.set(carry(answers, AndroidLinkSocket(server.accept()))) }
+            val socket = Cutting(assertNotNull(connectLink("127.0.0.1:${server.localPort}")))
+            val opened = carry(opens, socket)
+            computer.join(30_000)
+            assertTrue(!computer.isAlive, "the two apps wait for each other")
+            listOf(opened, answered.get()).map { checkNotNull(readConnectionEnd(it)) { "an end the app cannot read: $it" } }
         }
-        error("the two apps wait for each other")
+
+    private class Cutting(private val socket: LinkSocket, private val random: Random = Random(7)) : LinkSocket by socket {
+        override fun read(buffer: ByteArray): Int {
+            val part = ByteArray(minOf(buffer.size, 1 + random.nextInt(4_096)))
+            return socket.read(part).also { read -> if (read > 0) part.copyInto(buffer, endIndex = read) }
+        }
     }
 
     // The two are linked: A shows a QR, B scans it and joins.

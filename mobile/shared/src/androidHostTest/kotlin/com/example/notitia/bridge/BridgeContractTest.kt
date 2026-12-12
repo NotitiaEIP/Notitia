@@ -13,6 +13,7 @@ import com.example.notitia.meeting.ActionSource
 import com.example.notitia.meeting.DueGroup
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.MinutesState

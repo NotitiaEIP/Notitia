@@ -1,6 +1,7 @@
 package com.example.notitia
 
 import android.app.Application
+import com.example.notitia.bridge.AndroidLinkDialer
 import com.example.notitia.bridge.MeetingsKey
 import com.example.notitia.bridge.RustCore
 import com.example.notitia.bridge.coreModels
@@ -20,6 +21,7 @@ class NotitiaApplication : Application() {
             engines = enginesForBuild(),
             models = { coreModels(this) },
             exited = { lastExit(this) },
+            linkDialer = AndroidLinkDialer(this),
             answerEngine = answerEngineForBuild(),
             reminderScheduler = AlarmReminderScheduler(this),
         )

@@ -6,6 +6,7 @@ import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
@@ -67,6 +68,9 @@ internal class CoreSession(
     private val beforeRetry: suspend () -> Unit = { delay(RETRY_AFTER) },
     // Between two tidy-ups of the audio.
     private val beforeTidy: suspend () -> Unit = { delay(TIDY_EVERY) },
+    // Where a connection to another device is carried, a thread for each for as long as it lives: never the calls',
+    // which a synchronisation would hold for minutes, a recording asked meanwhile included.
+    private val connections: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + calls)
     private val shown = MutableStateFlow<List<Meeting>?>(null)
@@ -198,6 +202,18 @@ internal class CoreSession(
     suspend fun join(text: String, name: String): CoreConnection? = linking { it.join(text, name) }
 
     suspend fun answer(): CoreConnection? = linking { it.answer() }
+
+    // To the device of the QR scanned, on a socket already open to it: no connection is made that has no socket to
+    // end it. How it ended (core/tests/fixtures/bridge/connection.json), or null while the core is not open, the
+    // socket closed either way.
+    suspend fun link(text: String, name: String, socket: LinkSocket): String? {
+        val connection = join(text, name)
+        if (connection == null) {
+            socket.close()
+            return null
+        }
+        return withContext(connections) { carry(connection, socket) }
+    }
 
     private suspend fun <T> linking(call: (NotitiaCore) -> T?): T? = withContext(calls) { if (opened) call(core) else null }
 

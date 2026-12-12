@@ -45,6 +45,11 @@ kotlin {
             implementation(project(":coreAndroid"))
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
+            // The QR of a computer, read on the phone: no Google service, which would see the secret it carries.
+            implementation(libs.camera.camera2)
+            implementation(libs.camera.lifecycle)
+            implementation(libs.camera.view)
+            implementation(libs.zxing.core)
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
         }

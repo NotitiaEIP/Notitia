@@ -19,3 +19,8 @@ expect fun rememberNotificationAccess(): PermissionAccess
 
 @Composable
 expect fun rememberMicrophoneAccess(): PermissionAccess
+
+// What linking a computer needs: the camera, which reads its QR, and where the system guards it, the local network
+// that reaches it.
+@Composable
+expect fun rememberLinkAccess(): PermissionAccess
