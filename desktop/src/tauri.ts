@@ -59,6 +59,14 @@ export const tauri: Backend = {
   async retryModel(): Promise<void> {
     await call("model_retry");
   },
+
+  invite(fallback: string): Promise<string> {
+    return call<string>("link_invite", { fallback });
+  },
+
+  async stopInviting(): Promise<void> {
+    await call("link_stop");
+  },
 };
 
 export function insideTauri(): boolean {

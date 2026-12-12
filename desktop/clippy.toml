@@ -2,7 +2,8 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# Product rule 1: nothing a meeting holds leaves the computer. The app opens no socket of its own.
+# Product rule 1: nothing a meeting holds leaves the computer. The app opens no socket of its own, but in host/src/link.rs:
+# the link to the user's own devices, on the local network, sealed end to end by the core (docs/adr/0020).
 disallowed-types = [
     { path = "std::net::TcpListener", reason = "the app never talks to the network (product rule 1)" },
     { path = "std::net::TcpStream", reason = "the app never talks to the network (product rule 1)" },

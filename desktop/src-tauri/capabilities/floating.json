@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "floating",
-  "description": "What the small window of a recording may ask of the app: to listen to the events of the core, to follow the recording. It calls the app's own commands, and nothing else.",
-  "windows": ["floating"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "description": "What the small window of a recording may ask of the app: to listen to the events of the core, to pause, resume or stop the recording, to move itself and to bring the main window back. Nothing that opens the core or reads a meeting.",
+  "windows": [
+    "floating"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-recording-command",
+    "allow-floating-drag",
+    "allow-main-front"
+  ]
 }

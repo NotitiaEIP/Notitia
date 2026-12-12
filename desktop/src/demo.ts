@@ -120,6 +120,7 @@ export function createDemo(): Backend {
   let recorder: Recorder = { state: "idle" };
   let timer: ReturnType<typeof setInterval> | undefined;
   let recordingId: string | undefined;
+  let linking: ReturnType<typeof setTimeout> | undefined;
 
   const rank = (id: string) => stored.findIndex((entry) => entry.meeting.id === id);
   const tell = (event: CoreEvent) => queueMicrotask(() => emit(event));
@@ -263,6 +264,10 @@ export function createDemo(): Backend {
         tell({ type: "removed", meetings: change.meetings });
         return;
       }
+      if (change.type === "forgetDevice") {
+        tell({ type: "devices", devices: [] });
+        return;
+      }
       const entry = stored.find((candidate) => candidate.meeting.id === change.meeting);
       if (!entry) throw new BackendError("not_found");
       if (change.type === "rewrite") {
@@ -374,6 +379,21 @@ export function createDemo(): Backend {
 
     async retryModel(): Promise<void> {
       tellEngines();
+    },
+
+    // A phone of the demo scans the code a few seconds after it shows: the panel goes through each of its steps.
+    async invite(): Promise<string> {
+      clearTimeout(linking);
+      linking = setTimeout(() => {
+        const key = "d".repeat(64);
+        tell({ type: "devices", devices: [{ key, device: "phone-demo", name: "Pixel de démo" }] });
+        tell({ type: "connection", end: { type: "synced", peer: key, documents: stored.length, audios: 0, conflicts: [] } });
+      }, 6_000);
+      return "NOTITIA1:DEMO:DEMO:127.0.0.1:0";
+    },
+
+    async stopInviting(): Promise<void> {
+      clearTimeout(linking);
     },
   };
 }

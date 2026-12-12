@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { initial, reduce } from "./state";
-import { type Change, type CoreEvent, parseEvent } from "./wire";
+import { type Change, type ConnectionEnd, type CoreEvent, parseEvent } from "./wire";
 
 // The examples of the bridge, which the tests of the core and of the phones read as well: a field renamed on one side
 // only breaks a test here (docs/adr/0004-pont-json.md).
@@ -56,6 +56,27 @@ describe("the examples of the core", () => {
     const asked = fixture<Array<{ type: string }>>("changes").map((change) => change.type);
     const written: Change["type"][] = ["edit", "delete", "rewrite"];
     for (const type of written) expect(asked).toContain(type);
+  });
+
+  it("tell the linked devices, and forget one as the window asks it", () => {
+    const devices = fixture<{ forget: Change; event: CoreEvent; none: CoreEvent }>("devices");
+    const linked = reduce(initial, devices.event);
+    expect(linked.devices.map((device) => device.name)).toEqual(["Ordinateur de Clément", "Pixel de Lucas"]);
+    expect(reduce(linked, devices.none).devices).toEqual([]);
+    const forget: Change = { type: "forgetDevice", key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" };
+    expect(devices.forget).toEqual(forget);
+  });
+
+  it("end a connection as the window reads it, each end counted", () => {
+    const ends = fixture<{ synced: ConnectionEnd; refused: ConnectionEnd[]; cut: ConnectionEnd[]; broken: ConnectionEnd }>("connection");
+    let state = initial;
+    for (const end of [ends.synced, ...ends.refused, ...ends.cut, ends.broken]) {
+      const event = parseEvent(JSON.stringify({ type: "connection", end }));
+      expect(event).toEqual({ type: "connection", end });
+      if (event) state = reduce(state, event);
+    }
+    expect(state.connection).toEqual({ end: ends.broken, count: 11 });
+    expect(ends.synced.type === "synced" && ends.synced.conflicts[1]?.meeting).toBeNull();
   });
 
   it("are not taken for an event when they are not", () => {

@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::keystore::{self, NoKey, SystemVault, Vault};
+use crate::link::{self, Link};
 use crate::mic::{self, Cut, Mic, Sink};
 use crate::models::{Models, Wanted};
 use crate::organisation::{self, OrganisationError, Store};
@@ -53,6 +54,8 @@ pub enum Refusal {
     Absent,
     // Another Notitia keeps the folder of the app.
     Busy,
+    // No local network to link a device on.
+    Offline,
     Failed,
 }
 
@@ -65,6 +68,7 @@ impl Refusal {
             Refusal::Locked => "locked",
             Refusal::Absent => "absent",
             Refusal::Busy => "busy",
+            Refusal::Offline => "offline",
             Refusal::Failed => "failed",
         }
     }
@@ -201,6 +205,8 @@ fn ask(session: &Session, request: Value) {
 }
 
 pub struct Desktop {
+    // First, so that its connections are cut and let go of the session before anything else closes.
+    link: Link,
     emit: Emit,
     // Before the session, so dropped first: the microphone is closed before the core it feeds.
     mic: Arc<Mutex<Option<Box<dyn Hearing>>>>,
@@ -278,18 +284,19 @@ impl Desktop {
         });
         // Without a key the core only reads: a change stays in memory, told as `unsaved`, and nothing is recorded
         // (docs/adr/0014-reunions-scellees.md, point 6).
-        let session = Session::open(&directory, key, listener).map_err(Refusal::from)?;
+        let session = Arc::new(Session::open(&directory, key, listener).map_err(Refusal::from)?);
         let models = Models::new(root, bundled);
         models.offer(&session);
         emit(held(&organisation).event());
         Ok(Self {
+            link: Link::new(session.clone(), emit.clone()),
             emit,
             mic,
             source,
             chosen: Mutex::new(None),
             said,
             organisation,
-            session: Arc::new(session),
+            session,
             models,
             directory: root.to_path_buf(),
             key: status,
@@ -324,10 +331,11 @@ impl Desktop {
         self.models.offer(&self.session);
     }
 
-    // A change to the meetings: a title, an action, a deletion. The recorder has its own calls, below.
+    // A change to the meetings (a title, an action, a deletion), or a linked device forgotten. The recorder has its
+    // own calls, below.
     pub fn apply(&self, request: &str) -> Result<(), Refusal> {
         match Request::read(request) {
-            Some(request @ Request::Meetings(_)) => {
+            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_))) => {
                 self.session.apply(request);
                 Ok(())
             }
@@ -362,6 +370,19 @@ impl Desktop {
         if !meetings.is_empty() {
             ask(&self.session, json!({"type": "delete", "meetings": meetings}));
         }
+    }
+
+    // The QR a phone scans to link to this computer (docs/adr/0020-lien-entre-appareils.md, rule 21). This computer
+    // listens for it on the local network while it lives, 5 minutes at most, and tells the end of each connection as
+    // a `connection` event. `fallback` names the computer when its system does not. `Offline` with no local network,
+    // `Locked` when the core cannot link now.
+    pub fn invite(&self, fallback: &str) -> Result<String, Refusal> {
+        self.link.invite(&link::computer_name(fallback))
+    }
+
+    // The QR is no longer shown: nothing more is accepted, and a connection under way goes on.
+    pub fn stop_inviting(&self) {
+        self.link.stop();
     }
 
     pub fn meeting(&self, id: &str) -> Result<String, Refusal> {
@@ -441,6 +462,11 @@ impl Desktop {
             Ok(opened) => *mic = Some(opened),
             Err(cut) => ask(&self.session, json!({"type": "cut", "problem": cut.code()})),
         }
+    }
+
+    #[cfg(test)]
+    fn link_live(&self) -> bool {
+        self.link.live()
     }
 
     #[cfg(test)]
@@ -967,5 +993,129 @@ mod tests {
         assert!(
             accounts.iter().any(|(account, secret)| account.starts_with("meetings-key.lost-") && *secret == [1, 2, 3])
         );
+    }
+
+    // The link, between two apps on this computer: one shows the QR, the other connects to it as a phone would, through
+    // TCP on the loopback.
+    const LOOPBACK: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    const WAITED: Duration = Duration::from_secs(20);
+
+    impl Opened {
+        // The last event of this kind, once one is told or after WAITED.
+        fn last(&self, kind: &str) -> Value {
+            let until = std::time::Instant::now() + WAITED;
+            loop {
+                let found = self.told.lock().unwrap().iter().rev().find(|event| event["type"] == kind).cloned();
+                if let Some(found) = found {
+                    return found;
+                }
+                assert!(std::time::Instant::now() < until, "no {kind} event");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn names(&self) -> Vec<String> {
+            let devices = self.last("devices");
+            let devices = devices["devices"].as_array().cloned().unwrap_or_default();
+            devices.iter().filter_map(|device| device["name"].as_str().map(str::to_owned)).collect()
+        }
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn connect(qr: &str) -> std::net::TcpStream {
+        let socket = std::net::TcpStream::connect(Session::scanned(qr).unwrap()).unwrap();
+        socket.set_read_timeout(Some(WAITED)).unwrap();
+        socket
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn refused(qr: &str) -> bool {
+        let until = std::time::Instant::now() + WAITED;
+        while std::net::TcpStream::connect(Session::scanned(qr).unwrap()).is_ok() {
+            if std::time::Instant::now() > until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    #[test]
+    fn a_phone_that_scans_the_qr_is_linked_and_receives_the_meetings() {
+        let computer = opened();
+        computer.desktop.start(0, None);
+        computer.mic.say(2);
+        computer.desktop.recording("stop").unwrap();
+        let phone = opened();
+
+        let qr = computer.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        let joined = phone.desktop.session.join(&qr, "Pixel").unwrap();
+        let end = link::carry(joined, &mut connect(&qr));
+
+        assert!(end.starts_with(r#"{"type":"synced""#), "{end}");
+        assert_eq!(computer.last("connection")["end"]["type"], "synced");
+        assert_eq!(computer.names(), ["Pixel"]);
+        assert_eq!(phone.names(), ["Ordinateur"]);
+        assert_eq!(phone.meetings().len(), 1, "the meeting of the computer did not reach the phone");
+        assert!(refused(&qr), "the computer still listens once the phone is linked");
+    }
+
+    #[test]
+    fn a_device_forgotten_leaves_the_list() {
+        let computer = opened();
+        let phone = opened();
+        let qr = computer.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        link::carry(phone.desktop.session.join(&qr, "Pixel").unwrap(), &mut connect(&qr));
+        let key = computer.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
+
+        assert_eq!(computer.desktop.apply(r#"{"type":"forgetDevice","key":"not a key"}"#), Err(Refusal::Invalid));
+        computer.desktop.apply(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap();
+        computer.desktop.settled();
+        assert!(computer.names().is_empty());
+    }
+
+    #[test]
+    fn the_qr_is_no_longer_listened_to_once_its_panel_closes() {
+        let computer = opened();
+        let qr = computer.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        computer.desktop.stop_inviting();
+        assert!(refused(&qr));
+    }
+
+    #[test]
+    fn a_new_qr_stops_the_listener_of_the_one_before() {
+        let computer = opened();
+        let before = computer.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        let after = computer.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        assert!(refused(&before));
+        assert!(!refused_now(&after));
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn refused_now(qr: &str) -> bool {
+        std::net::TcpStream::connect(Session::scanned(qr).unwrap()).is_err()
+    }
+
+    #[test]
+    fn closing_cuts_a_live_connection_and_frees_the_folder() {
+        let app = opened();
+        let qr = app.desktop.link.invite_on(LOOPBACK, "Ordinateur").unwrap();
+        // A stranger who connects and says nothing: its connection holds the session until its 30 seconds of quiet.
+        let _stranger = connect(&qr);
+        let Opened { _folder: folder, desktop, told, .. } = app;
+        let until = std::time::Instant::now() + WAITED;
+        while !desktop.link_live() {
+            assert!(std::time::Instant::now() < until, "the connection was never served");
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let started = std::time::Instant::now();
+        Desktop::close(Arc::new(desktop));
+        assert!(started.elapsed() < Duration::from_secs(5), "closing waited for the quiet of the connection");
+        assert!(open_on(folder.path()).is_ok(), "the connection still held the folder");
+        let ends: Vec<Value> =
+            told.lock().unwrap().iter().filter(|event| event["type"] == "connection").cloned().collect();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["end"], json!({"type": "cut", "opened": false}));
     }
 }

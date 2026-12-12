@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 11 décembre 2026, acceptée à la fusion de sa PR |
+| Modifiée | Le 12 décembre 2026 par T-150 (#384) : point 8, chaque fenêtre n'appelle que les commandes que sa capacité nomme |
 | Proposée par | Nathan |
 | Relue par | Amine pour l'ordinateur |
 | Tâche d'origine | US-74 (#369), epic E7 (#11) |
@@ -26,7 +27,7 @@ Sous Linux, il y a une difficulté. Ubuntu et Fedora ouvrent par défaut une ses
 | 5 | Ce qu'elle fait | Elle envoie `pause`, `resume` et `stop` par la commande `recording_command`, la même que la barre de la fenêtre principale. Un clic sur la durée ramène la fenêtre principale (`main_front`). Elle **n'ouvre jamais le cœur** : elle écoute l'événement `core`, et ne retient que `recorder` |
 | 6 | Le focus | Elle ne prend jamais le focus (`focusable: false`) : un clic sur Pause laisse le clavier à la visio |
 | 7 | Le déplacement | Sans cadre, elle se déplace par tout ce qui n'est pas un bouton, grâce à la commande `floating_drag`. Elle apparaît la première fois en bas à droite de l'écran de la fenêtre principale, là où une visio a le moins de boutons. Ensuite, elle revient là où l'utilisateur l'a laissée, jusqu'à la fermeture de l'app |
-| 8 | Ses droits | Une capacité à elle, `capabilities/floating.json`, qui lui permet seulement d'écouter les événements. Elle n'a aucun droit sur les fenêtres : ses trois gestes passent par les commandes de l'app |
+| 8 | Ses droits | Une capacité à elle, `capabilities/floating.json`, qui lui permet d'écouter les événements et d'appeler trois commandes de l'app : `recording_command`, `floating_drag` et `main_front`. Elle n'a aucun droit sur les fenêtres. `src-tauri/build.rs` liste les commandes de l'app, sans quoi Tauri les ouvre toutes à chaque fenêtre : elle ne peut ni ouvrir le cœur, ni lire une réunion, ni demander le QR du lien |
 | 9 | Linux sous Wayland | L'app entière passe par XWayland (`GDK_BACKEND=x11`). Ce réglage n'est posé que si la session est Wayland, que XWayland est là (`DISPLAY`) et que l'utilisateur n'a pas choisi lui-même un `GDK_BACKEND`. Pour revenir à Wayland : `GDK_BACKEND=wayland`, et la petite fenêtre ne reste alors plus au-dessus |
 | 10 | Fermeture | Fermer la fenêtre principale ferme aussi la petite fenêtre. Sinon, une fenêtre cachée garderait l'app ouverte sans rien pour la quitter, et le cœur ne serait pas fermé |
 

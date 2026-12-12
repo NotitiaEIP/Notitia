@@ -4,7 +4,7 @@ import { Player } from "./player";
 import { type Prefs, apply, load, save } from "./prefs";
 import { type Nav, type State, Store, initial, isRecording } from "./state";
 import { t } from "./strings";
-import type { Change, Info, OrganisationChange } from "./wire";
+import type { Change, Info, LinkedDevice, OrganisationChange } from "./wire";
 
 const HOUR = 3_600_000;
 
@@ -196,6 +196,24 @@ export class App {
   // its engines; a refusal of the call means the app is closing, and there is nothing to tell.
   async retryModel(): Promise<void> {
     await this.backend.retryModel().catch(() => undefined);
+  }
+
+  // ---- The devices
+
+  // The QR of the panel « Appareils ». Rejects with the code of the app, `offline` or `locked`, which the panel words.
+  invite(): Promise<string> {
+    return this.backend.invite(t.devices.thisComputer);
+  }
+
+  // The panel is gone: the computer stops listening. A refusal means the app is closing, and there is nothing to tell.
+  stopInviting(): void {
+    void this.backend.stopInviting().catch(() => undefined);
+  }
+
+  // For good, here and on every linked device after the next synchronisation: a forgotten device is refused everywhere.
+  async forgetDevice(device: LinkedDevice): Promise<void> {
+    const sure = await confirmation({ title: t.devices.forgetTitle(device.name), body: t.devices.forgetBody, confirm: t.devices.forget, danger: true });
+    if (sure) await this.change({ type: "forgetDevice", key: device.key });
   }
 
   // ---- The recorder

@@ -1555,6 +1555,23 @@ body.floating {
   gap: var(--space-m);
 }
 
+.device-list {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+}
+
 .qr-result {
   display: flex;
   flex-direction: column;
@@ -1573,12 +1590,6 @@ body.floating {
   display: block;
   width: 100%;
   height: auto;
-}
-
-.qr-code {
-  font-family: var(--mono);
-  font-size: 13px;
-  letter-spacing: 0.04em;
 }
 
 .notice-line {
