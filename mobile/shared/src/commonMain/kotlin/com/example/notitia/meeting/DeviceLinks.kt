@@ -37,7 +37,8 @@ enum class LinkProblem {
     // The computer's app is older: update it.
     OtherAppOutdated,
 
-    // The two were removed from each other, here or there: they cannot link again yet, a removal being for good.
+    // The computer removed this phone, and this phone, linked to others, does not know the computer: a stranger's word
+    // is not taken, so the two cannot link.
     Removed,
 
     // The computer does not know this phone: scan a new code.

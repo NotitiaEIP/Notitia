@@ -71,12 +71,24 @@ class RustLinkTest {
     // The two are linked: A shows a QR, B scans it and joins.
     private fun linked(): Pair<Device, Device> {
         val (computer, phone) = device("computer") to device("phone")
+        pair(computer, phone)
+        return computer to phone
+    }
+
+    private fun pair(computer: Device, phone: Device) {
         val qr = assertNotNull(computer.core.invite("Ordinateur", "192.168.1.20:4242"))
         assertEquals("192.168.1.20:4242", phone.core.scanned(qr))
         val ends = between(assertNotNull(phone.core.join(qr, "Téléphone")), assertNotNull(computer.core.answer()))
         assertTrue(ends.all { it is ConnectionEnd.Synced }, "$ends")
-        return computer to phone
     }
+
+    private fun Device.forget(key: String) {
+        assertEquals(null, core.apply(CoreJson.encodeToString(CoreRequest.serializer(), ForgetDevice(key))))
+    }
+
+    // The key of the one device each lists.
+    private fun keys(computer: Device, phone: Device) =
+        computer.devices.get().single().key to phone.devices.get().single().key
 
     @Test
     fun aDeviceThatScansTheQrIsLinkedAndEachOfThemListsTheOther() {
@@ -97,11 +109,34 @@ class RustLinkTest {
     @Test
     fun aDeviceForgottenIsRefusedAtTheFirstTurnWhenItCallsAgain() {
         val (computer, phone) = linked()
-        val key = computer.devices.get().single().key
-        assertEquals(null, computer.core.apply(CoreJson.encodeToString(CoreRequest.serializer(), ForgetDevice(key))))
+        computer.forget(computer.devices.get().single().key)
         assertEquals(emptyList(), computer.devices.get())
         val ends = between(assertNotNull(phone.core.dial(phone.devices.get().single().key)), assertNotNull(computer.core.answer()))
         assertEquals(ConnectionEnd.Refused(ConnectionEnd.Why.Forgotten), ends.first())
+    }
+
+    // A removal is for good, but a new QR links the two again in one scan, each key the other forgot renewed.
+    @Test
+    fun devicesRemovedFromEachOtherAreLinkedAgainByANewQrWithNewKeys() {
+        val (computer, phone) = linked()
+        val (phoneKey, computerKey) = keys(computer, phone)
+        computer.forget(phoneKey)
+        phone.forget(computerKey)
+        pair(computer, phone)
+        val (newPhoneKey, newComputerKey) = keys(computer, phone)
+        assertTrue(newPhoneKey != phoneKey && newComputerKey != computerKey, "both keys are renewed")
+        val ends = between(assertNotNull(phone.core.dial(newComputerKey)), assertNotNull(computer.core.answer()))
+        assertTrue(ends.all { it is ConnectionEnd.Synced }, "$ends")
+    }
+
+    @Test
+    fun aPhoneRemovedByTheComputerAloneIsLinkedAgainByANewQrAndTheComputerKeepsItsKey() {
+        val (computer, phone) = linked()
+        val (phoneKey, computerKey) = keys(computer, phone)
+        computer.forget(phoneKey)
+        pair(computer, phone)
+        assertEquals(computerKey, phone.devices.get().single().key)
+        assertTrue(computer.devices.get().single().key != phoneKey, "only the key forgotten is renewed")
     }
 
     @Test

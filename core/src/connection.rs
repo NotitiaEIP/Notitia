@@ -208,8 +208,8 @@ impl Connection {
                         turn.end = Some(Over::Refused { why });
                         self.leave();
                     }
-                    Some(End::Opened(channel)) => {
-                        let exchange = Box::new(Exchange::new(session.clone(), channel.peer(), self.opens));
+                    Some(End::Opened { channel, peer }) => {
+                        let exchange = Box::new(Exchange::new(session.clone(), peer, self.opens));
                         let wire =
                             Box::new(Wire { channel, incoming: Messages::default(), outgoing: Outgoing::default() });
                         self.stage = Stage::Exchange { wire, exchange };
