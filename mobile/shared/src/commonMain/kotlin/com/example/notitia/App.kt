@@ -237,6 +237,7 @@ fun App(
                                 theme = theme,
                                 onThemeChange = { theme = it },
                                 audioKeeping = notitia.audioKeeping,
+                                deviceLinks = notitia.deviceLinks,
                                 onBack = { settingsOpen = false },
                                 modifier = screenModifier,
                             )

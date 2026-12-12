@@ -47,7 +47,7 @@ interface NotitiaCore {
 }
 
 // One connection to another device, which lives on a thread of its own, one call at a time (docs/adr/0020-lien-entre-
-// appareils.md, rule 35). Bytes of the socket in, bytes to write out: the loop of an app is
+// appareils.md, rule 35). Bytes of the socket in, bytes to write out: the loop of an app, written once in carry, is
 //
 //     var turn = connection.receive(ByteArray(0))        // the first bytes of the one who opens, nothing for the other
 //     while (true) {

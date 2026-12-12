@@ -3,14 +3,18 @@ package com.example.notitia
 import com.example.notitia.ai.Engine
 import com.example.notitia.ai.OfferedModel
 import com.example.notitia.bridge.CoreAudioKeeping
+import com.example.notitia.bridge.CoreDeviceLinks
 import com.example.notitia.bridge.CoreMeetings
 import com.example.notitia.bridge.CoreRecording
 import com.example.notitia.bridge.CoreSession
 import com.example.notitia.bridge.ExitCause
+import com.example.notitia.bridge.LinkDialer
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.AudioKeeping
+import com.example.notitia.meeting.DeviceLinks
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.PreviewAudioKeeping
+import com.example.notitia.meeting.PreviewDeviceLinks
 import com.example.notitia.meeting.PreviewMeetings
 import com.example.notitia.meeting.PreviewRecording
 import com.example.notitia.meeting.Recording
@@ -54,6 +58,8 @@ class Notitia(
     // The model files the core runs itself, as this phone was given them, and how its last process ended.
     models: () -> List<OfferedModel> = { emptyList() },
     exited: () -> ExitCause? = { null },
+    // How this device reaches the user's others on the local network: null where it cannot yet.
+    linkDialer: LinkDialer? = null,
     val answerEngine: AnswerEngine = SampleAnswerEngine,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
     val clock: Clock = Clock.System,
@@ -76,6 +82,9 @@ class Notitia(
 
     // How long the audio stays, chosen by the user and kept by the core for every app.
     val audioKeeping: AudioKeeping = session?.let(::CoreAudioKeeping) ?: PreviewAudioKeeping()
+
+    // The devices linked to this one, and the linking of a new one, which outlives the screen it starts from.
+    val deviceLinks: DeviceLinks = session?.let { CoreDeviceLinks(it, linkDialer, scope) } ?: PreviewDeviceLinks()
 
     // The reminders follow the meetings: ticking, moving or removing an action moves its notification too. A new line
     // of a transcription changes no reminder, so it schedules nothing.

@@ -4,6 +4,7 @@ import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.Milliseconds
 import com.example.notitia.meeting.Placed
@@ -33,10 +34,6 @@ internal fun readEvent(event: String): CoreEvent? = try {
 } catch (_: IllegalArgumentException) {
     null
 }
-
-// A device the user linked to this one: its key says which to call.
-@Serializable
-internal data class LinkedDevice(val key: String, val device: String, val name: String)
 
 @Serializable
 internal data class EngineAbout(val name: String, val remote: Boolean)

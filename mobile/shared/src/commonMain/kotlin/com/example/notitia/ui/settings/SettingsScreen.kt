@@ -43,6 +43,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.example.notitia.meeting.AudioKeeping
+import com.example.notitia.meeting.DeviceLinks
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.ui.components.BackButton
 import com.example.notitia.ui.components.CardChevron
@@ -68,6 +69,7 @@ import notitia.shared.generated.resources.settings_announce
 import notitia.shared.generated.resources.settings_announce_detail
 import notitia.shared.generated.resources.settings_data
 import notitia.shared.generated.resources.settings_devices
+import notitia.shared.generated.resources.settings_devices_count
 import notitia.shared.generated.resources.settings_devices_none
 import notitia.shared.generated.resources.settings_keep_audio
 import notitia.shared.generated.resources.settings_language
@@ -85,6 +87,7 @@ import notitia.shared.generated.resources.settings_theme_system
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -92,27 +95,52 @@ fun SettingsRoute(
     theme: ThemeChoice,
     onThemeChange: (ThemeChoice) -> Unit,
     audioKeeping: AudioKeeping,
+    deviceLinks: DeviceLinks,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val keepAudio by audioKeeping.keepAudio.collectAsStateWithLifecycle()
-    var keepAudioOpen by rememberSaveable { mutableStateOf(false) }
+    val devices by deviceLinks.devices.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(SettingsPage.Settings) }
     // The settings find their scroll and their switches again when the deeper page goes, as under a stack.
     val pages = rememberSaveableStateHolder()
-    if (keepAudioOpen) {
-        KeepAudioScreen(
+    when (page) {
+        SettingsPage.KeepAudio -> KeepAudioScreen(
             chosen = keepAudio,
             keeping = audioKeeping,
-            onBack = { keepAudioOpen = false },
+            onBack = { page = SettingsPage.Settings },
             modifier = modifier,
         )
-    } else {
-        pages.SaveableStateProvider(SETTINGS_PAGE) {
+        SettingsPage.Devices -> {
+            val linking by deviceLinks.linking.collectAsStateWithLifecycle()
+            DevicesScreen(
+                devices = devices,
+                linking = linking,
+                canLink = deviceLinks.canLink,
+                onScan = { page = SettingsPage.Scan },
+                onForget = deviceLinks::forget,
+                onBack = {
+                    // A linking that ended was read; one under way shows again when the page comes back.
+                    deviceLinks.dismiss()
+                    page = SettingsPage.Settings
+                },
+                modifier = modifier,
+            )
+        }
+        SettingsPage.Scan -> ScanScreen(
+            onRead = deviceLinks::link,
+            onLinking = { page = SettingsPage.Devices },
+            onBack = { page = SettingsPage.Devices },
+            modifier = modifier,
+        )
+        SettingsPage.Settings -> pages.SaveableStateProvider(SETTINGS_PAGE) {
             SettingsScreen(
                 theme = theme,
                 onThemeChange = onThemeChange,
                 keepAudio = keepAudio,
-                onKeepAudio = { keepAudioOpen = true },
+                onKeepAudio = { page = SettingsPage.KeepAudio },
+                devices = devices.size,
+                onDevices = { page = SettingsPage.Devices },
                 onBack = onBack,
                 modifier = modifier,
             )
@@ -120,16 +148,21 @@ fun SettingsRoute(
     }
 }
 
+// Two levels under the settings at most: a page, and the camera of « Mes appareils ».
+private enum class SettingsPage { Settings, KeepAudio, Devices, Scan }
+
 private const val SETTINGS_PAGE = "settings"
 
-// The theme and how long the audio stays work; only the second is kept across launches, by the core. The other
-// settings come with their own issue (announce US-15, lock US-83, devices US-102).
+// The theme, how long the audio stays and the devices work; the theme alone is not kept across launches. The other
+// settings come with their own issue (announce US-15, lock US-83).
 @Composable
 fun SettingsScreen(
     theme: ThemeChoice,
     onThemeChange: (ThemeChoice) -> Unit,
     keepAudio: KeepAudio?,
     onKeepAudio: () -> Unit,
+    devices: Int,
+    onDevices: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -168,7 +201,12 @@ fun SettingsScreen(
             RowDivider()
             LinkRow(
                 label = stringResource(Res.string.settings_devices),
-                value = stringResource(Res.string.settings_devices_none),
+                value = if (devices == 0) {
+                    stringResource(Res.string.settings_devices_none)
+                } else {
+                    pluralStringResource(Res.plurals.settings_devices_count, devices, devices)
+                },
+                onClick = onDevices,
             )
         }
 
@@ -279,7 +317,7 @@ internal fun SettingsGroup(
 // A sentence read without a touch, as Android's settings end theirs with ⓘ: a bubble behind an icon would hide it.
 // The icon keeps to the first line when the text wraps.
 @Composable
-private fun SettingsNote(icon: DrawableResource, text: String, tint: Color, modifier: Modifier = Modifier) {
+internal fun SettingsNote(icon: DrawableResource, text: String, tint: Color, modifier: Modifier = Modifier) {
     val style = NotitiaTheme.typography.caption
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.s)) {
         Box(
@@ -324,7 +362,7 @@ private fun SwitchRow(label: String, detail: String, checked: Boolean, onChecked
 // The value sits at the end while it fits beside the label, and under it otherwise, as in the value cells of iOS:
 // « Jusqu’à la transcription » never fits beside « Conserver l’audio » on a phone.
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     label: String,
     modifier: Modifier = Modifier,
     detail: String? = null,
@@ -437,6 +475,8 @@ private fun SettingsScreenPreview() = NotitiaTheme {
         onThemeChange = {},
         keepAudio = KeepAudio.Month,
         onKeepAudio = {},
+        devices = 1,
+        onDevices = {},
         onBack = {},
         modifier = Modifier.background(NotitiaTheme.colors.background),
     )

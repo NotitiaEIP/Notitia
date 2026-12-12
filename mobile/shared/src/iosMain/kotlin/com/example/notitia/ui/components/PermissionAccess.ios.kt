@@ -76,5 +76,17 @@ private object IosMicrophoneAccess : PermissionAccess {
     }
 }
 
+// The iPhone links nothing yet (T-128): nothing to ask for, and nothing allowed.
+@Composable
+actual fun rememberLinkAccess(): PermissionAccess = IosLinkAccess
+
+private object IosLinkAccess : PermissionAccess {
+    override val granted = false
+
+    override fun request(onResult: (granted: Boolean) -> Unit) = onResult(false)
+
+    override fun openSettings() = Unit
+}
+
 // UserNotifications answers on a queue of its own; Compose state is changed on the main thread.
 private fun onMain(block: () -> Unit) = dispatch_async(dispatch_get_main_queue(), block)
