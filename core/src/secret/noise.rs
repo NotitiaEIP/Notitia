@@ -255,9 +255,9 @@ impl Handshake {
     }
 
     pub fn channel(self) -> Result<Channel, SecretError> {
-        let peer = self.peer().ok_or(SecretError::Forged)?;
+        self.peer().ok_or(SecretError::Forged)?;
         let state = self.state.into_transport_mode().map_err(failed)?;
-        Ok(Channel { state, closed: false, peer })
+        Ok(Channel { state, closed: false })
     }
 }
 
@@ -266,14 +266,9 @@ impl Handshake {
 pub(crate) struct Channel {
     state: TransportState,
     closed: bool,
-    peer: PublicKey,
 }
 
 impl Channel {
-    pub fn peer(&self) -> PublicKey {
-        self.peer
-    }
-
     // A frame holds `CLEAR_BYTES` at most: the layer that frames the stream cuts what is longer.
     pub fn seal(&mut self, clear: &[u8]) -> Result<Vec<u8>, SecretError> {
         if self.closed || clear.len() > CLEAR_BYTES {
@@ -333,6 +328,7 @@ mod tests {
         first.read(&two)?;
         let three = first.write(b"opening")?;
         assert_eq!(second.read(&three)?.as_slice(), b"opening");
+        assert_eq!((first.peer(), second.peer()), (Some(answers.public()), Some(opens.public())));
         Ok((first.channel()?, second.channel()?))
     }
 
@@ -379,7 +375,6 @@ mod tests {
         let (opens, answers, shared) = (identity(1), identity(2), secret(3));
         for (mode, answers_with) in [(Mode::Linked, Mode::Linked), (Mode::Pairing(&shared), Mode::Pairing(&shared))] {
             let (mut first, mut second) = open(&opens, &answers, mode, answers_with).unwrap();
-            assert_eq!((first.peer(), second.peer()), (answers.public(), opens.public()));
             let sealed = first.seal(b"made up for the tests").unwrap();
             assert_eq!(second.open(&sealed).unwrap().as_slice(), b"made up for the tests");
             let back = second.seal(b"").unwrap();

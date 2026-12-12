@@ -49,7 +49,7 @@
     <string name="link_expired">Ce code a expiré. Affichez-en un nouveau sur l’ordinateur.</string>
     <string name="link_this_app_outdated">L’ordinateur a une version plus récente de Notitia&#160;: mettez à jour l’app de ce téléphone.</string>
     <string name="link_other_app_outdated">L’ordinateur a une version plus ancienne de Notitia&#160;: mettez-la à jour.</string>
-    <string name="link_removed">Cet ordinateur a été retiré de vos appareils, ou ce téléphone des siens&#160;: ils ne peuvent pas encore se relier.</string>
+    <string name="link_removed">Cet ordinateur a retiré ce téléphone de ses appareils, et ce téléphone ne le connaît pas&#160;: ils ne peuvent pas se relier.</string>
     <string name="link_not_recognised">L’ordinateur ne reconnaît pas ce code. Affichez-en un nouveau et scannez-le.</string>
     <string name="link_locked">Le lien n’est pas possible pour l’instant sur l’un des deux appareils.</string>
     <string name="link_cut">La connexion a été coupée avant la fin. Rapprochez les appareils du Wi-Fi et réessayez.</string>

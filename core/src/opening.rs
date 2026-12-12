@@ -17,8 +17,10 @@ use crate::secret::noise::{Channel, Handshake, Identity, Mode, PublicKey, Secret
 //   0 opens → answers  the header, in clear: its mark, its version and its mode
 //   1 opens → answers  Noise, `e, es`: the key the one who opens aimed at is the answerer's, or it ends here
 //   2 answers → opens  Noise, `e, ee`
-//   3 opens → answers  Noise, `s, se` and, for a pairing, the secret of the QR: its key, then its card
-//   4 answers → opens  the first frame of the channel: the verdict, and for a pairing the card of the answerer
+//   3 opens → answers  Noise, `s, se` and, for a pairing, the secret of the QR: its key, then its card, with what a
+//                      removal asks of the pairing
+//   4 answers → opens  the first frame of the channel: the verdict, and for a pairing the card of the answerer, with
+//                      the keys a removal renewed
 // What is said before the first message is the prologue of Noise: a header changed on the way fails the handshake.
 
 const MARK: &[u8; 7] = b"NTTLINK";
@@ -40,7 +42,7 @@ pub enum Refused {
     Newer,
     // It speaks an older one.
     Older,
-    // A device the user forgot, or this one forgotten by the other: both keep their new pairing for a new key.
+    // A device the user forgot, or this one forgotten by the other: a new pairing links it again by a new key.
     Forgotten,
     // The other does not know this device, or this one the other.
     Unknown,
@@ -55,8 +57,9 @@ pub enum Refused {
 }
 
 pub(crate) enum End {
-    // Both sides proved their key: the channel goes on from here.
-    Opened(Channel),
+    // Both sides proved their key: the channel goes on from here, with the key the other device is linked by, which a
+    // pairing after a removal renews after the handshake.
+    Opened { channel: Channel, peer: PublicKey },
     Refused(Refused),
 }
 
@@ -123,6 +126,39 @@ struct Verdict {
     // Of the answerer, for a pairing that was accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     card: Option<Card>,
+    // The new key of the answerer, linked in place of the key of the QR, which the one who scans asked it to renew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<PublicKey>,
+    // The one who scans is linked by its spare key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    spare: bool,
+}
+
+// What the one who scans says of itself in the third message of a pairing: its card, and what a removal asks of the
+// pairing (rule 22). Without the two, the bytes of a card alone.
+#[derive(Serialize, Deserialize)]
+struct Joining {
+    #[serde(flatten)]
+    card: Card,
+    // The key of the QR is forgotten by the one who scans: the one who answers is linked by a new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    renew: bool,
+    // A key to link the one who scans by, should its own be forgotten by the one who answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spare: Option<PublicKey>,
+}
+
+// A pairing as the one who scans asks it, kept until the verdict: the spare key is written only if it is taken.
+struct Asking {
+    card: Card,
+    renew: bool,
+    spare: Option<Identity>,
+}
+
+impl Asking {
+    fn joining(&self) -> Joining {
+        Joining { card: self.card.clone(), renew: self.renew, spare: self.spare.as_ref().map(Identity::public) }
+    }
 }
 
 impl Said {
@@ -150,19 +186,20 @@ impl Said {
 
 impl Verdict {
     fn of(verdict: Said) -> Self {
-        Self { verdict, card: None }
+        Self { verdict, card: None, key: None, spare: false }
     }
 }
 
 enum State {
     // Answering: the header is next.
     Header,
-    // The first message, in the mode the header said: with the secret of the QR for a pairing.
-    One { handshake: Handshake, secret: Option<Secret> },
-    Three { handshake: Handshake, secret: Option<Secret> },
+    // The first message, in the mode the header said: with the secret of the QR for a pairing, and the key this device
+    // answers with.
+    One { handshake: Handshake, secret: Option<Secret>, own: PublicKey },
+    Three { handshake: Handshake, secret: Option<Secret>, own: PublicKey },
     // Opening: the second message is next, then the first frame.
-    Two { handshake: Handshake, to: Aim, card: Option<Card> },
-    Verdict { channel: Channel, to: Aim, pairing: bool },
+    Two { handshake: Handshake, to: Aim, asking: Option<Asking> },
+    Verdict { channel: Channel, to: Aim, asking: Option<Asking> },
     Over,
 }
 
@@ -226,18 +263,18 @@ impl Opening {
         Self::open(library, &identity, key, Mode::Linked, None)
     }
 
-    // To the device of a QR just scanned, as `name`. A key forgotten here is refused here.
+    // To the device of a QR just scanned, as `name`. Removed from each other, here or there, the two are linked again
+    // by new keys: this device asks for the other's to be renewed if it forgot it, and offers a spare of its own in case
+    // the other forgot this one's, to a device whose word it heeds.
     pub fn join(library: &Arc<Library>, scanned: &Scanned, name: &str) -> Result<(Self, Vec<Vec<u8>>), Refused> {
-        // Before the key is renewed: nothing is drawn for a pairing that cannot happen.
-        if library.standing(&scanned.key) == Standing::Forgotten {
-            return Err(Refused::Forgotten);
-        }
         let identity = library.pairing_identity().ok_or(Refused::Locked)?;
         if scanned.key == identity.public() {
             return Err(Refused::Broken);
         }
-        let card = Card::new(library.device(), name);
-        Self::open(library, &identity, scanned.key, Mode::Pairing(&scanned.secret), Some(card))
+        let renew = library.standing(&scanned.key) == Standing::Forgotten;
+        let spare = if library.heeds(&scanned.key) { Some(Identity::draw().map_err(said)?) } else { None };
+        let asking = Asking { card: Card::new(library.device(), name), renew, spare };
+        Self::open(library, &identity, scanned.key, Mode::Pairing(&scanned.secret), Some(asking))
     }
 
     fn open(
@@ -245,13 +282,13 @@ impl Opening {
         identity: &Identity,
         key: PublicKey,
         mode: Mode,
-        card: Option<Card>,
+        asking: Option<Asking>,
     ) -> Result<(Self, Vec<Vec<u8>>), Refused> {
-        let header = header(if card.is_some() { PAIRING } else { LINKED });
+        let header = header(if asking.is_some() { PAIRING } else { LINKED });
         let mut handshake = Handshake::initiate(identity, &key, mode, &header).map_err(said)?;
         let one = handshake.write(b"").map_err(said)?;
         let to = Aim { key, own: identity.public() };
-        let state = State::Two { handshake, to, card };
+        let state = State::Two { handshake, to, asking };
         Ok((Self { library: library.clone(), state }, vec![header.to_vec(), one]))
     }
 
@@ -275,14 +312,14 @@ impl Opening {
     fn advance(&self, state: State, message: &[u8]) -> Result<Moved, Refused> {
         match state {
             State::Header => self.header(message),
-            State::One { mut handshake, secret } => {
+            State::One { mut handshake, secret, own } => {
                 nothing(handshake.read(message).map_err(said)?)?;
                 let two = handshake.write(b"").map_err(said)?;
-                Ok(Moved::On(Box::new(State::Three { handshake, secret }), vec![two]))
+                Ok(Moved::On(Box::new(State::Three { handshake, secret, own }), vec![two]))
             }
-            State::Three { handshake, secret } => self.three(handshake, secret, message),
-            State::Two { handshake, to, card } => self.two(handshake, to, card, message),
-            State::Verdict { channel, to, pairing } => self.verdict(channel, &to, pairing, message),
+            State::Three { handshake, secret, own } => self.three(handshake, secret, own, message),
+            State::Two { handshake, to, asking } => self.two(handshake, to, asking, message),
+            State::Verdict { channel, to, asking } => self.verdict(channel, &to, asking, message),
             State::Over => Ok(Moved::On(Box::new(State::Over), Vec::new())),
         }
     }
@@ -306,19 +343,26 @@ impl Opening {
         };
         let mode = secret.as_ref().map_or(Mode::Linked, Mode::Pairing);
         let handshake = Handshake::respond(&identity, mode, message).map_err(said)?;
-        Ok(Moved::On(Box::new(State::One { handshake, secret }), Vec::new()))
+        Ok(Moved::On(Box::new(State::One { handshake, secret, own: identity.public() }), Vec::new()))
     }
 
     // The key of the one who opens, and its secret if it was a pairing, are proven: now it is told what it is to
     // this device. For a pairing, the QR is used up in one move, so that of two devices that scanned the same one only
     // one is linked.
-    fn three(&self, mut handshake: Handshake, secret: Option<Secret>, message: &[u8]) -> Result<Moved, Refused> {
+    fn three(
+        &self,
+        mut handshake: Handshake,
+        secret: Option<Secret>,
+        own: PublicKey,
+        message: &[u8],
+    ) -> Result<Moved, Refused> {
         let payload = handshake.read(message).map_err(said)?;
         let peer = handshake.peer().ok_or(Refused::Broken)?;
-        let card = match secret {
+        let joining = match secret {
             Some(_) => {
-                let card = serde_json::from_slice::<Card>(&payload).ok().filter(Card::is_sound);
-                Some(card.ok_or(Refused::Broken)?)
+                let joining =
+                    serde_json::from_slice::<Joining>(&payload).ok().filter(|joining| joining.card.is_sound());
+                Some(joining.ok_or(Refused::Broken)?)
             }
             None => {
                 nothing(payload)?;
@@ -326,31 +370,53 @@ impl Opening {
             }
         };
         let mut channel = handshake.channel().map_err(said)?;
-        let verdict = match (secret, card) {
-            (Some(secret), Some(card)) => self.pair(&secret, peer, &card)?,
-            _ => Verdict::of(Said::of(self.library.standing(&peer))?),
+        let (verdict, peer) = match (secret, joining) {
+            (Some(secret), Some(joining)) => self.pair(&secret, peer, own, &joining)?,
+            _ => (Verdict::of(Said::of(self.library.standing(&peer))?), peer),
         };
         let refused = verdict.verdict.refused();
         let sealed = channel.seal(&serde_json::to_vec(&verdict).map_err(|_| Refused::Broken)?).map_err(said)?;
-        Ok(Moved::Over(vec![sealed], refused.map_or(End::Opened(channel), End::Refused)))
+        Ok(Moved::Over(vec![sealed], refused.map_or(End::Opened { channel, peer }, End::Refused)))
     }
 
-    // Taking the QR, then linking, never at once: the locks of the link are not held together.
-    fn pair(&self, secret: &Secret, peer: PublicKey, card: &Card) -> Result<Verdict, Refused> {
-        // Before the QR is used up: a link that cannot be read burns none, and a key forgotten here scans it again
-        // with a new one.
-        if Said::of(self.library.standing(&peer))? == Said::Forgotten {
-            return Ok(Verdict::of(Said::Forgotten));
-        }
-        let Some(name) = self.library.take_invitation(secret) else { return Ok(Verdict::of(Said::Expired)) };
-        match self.library.link_device(peer, card) {
-            Some(Linking::Forgotten) => Ok(Verdict::of(Said::Forgotten)),
-            Some(_) => Ok(Verdict { verdict: Said::Linked, card: Some(Card::new(self.library.device(), &name)) }),
-            None => Err(Refused::Locked),
-        }
+    // Taking the QR, then linking, never at once: the locks of the link are not held together. After a removal, the one
+    // who scans is linked by its spare key if its own is forgotten here, and this device renews its own if the one who
+    // scans forgot it. The verdict, and the key the other is linked by.
+    fn pair(
+        &self,
+        secret: &Secret,
+        peer: PublicKey,
+        own: PublicKey,
+        joining: &Joining,
+    ) -> Result<(Verdict, PublicKey), Refused> {
+        // Before the QR is used up: a link that cannot be read burns none, and a key forgotten here, with no spare,
+        // changes nothing.
+        let linked = match Said::of(self.library.standing(&peer))? {
+            Said::Forgotten => match joining.spare {
+                Some(spare) if spare != own && self.library.standing(&spare) != Standing::Forgotten => spare,
+                _ => return Ok((Verdict::of(Said::Forgotten), peer)),
+            },
+            _ => peer,
+        };
+        let Some(name) = self.library.take_invitation(secret) else { return Ok((Verdict::of(Said::Expired), peer)) };
+        // Only the one that took the QR renews anything: of two that scanned it, the other changes nothing.
+        let key = if joining.renew {
+            Some(self.library.renewed_identity(own).ok_or(Refused::Locked)?.public())
+        } else {
+            None
+        };
+        let verdict = match self.library.link_device(linked, &joining.card) {
+            Some(Linking::Forgotten) => Verdict::of(Said::Forgotten),
+            Some(_) => {
+                let card = Some(Card::new(self.library.device(), &name));
+                Verdict { verdict: Said::Linked, card, key, spare: linked != peer }
+            }
+            None => return Err(Refused::Locked),
+        };
+        Ok((verdict, linked))
     }
 
-    fn two(&self, mut handshake: Handshake, to: Aim, card: Option<Card>, message: &[u8]) -> Result<Moved, Refused> {
+    fn two(&self, mut handshake: Handshake, to: Aim, asking: Option<Asking>, message: &[u8]) -> Result<Moved, Refused> {
         // An answerer that does not speak this version says so, in clear, in place of the second message. A real
         // second message starts with a key drawn at random: it starts with the mark once in 2^56, and is refused then.
         if let Some(version) = version_of(message) {
@@ -361,32 +427,53 @@ impl Opening {
             });
         }
         nothing(handshake.read(message).map_err(said)?)?;
-        let payload = card.as_ref().map(|card| serde_json::to_vec(card).map_err(|_| Refused::Broken)).transpose()?;
+        let joining = asking.as_ref().map(Asking::joining);
+        let payload = joining.map(|joining| serde_json::to_vec(&joining).map_err(|_| Refused::Broken)).transpose()?;
         let three = handshake.write(payload.as_deref().unwrap_or_default()).map_err(said)?;
         let channel = handshake.channel().map_err(said)?;
-        let pairing = card.is_some();
-        Ok(Moved::On(Box::new(State::Verdict { channel, to, pairing }), vec![three]))
+        Ok(Moved::On(Box::new(State::Verdict { channel, to, asking }), vec![three]))
     }
 
-    fn verdict(&self, mut channel: Channel, to: &Aim, pairing: bool, message: &[u8]) -> Result<Moved, Refused> {
+    fn verdict(
+        &self,
+        mut channel: Channel,
+        to: &Aim,
+        asking: Option<Asking>,
+        message: &[u8],
+    ) -> Result<Moved, Refused> {
         let frame = channel.open(message).map_err(said)?;
-        let Verdict { verdict, card } = serde_json::from_slice(&frame).map_err(|_| Refused::Broken)?;
+        let Verdict { verdict, card, key, spare } = serde_json::from_slice(&frame).map_err(|_| Refused::Broken)?;
+        let renew = asking.as_ref().is_some_and(|asking| asking.renew);
+        // What this device did not ask for, it does not take.
+        if key.is_some() && !renew || spare && asking.as_ref().is_none_or(|asking| asking.spare.is_none()) {
+            return Err(Refused::Broken);
+        }
         match verdict {
             Said::Linked => {
-                if pairing {
-                    let card = card.filter(Card::is_sound).ok_or(Refused::Broken)?;
-                    match self.library.link_device(to.key, &card) {
-                        Some(Linking::Forgotten) => return Err(Refused::Forgotten),
-                        Some(_) => {}
-                        None => return Err(Refused::Locked),
-                    }
+                let Some(asking) = asking else {
+                    return Ok(Moved::Over(Vec::new(), End::Opened { channel, peer: to.key }));
+                };
+                let card = card.filter(Card::is_sound).ok_or(Refused::Broken)?;
+                // An answerer that knows no renewal linked this device, and kept the key it showed, forgotten here.
+                if renew && key.is_none() {
+                    return Err(Refused::Older);
                 }
-                Ok(Moved::Over(Vec::new(), End::Opened(channel)))
+                if let Some(spare) = asking.spare.filter(|_| spare)
+                    && !self.library.adopt(to.own, spare)
+                {
+                    return Err(Refused::Locked);
+                }
+                let peer = key.unwrap_or(to.key);
+                match self.library.link_device(peer, &card) {
+                    Some(Linking::Forgotten) => Err(Refused::Forgotten),
+                    Some(_) => Ok(Moved::Over(Vec::new(), End::Opened { channel, peer })),
+                    None => Err(Refused::Locked),
+                }
             }
-            // The key of this device is forgotten, if a device it is linked to says so: the next pairing draws a new one,
-            // and the same QR serves.
+            // The key of this device is forgotten, if a device whose word it heeds says so: the next pairing draws a new
+            // one, and the same QR serves.
             Said::Forgotten => {
-                if self.library.standing(&to.key) == Standing::Linked {
+                if self.library.heeds(&to.key) {
                     self.library.forget(to.own);
                 }
                 Err(Refused::Forgotten)
@@ -476,13 +563,13 @@ mod tests {
 
     impl End {
         fn opened(&self) -> bool {
-            matches!(self, End::Opened(_))
+            matches!(self, End::Opened { .. })
         }
 
         fn refused(&self) -> Option<Refused> {
             match self {
                 End::Refused(refused) => Some(*refused),
-                End::Opened(_) => None,
+                End::Opened { .. } => None,
             }
         }
     }
@@ -549,11 +636,14 @@ mod tests {
         assert_eq!((scanned.key(), scanned.address()), (computer.key(), ADDRESS));
         assert_eq!(phone.library.standing(&computer.key()), Standing::Unknown);
         let ends = run(&phone, "Pixel 7", &scanned, &computer, |_, _| {});
-        let (Some(End::Opened(mut from_phone)), Some(End::Opened(mut from_computer))) = (ends.opens, ends.answers)
+        let (
+            Some(End::Opened { channel: mut from_phone, peer: to_computer }),
+            Some(End::Opened { channel: mut from_computer, peer: to_phone }),
+        ) = (ends.opens, ends.answers)
         else {
             panic!("both sides open");
         };
-        assert_eq!((from_phone.peer(), from_computer.peer()), (computer.key(), phone.key()));
+        assert_eq!((to_computer, to_phone), (computer.key(), phone.key()));
         let sealed = from_phone.seal(b"made up for the tests").unwrap();
         assert_eq!(from_computer.open(&sealed).unwrap().as_slice(), b"made up for the tests");
         let back = from_computer.seal(b"and back").unwrap();
@@ -572,7 +662,8 @@ mod tests {
         let (phone, computer) = (Phone::new(1), Phone::new(2));
         phone.pair("Pixel 7", &computer, "Bureau");
         let ends = dial(&phone, &computer, |_, _| {});
-        let (Some(End::Opened(mut from_phone)), Some(End::Opened(mut from_computer))) = (ends.opens, ends.answers)
+        let (Some(End::Opened { channel: mut from_phone, .. }), Some(End::Opened { channel: mut from_computer, .. })) =
+            (ends.opens, ends.answers)
         else {
             panic!("both sides open");
         };
@@ -620,33 +711,119 @@ mod tests {
         let key = phone.key();
         phone.library.forget(computer.key());
         assert_eq!(Opening::dial(&phone.library, computer.key()).err(), Some(Refused::Forgotten));
-        let scanned = computer.invitation("Bureau");
-        assert_eq!(
-            Opening::join(&phone.library, &scanned, "x").err(),
-            Some(Refused::Forgotten),
-            "its key is forgotten there"
-        );
         assert_eq!(key, phone.key(), "the key stays until a pairing renews it");
     }
 
+    // `phone` and `computer` linked by the keys they hold now, each refusing every key of `old` for good, and still
+    // after they sent each other "My devices".
+    fn relinked(phone: &Phone, computer: &Phone, old: &[PublicKey]) {
+        for _ in 0..2 {
+            assert_eq!(phone.library.standing(&computer.key()), Standing::Linked);
+            assert_eq!(computer.library.standing(&phone.key()), Standing::Linked);
+            for key in old {
+                let both = (phone.library.standing(key), computer.library.standing(key));
+                assert_eq!(both, (Standing::Forgotten, Standing::Forgotten), "an old key is refused on both");
+            }
+            assert!(dial(phone, computer, |_, _| {}).opens.is_some_and(|end| end.opened()));
+            assert!(dial(computer, phone, |_, _| {}).opens.is_some_and(|end| end.opened()));
+            sync(phone, computer);
+            sync(computer, phone);
+        }
+    }
+
+    // What the phone asks of the pairing it opens with the QR of `computer`.
+    fn asked(phone: &Phone, computer: &Phone) -> (bool, bool) {
+        let (opens, _) = Opening::join(&phone.library, &computer.invitation("Bureau"), "Pixel 7").unwrap();
+        let State::Two { asking: Some(asking), .. } = &opens.state else { panic!("a pairing is under way") };
+        (asking.renew, asking.spare.is_some())
+    }
+
     #[test]
-    fn a_device_forgotten_pairs_again_with_a_new_key_by_the_same_qr() {
+    fn devices_removed_from_each_other_are_linked_again_by_one_scan_with_new_keys() {
+        let (phone, computer) = (Phone::new(1), Phone::new(2));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        let old = [phone.key(), computer.key()];
+        assert!(phone.library.forget_linked(old[1]) && computer.library.forget_linked(old[0]));
+        assert_eq!(asked(&phone, &computer), (true, true));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        let new = [phone.key(), computer.key()];
+        assert!(new.iter().all(|key| !old.contains(key)), "both keys were forgotten, both are renewed");
+        relinked(&phone, &computer, &old);
+        // Each new key was written before the other linked it: a launch reads it back.
+        let (phone, computer) = (phone.relaunched(), computer.relaunched());
+        assert_eq!([phone.key(), computer.key()], new);
+        relinked(&phone, &computer, &old);
+    }
+
+    // Only the key the other forgot is renewed: a key renewed for nothing would lose the links it has with the others.
+    #[test]
+    fn a_device_that_removed_the_other_links_it_again_by_one_scan_and_keeps_its_key() {
+        let (phone, computer) = (Phone::new(1), Phone::new(2));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        let (kept, old) = (phone.key(), computer.key());
+        assert!(phone.library.forget_linked(old));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        assert_eq!(phone.key(), kept);
+        assert_ne!(computer.key(), old, "the computer learns from the phone that its key is forgotten");
+        relinked(&phone, &computer, &[old]);
+    }
+
+    #[test]
+    fn a_device_removed_by_the_other_is_linked_again_by_one_scan_with_its_spare_key() {
+        let (phone, computer) = (Phone::new(1), Phone::new(2));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        let (old, kept) = (phone.key(), computer.key());
+        assert!(computer.library.forget_linked(old));
+        assert_eq!(asked(&phone, &computer), (false, true));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        assert_ne!(phone.key(), old);
+        assert_eq!(computer.key(), kept);
+        relinked(&phone, &computer, &[old]);
+    }
+
+    // The phone lost "My devices", and the computer forgot it since: the phone knows nobody, so it has no link to lose,
+    // and it heeds the computer it does not know.
+    #[test]
+    fn a_device_that_lost_its_devices_and_was_removed_is_linked_again_by_one_scan() {
         let (phone, computer) = (Phone::new(1), Phone::new(2));
         phone.pair("Pixel 7", &computer, "Bureau");
         let old = phone.key();
-        assert!(computer.library.forget(old));
-        // The QR was shown before the verdict was known: the pairing is refused, the QR is not used up.
-        let scanned = computer.invitation("Bureau");
-        let refused_pairing = run(&phone, "Pixel 7", &scanned, &computer, |_, _| {});
-        assert_eq!(refused(&refused_pairing.opens), Some(Refused::Forgotten));
-        assert_eq!(refused(&refused_pairing.answers), Some(Refused::Forgotten));
-        assert!(computer.library.invitation().is_some(), "a refusal does not use the QR up");
-        // The same QR, scanned again: the phone draws a new key, which the computer does not know.
-        let again = run(&phone, "Pixel 7", &scanned, &computer, |_, _| {});
-        assert!(again.opens.is_some_and(|end| end.opened()) && again.answers.is_some_and(|end| end.opened()));
+        assert!(computer.library.forget_linked(old));
+        std::fs::write(phone.folder.path().join("devices"), b"damaged, and no seal at all").unwrap();
+        let phone = phone.relaunched();
+        assert_eq!(phone.library.standing(&computer.key()), Standing::Unknown);
+        phone.pair("Pixel 7", &computer, "Bureau");
         assert_ne!(phone.key(), old);
-        assert_eq!(computer.library.standing(&phone.key()), Standing::Linked);
-        assert_eq!(computer.library.standing(&old), Standing::Forgotten, "the old key stays refused");
+        relinked(&phone, &computer, &[old]);
+    }
+
+    // A device linked to no other loses nothing by a new key: any QR may give it one, a stranger's too.
+    #[test]
+    fn a_device_linked_to_no_other_heeds_any_device_it_pairs_with() {
+        let (phone, stranger) = (Phone::new(1), Phone::new(3));
+        let old = phone.key();
+        assert!(stranger.library.forget(old));
+        phone.pair("Pixel 7", &stranger, "Inconnu");
+        assert_ne!(phone.key(), old);
+        relinked(&phone, &stranger, &[old]);
+    }
+
+    // C renews the key P forgot: T, which knew C by it, learns the new one from any device that holds it.
+    #[test]
+    fn a_device_that_knew_the_old_key_learns_the_new_one_with_my_devices() {
+        let (p, c, t) = (Phone::new(1), Phone::new(2), Phone::new(3));
+        p.pair("Pixel", &c, "Bureau");
+        t.pair("Tablette", &c, "Bureau");
+        let old = c.key();
+        assert!(p.library.forget_linked(old));
+        p.pair("Pixel", &c, "Bureau");
+        // C no longer holds the key T aims at, and answers nothing.
+        let (opens, first) = Opening::dial(&t.library, old).unwrap();
+        let lost = carry(opens, first, Opening::answer(&c.library), |_, _| {});
+        assert!(lost.opens.is_none() && refused(&lost.answers) == Some(Refused::Broken));
+        sync(&p, &t);
+        assert_eq!(t.library.standing(&old), Standing::Forgotten);
+        assert!(dial(&t, &c, |_, _| {}).opens.is_some_and(|end| end.opened()));
     }
 
     // Only a device that is linked speaks for "My devices": a stranger's QR that says the key of this device is
@@ -656,6 +833,7 @@ mod tests {
         let (phone, computer, stranger) = (Phone::new(1), Phone::new(2), Phone::new(3));
         phone.pair("Pixel 7", &computer, "Bureau");
         assert!(stranger.library.forget(phone.key()));
+        assert_eq!(asked(&phone, &stranger), (false, false), "nothing is renewed for a stranger");
         let scanned = stranger.invitation("Inconnu");
         let ends = run(&phone, "Pixel 7", &scanned, &stranger, |_, _| {});
         assert_eq!(refused(&ends.opens), Some(Refused::Forgotten), "it is told, and it stops there");
@@ -692,34 +870,48 @@ mod tests {
         assert_eq!(computer.library.standing(&tablet.key()), Standing::Unknown);
     }
 
-    // Two connections each hold the QR when the third message of each arrives: one of them uses it up.
+    // Two connections each hold the QR when the third message of each arrives: one of them uses it up, and only that
+    // one renews anything, after a removal too.
     #[test]
     fn two_devices_that_scanned_the_same_qr_are_not_both_linked() {
-        let (phone, tablet, computer) = (Phone::new(1), Phone::new(2), Phone::new(3));
-        let scanned = computer.invitation("Bureau");
-        let mut halves = Vec::new();
-        for (phone, name) in [(&phone, "Pixel 7"), (&tablet, "Tablette")] {
-            let (mut opens, first) = Opening::join(&phone.library, &scanned, name).unwrap();
-            let mut answers = Opening::answer(&computer.library);
-            let one: Vec<Vec<u8>> = first.iter().flat_map(|message| answers.receive(message).send).collect();
-            let three = opens.receive(&one[0]).send;
-            halves.push((opens, answers, three));
+        for removed in [false, true] {
+            let (phone, tablet, computer) = (Phone::new(1), Phone::new(2), Phone::new(3));
+            if removed {
+                for (phone, name) in [(&phone, "Pixel 7"), (&tablet, "Tablette")] {
+                    phone.pair(name, &computer, "Bureau");
+                    assert!(phone.library.forget_linked(computer.key()) && computer.library.forget_linked(phone.key()));
+                }
+            }
+            let old = [phone.key(), tablet.key(), computer.key()];
+            let scanned = computer.invitation("Bureau");
+            let mut halves = Vec::new();
+            for (phone, name) in [(&phone, "Pixel 7"), (&tablet, "Tablette")] {
+                let (mut opens, first) = Opening::join(&phone.library, &scanned, name).unwrap();
+                let mut answers = Opening::answer(&computer.library);
+                let one: Vec<Vec<u8>> = first.iter().flat_map(|message| answers.receive(message).send).collect();
+                let three = opens.receive(&one[0]).send;
+                halves.push((opens, answers, three));
+            }
+            // What each end of each connection ended with, the answerer's first.
+            let mut ends = Vec::new();
+            for (opens, answers, three) in &mut halves {
+                let verdict = answers.receive(&three[0]);
+                ends.push((verdict.end, opens.receive(&verdict.send[0]).end));
+            }
+            let both_opened = |(answers, opens): &&(Option<End>, Option<End>)| {
+                answers.as_ref().is_some_and(End::opened) && opens.as_ref().is_some_and(End::opened)
+            };
+            let both_expired = |(answers, opens): &&(Option<End>, Option<End>)| {
+                (refused(answers), refused(opens)) == (Some(Refused::Expired), Some(Refused::Expired))
+            };
+            assert_eq!((ends.iter().filter(both_opened).count(), ends.iter().filter(both_expired).count()), (1, 1));
+            let linked = [&phone, &tablet].map(|phone| computer.library.standing(&phone.key()) == Standing::Linked);
+            assert_eq!(linked.iter().filter(|linked| **linked).count(), 1);
+            let renewed = [phone.key() != old[0], tablet.key() != old[1], computer.key() != old[2]];
+            assert_eq!(renewed, [removed && linked[0], removed && linked[1], removed], "removed: {removed}");
+            let winner = if linked[0] { &phone } else { &tablet };
+            assert_eq!(winner.library.standing(&computer.key()), Standing::Linked);
         }
-        // What each end of each connection ended with, the answerer's first.
-        let mut ends = Vec::new();
-        for (opens, answers, three) in &mut halves {
-            let verdict = answers.receive(&three[0]);
-            ends.push((verdict.end, opens.receive(&verdict.send[0]).end));
-        }
-        let both_opened = |(answers, opens): &&(Option<End>, Option<End>)| {
-            answers.as_ref().is_some_and(End::opened) && opens.as_ref().is_some_and(End::opened)
-        };
-        let both_expired = |(answers, opens): &&(Option<End>, Option<End>)| {
-            (refused(answers), refused(opens)) == (Some(Refused::Expired), Some(Refused::Expired))
-        };
-        assert_eq!((ends.iter().filter(both_opened).count(), ends.iter().filter(both_expired).count()), (1, 1));
-        let both = [&phone, &tablet].map(|phone| computer.library.standing(&phone.key()) == Standing::Linked);
-        assert_eq!(both.iter().filter(|linked| **linked).count(), 1);
     }
 
     #[test]
@@ -910,7 +1102,11 @@ mod tests {
 
     // What the one who opens makes of `verdict`, sealed on the channel the answerer of a real connection opened.
     fn told(phone: &Phone, computer: &Phone, verdict: &[u8]) -> Step {
-        let (mut opens, mut answers, three) = at_the_third(phone, computer, false);
+        told_in(phone, computer, false, verdict)
+    }
+
+    fn told_in(phone: &Phone, computer: &Phone, pairing: bool, verdict: &[u8]) -> Step {
+        let (mut opens, mut answers, three) = at_the_third(phone, computer, pairing);
         let State::Three { mut handshake, .. } = mem::replace(&mut answers.state, State::Over) else {
             panic!("the third message is next");
         };
@@ -931,6 +1127,27 @@ mod tests {
         for broken in [&br#"{"verdict":7}"#[..], br#"{"verdict":null}"#, br#"{}"#, b"junk", b""] {
             assert_eq!(refused(&told(&phone, &computer, broken).end), Some(Refused::Broken), "{broken:?}");
         }
+    }
+
+    // A new key, or a spare taken, that this device did not ask for is forged: it would link a key nobody showed.
+    #[test]
+    fn a_renewal_that_was_not_asked_for_is_refused() {
+        let (phone, computer) = (Phone::new(1), Phone::new(2));
+        phone.pair("Pixel 7", &computer, "Bureau");
+        let key = Identity::draw().unwrap().public();
+        let card = r#""card":{"device":"device-2","name":"Bureau"}"#;
+        for unasked in [
+            format!(r#"{{"verdict":"linked","key":"{key}"}}"#),
+            r#"{"verdict":"linked","spare":true}"#.to_owned(),
+            format!(r#"{{"verdict":"forgotten","key":"{key}"}}"#),
+        ] {
+            assert_eq!(refused(&told(&phone, &computer, unasked.as_bytes()).end), Some(Refused::Broken), "{unasked}");
+        }
+        // Asked to renew the key of its QR, an answerer that links the phone without a new key knows no renewal.
+        assert!(phone.library.forget_linked(computer.key()));
+        let older = format!(r#"{{"verdict":"linked",{card}}}"#);
+        assert_eq!(refused(&told_in(&phone, &computer, true, older.as_bytes()).end), Some(Refused::Older));
+        assert_eq!(phone.library.standing(&computer.key()), Standing::Forgotten, "nothing is linked");
     }
 
     #[test]
@@ -984,19 +1201,25 @@ mod tests {
     #[test]
     fn nothing_that_names_a_device_goes_in_the_clear() {
         let (phone, computer) = (Phone::new(1), Phone::new(2));
-        let scanned = computer.invitation("Bureau secret");
-        let ends = run(&phone, "Pixel secret", &scanned, &computer, |_, _| {});
-        assert_eq!(ends.sent.len(), 5);
-        assert!(ends.opens.is_some_and(|end| end.opened()));
-        let seen = ends.sent.concat();
-        let has = |needle: &[u8]| seen.windows(needle.len()).any(|window| window == needle);
-        for key in [phone.key(), computer.key()] {
-            assert!(!has(&raw(key)) && !has(key.to_string().as_bytes()), "no static key in the clear");
+        // A first pairing, then one after a removal on both sides, whose third message and verdict carry the new keys.
+        for removal in [false, true] {
+            if removal {
+                assert!(phone.library.forget_linked(computer.key()) && computer.library.forget_linked(phone.key()));
+            }
+            let scanned = computer.invitation("Bureau secret");
+            let ends = run(&phone, "Pixel secret", &scanned, &computer, |_, _| {});
+            assert_eq!(ends.sent.len(), 5);
+            assert!(ends.opens.is_some_and(|end| end.opened()));
+            let seen = ends.sent.concat();
+            let has = |needle: &[u8]| seen.windows(needle.len()).any(|window| window == needle);
+            for key in [phone.key(), computer.key()] {
+                assert!(!has(&raw(key)) && !has(key.to_string().as_bytes()), "no static key in the clear");
+            }
+            for text in ["Pixel secret", "Bureau secret", phone.library.device(), computer.library.device()] {
+                assert!(!has(text.as_bytes()), "{text}");
+            }
+            assert!(seen.starts_with(b"NTTLINK1P"));
         }
-        for text in ["Pixel secret", "Bureau secret", phone.library.device(), computer.library.device()] {
-            assert!(!has(text.as_bytes()), "{text}");
-        }
-        assert!(seen.starts_with(b"NTTLINK1P"));
     }
 
     #[test]

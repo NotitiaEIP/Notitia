@@ -150,6 +150,30 @@ impl Library {
         }
     }
 
+    // The key of this device, which the device it pairs with forgot: forgotten here too, as it will be everywhere after
+    // the next sync, and replaced by a new one, written before it is told.
+    pub(crate) fn renewed_identity(&self, old: PublicKey) -> Option<Arc<Identity>> {
+        self.forget(old);
+        self.pairing_identity().filter(|identity| identity.public() != old)
+    }
+
+    // The spare key a pairing linked this device by, its own being forgotten there. The old one is forgotten here first:
+    // a spare that cannot be written leaves a key renewed at the next pairing. False when the spare is not the key now,
+    // or another thread replaced the old one first.
+    pub(crate) fn adopt(&self, old: PublicKey, spare: Identity) -> bool {
+        self.forget(old);
+        if self.standing(&old) != Standing::Forgotten {
+            return false;
+        }
+        let mut own = lock(&self.identity);
+        let holds_old = matches!(&*own, Own::Held(held) if held.public() == old);
+        if !holds_old || self.store.keep_link(&spare).is_err() {
+            return false;
+        }
+        *own = Own::Held(Arc::new(spare));
+        true
+    }
+
     // Written before it is used: a key shown in a QR and lost to a failed write would be one no device could reach.
     fn drawn(&self, own: &mut Own) -> Option<Arc<Identity>> {
         let identity = Identity::draw().ok()?;
@@ -167,6 +191,23 @@ impl Library {
             devices if devices.trusts(key) => Standing::Linked,
             _ => Standing::Unknown,
         }
+    }
+
+    // Whether `key` is believed when it says the key of this device is forgotten (rule 22): a device linked here, or once
+    // linked, or any device while this one is linked to no other and has no link to lose. A stranger believed otherwise
+    // would make every device forget this one after the next sync.
+    pub(crate) fn heeds(&self, key: &PublicKey) -> bool {
+        match self.standing(key) {
+            Standing::Linked | Standing::Forgotten => true,
+            Standing::Unknown => !self.links_another(),
+            Standing::Locked => false,
+        }
+    }
+
+    // The others send this device its own key back as linked: it is no other device.
+    fn links_another(&self) -> bool {
+        let own = self.identity().map(|identity| identity.public());
+        self.known().devices.linked.keys().any(|key| Some(*key) != own)
     }
 
     // Linked, or its name told again. None while the devices cannot be read.
@@ -528,6 +569,55 @@ mod tests {
         library.keep_devices();
         drop(library);
         assert_eq!(open(folder.path(), Some(1)).known().devices.linked.len(), 1);
+    }
+
+    #[test]
+    fn a_device_heeds_those_linked_or_once_linked_and_anyone_while_it_is_linked_to_no_other() {
+        let (_folder, library) = launched();
+        let [linked, forgotten, stranger] = [(); 3].map(|_| Identity::draw().unwrap().public());
+        assert!(library.heeds(&stranger), "linked to nobody, it has no link to lose");
+        // Its own key, which the others send back as linked, is no other device.
+        let own = library.pairing_identity().unwrap().public();
+        assert_eq!(library.link_device(own, &Card::new("device-1", "Pixel")), Some(Linking::Added));
+        assert!(library.heeds(&stranger));
+        assert_eq!(library.link_device(linked, &Card::new("device-2", "Bureau")), Some(Linking::Added));
+        assert!(library.forget(forgotten));
+        assert!(library.heeds(&linked) && library.heeds(&forgotten) && !library.heeds(&stranger));
+        library.lock_devices();
+        assert!(!library.heeds(&linked), "nobody is heeded while the devices cannot be read");
+    }
+
+    #[test]
+    fn a_key_the_other_forgot_is_forgotten_here_and_renewed_once() {
+        let (folder, library) = launched();
+        let old = library.pairing_identity().unwrap().public();
+        let new = library.renewed_identity(old).unwrap().public();
+        assert_ne!(new, old);
+        assert_eq!(library.standing(&old), Standing::Forgotten);
+        assert_eq!(library.renewed_identity(old).unwrap().public(), new, "another thread asking finds it renewed");
+        drop(library);
+        assert_eq!(open(folder.path(), Some(1)).identity().unwrap().public(), new, "written before it is told");
+    }
+
+    #[test]
+    fn a_spare_is_taken_only_in_place_of_the_key_held() {
+        let (folder, library) = launched();
+        let old = library.pairing_identity().unwrap().public();
+        let other = Identity::draw().unwrap().public();
+        assert!(!library.adopt(other, Identity::draw().unwrap()), "not in place of a key this device does not hold");
+        assert_eq!(library.identity().unwrap().public(), old);
+        let spare = Identity::draw().unwrap();
+        let key = spare.public();
+        assert!(library.adopt(old, spare));
+        assert_eq!((library.identity().unwrap().public(), library.standing(&old)), (key, Standing::Forgotten));
+        drop(library);
+        assert_eq!(open(folder.path(), Some(1)).identity().unwrap().public(), key);
+        // Nor while the devices cannot be read, where the old key cannot be forgotten first.
+        let library = open(folder.path(), Some(1));
+        library.lock_devices();
+        assert!(!library.adopt(key, Identity::draw().unwrap()));
+        drop(library);
+        assert_eq!(open(folder.path(), Some(1)).identity().unwrap().public(), key, "nothing was written");
     }
 
     #[test]
