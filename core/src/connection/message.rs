@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Broken;
+use crate::library::Noted;
 use crate::library::link::{Audio, Digest, Inventory, Name, Want};
 use crate::meeting::MeetingId;
 
@@ -55,8 +56,14 @@ pub(super) enum Message {
     Second(Vec<u8>),
     // Closes the audio that is open.
     AudioEnd,
-    // Closes the turn of the one who sends.
-    Over,
+    // Closes the turn of the one who sends, with the values of meetings it noted lost when it merged what it was sent:
+    // the other, which merges after it, would never see them (rule 34). Empty, it is written as version 1 wrote it.
+    Over(Vec<Noted>),
+}
+
+#[derive(Serialize, Deserialize)]
+struct OverJson {
+    conflicts: Vec<Noted>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,7 +116,8 @@ impl Message {
             Self::Audio(opened) => made(AUDIO, &[&serde_json::to_vec(opened).ok()?]),
             Self::Second(packets) => made(SECOND, &[packets]),
             Self::AudioEnd => made(AUDIO_END, &[]),
-            Self::Over => made(OVER, &[]),
+            Self::Over(noted) if noted.is_empty() => made(OVER, &[]),
+            Self::Over(noted) => made(OVER, &[&serde_json::to_vec(&OverJson { conflicts: noted.clone() }).ok()?]),
         }
     }
 
@@ -127,7 +135,8 @@ impl Message {
             AUDIO => serde_json::from_slice(body).map(Self::Audio).map_err(|_| Broken),
             SECOND => Ok(Self::Second(body.to_vec())),
             AUDIO_END => empty(Self::AudioEnd),
-            OVER => empty(Self::Over),
+            OVER if body.is_empty() => Ok(Self::Over(Vec::new())),
+            OVER => serde_json::from_slice(body).map(|over: OverJson| Self::Over(over.conflicts)).map_err(|_| Broken),
             _ => Err(Broken),
         }
     }
@@ -267,6 +276,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::meeting::merge::Conflict;
     use crate::meeting::testing::id;
     use crate::secret::noise::CLEAR_BYTES;
     use crate::testing::each_damaged;
@@ -294,12 +304,29 @@ mod tests {
             Message::Audio(opened),
             Message::Second((0..60).collect()),
             Message::AudioEnd,
-            Message::Over,
+            Message::Over(Vec::new()),
         ]
+    }
+
+    // As version 2 adds to them: the last `Over` of a connection, with a value of a meeting its sender noted lost.
+    fn examples_v2() -> Vec<Message> {
+        let mut examples = examples();
+        examples.push(Message::Over(noted()));
+        examples
+    }
+
+    fn noted() -> Vec<Noted> {
+        let conflict = Conflict { what: "title".into(), kept: "device-2".into(), lost: "device-1".into() };
+        vec![Noted { meeting: id("recorded-1"), conflict }]
     }
 
     fn witness() -> Vec<u8> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v1.wire");
+        fs::read(path).unwrap()
+    }
+
+    fn witness_v2() -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v2.wire");
         fs::read(path).unwrap()
     }
 
@@ -321,12 +348,37 @@ mod tests {
     }
 
     // Run once, by hand, to make the witness, which no version ever changes (src/testing.rs pins it):
-    // cargo test -p notitia write_the_witness -- --ignored
+    // cargo test -p notitia write_the_witness -- --ignored --exact connection::message::tests::write_the_witness
     #[test]
     #[ignore = "writes the witness of the format, once"]
     fn write_the_witness() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v1.wire");
         fs::write(path, encoded(&examples())).unwrap();
+    }
+
+    #[test]
+    #[ignore = "writes the witness of version 2, once"]
+    fn write_the_witness_of_version_2() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v2.wire");
+        fs::write(path, encoded(&examples_v2())).unwrap();
+    }
+
+    // Version 1 is still written to the byte: an `Over` that carries nothing is the one it knew.
+    #[test]
+    fn the_witness_of_version_2_adds_an_over_that_carries_what_its_sender_noted() {
+        let witness = witness_v2();
+        assert_eq!(witness, encoded(&examples_v2()));
+        assert_eq!(read(&witness, 7).unwrap(), examples_v2());
+        assert!(witness.starts_with(&self::witness()), "what version 1 wrote, written the same");
+        let body = &Message::Over(noted()).encode().unwrap()[LENGTH_BYTES + 1..];
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"conflicts": [{"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1"}]})
+        );
+        for broken in [&b"{"[..], b"[]", br#"{"conflicts":[{"meeting":"../x","what":"title","kept":"a","lost":"b"}]}"#]
+        {
+            assert_eq!(Message::decode(OVER, broken), Err(Broken), "{broken:?}");
+        }
     }
 
     #[test]
@@ -341,7 +393,7 @@ mod tests {
 
     #[test]
     fn a_length_is_four_bytes_big_endian_and_counts_the_type_and_the_body() {
-        assert_eq!(Message::Over.encode().unwrap(), [0, 0, 0, 1, OVER]);
+        assert_eq!(Message::Over(Vec::new()).encode().unwrap(), [0, 0, 0, 1, OVER]);
         let second = Message::Second(vec![9; 300]).encode().unwrap();
         assert_eq!(second[..5], [0, 0, 1, 45, SECOND]);
     }
@@ -431,8 +483,8 @@ mod tests {
 
     #[test]
     fn bytes_damaged_in_any_way_are_messages_or_refused_never_a_panic() {
-        let witness = witness();
-        each_damaged(&[&witness], 3_000, |bytes| {
+        let (witness, witness_v2) = (witness(), witness_v2());
+        each_damaged(&[&witness, &witness_v2], 3_000, |bytes| {
             let _ = read(bytes, 1 + bytes.len() % 97);
         });
     }
@@ -446,8 +498,8 @@ mod tests {
             messages.push(chunk);
         }
         assert_eq!(messages.next(), Ok(Some(document)));
-        messages.push(&Message::Over.encode().unwrap());
-        assert_eq!(messages.next(), Ok(Some(Message::Over)));
+        messages.push(&Message::Over(Vec::new()).encode().unwrap());
+        assert_eq!(messages.next(), Ok(Some(Message::Over(Vec::new()))));
         assert!(messages.buffer.capacity() <= KEPT_BYTES + CLEAR_BYTES, "{} bytes kept", messages.buffer.capacity());
     }
 }

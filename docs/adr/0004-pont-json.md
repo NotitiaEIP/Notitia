@@ -44,7 +44,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 
 1. **Une demande entre, un événement ressort.** `apply` ne rend rien d'autre qu'un refus de lire : ce qui a changé, et un fichier qui n'a pas pu être écrit, arrivent par l'écouteur. L'app ne garde aucune copie qu'elle modifierait elle-même.
 2. **Le JSON est celui des types du cœur**, `Request` (`Change`, `Command`, `Choice` et `Ask`) et `Event` dans `core/src/`, sans type intermédiaire. Une réunion y a la forme du fichier `.notitia` version 2 (ADR 0003). L'app Tauri prendra ces mêmes types sans passer par UniFFI.
-3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json`, `board.json`, `devices.json` (l'oubli d'un appareil et l'événement `devices`) et `connection.json` (les trois fins d'une connexion) portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
+3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json`, `board.json`, `devices.json` (l'oubli d'un appareil et l'événement `devices`), `conflicts.json` (les conflits retenus et leur lecture) et `connection.json` (les trois fins d'une connexion) portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
 4. **L'événement arrive avant l'écriture**, sur le fil qui a demandé la modification, ou sur le fil de l'enregistreur pour ses états et pour la réunion qu'il crée puis prolonge. Le cœur dit les événements des réunions un à un. L'écouteur peut relire une réunion. Il ne demande jamais rien au cœur, qui s'attendrait lui-même, et il ne lève jamais d'erreur.
 5. **Un appel à la fois, sauf `hear` et chaque connexion sur son fil.** L'app envoie ses appels dans l'ordre, sur un seul fil d'exécution hors de l'écran (`CoreSession`). Deux exceptions : `hear`, que le micro appelle depuis son propre fil sans jamais attendre une écriture, et chaque `BridgeConnection`, qui vit sur le fil de son socket, un appel à la fois. Une connexion vivante tient la session du cœur, donc le verrou du dossier : rouvrir le cœur pendant ce temps donne `Busy`, et l'app ferme ses connexions avant de rouvrir.
 6. **Une erreur ne porte aucun texte de réunion** : `NotFound` (pas de réunion, ou pas d'audio), `Unreadable`, `Invalid` (le texte n'est pas une demande, ou la clé ne fait pas 32 octets), et `Broken` côté app pour une panne du pont lui-même.
@@ -58,6 +58,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `lend` | `meetings` : des réunions d'exemple, jamais écrites |
 | `tidy` | aucun : l'audio qui dépasse ce que l'utilisateur garde est effacé (ADR 0015 et 0016) |
 | `forgetDevice` | `key` : l'appareil relié qu'on oublie, refusé ensuite partout (ADR 0020) |
+| `dismissConflicts` | `meeting` : l'utilisateur a lu les conflits de cette réunion, retirés sur cet appareil seulement (ADR 0020, règle 34) |
 
 | Réglage (`type`) | Champs |
 | --- | --- |
@@ -83,7 +84,8 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `engines` | `speech`, `text`, `embedding` : les moteurs que le cœur connaît, le choisi d'abord (ADR 0010) |
 | `settings` | `keepAudio` : tous les réglages, dits juste après `listed`, puis à chaque changement (ADR 0016) |
 | `board` | `today`, `toComplete`, `groups`, `done`, `open`, `late`, `people`, `lateByMeeting` : le tableau des actions de ce jour, par référence. Dit à celui qui a demandé, jamais de lui-même (ADR 0017) |
-| `devices` | `devices` : les appareils reliés (`key`, `device`, `name`), sans celui-ci. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
+| `devices` | `devices` : les appareils reliés (`key`, `device`, `name`, et `syncedAt` dès leur première synchro avec celui-ci), sans celui-ci. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
+| `conflicts` | `device`, `conflicts` : cet appareil, et les valeurs de réunions qu'un autre appareil a écrites aussi (`meeting`, `what`, `kept`, `lost`), jusqu'à ce que l'utilisateur les lise. Dit après `devices` au lancement puis à chaque changement (ADR 0020, règle 34) |
 
 Ajouter une demande : une variante dans `Change` ou `Command`, ou un champ de `Choice` pour un réglage, une classe ou un champ `@Serializable` dans `CoreWire.kt`, une ligne dans `changes.json`, `recorder.json`, `settings.json` ou `board.json`. `RustCore.kt` et `RustCore.swift` ne changent pas.
 

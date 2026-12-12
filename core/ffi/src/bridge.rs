@@ -353,7 +353,7 @@ mod tests {
         ] {
             assert_eq!(bridge.apply(text.into()), Err(BridgeError::Invalid));
         }
-        assert_eq!(app.told(), ["listed", "settings", "devices", "engines"]);
+        assert_eq!(app.told(), ["listed", "settings", "devices", "conflicts", "engines"]);
         let meeting = recorded(&bridge, &app, sound(1_000, 5_000.0, 440.0));
         fs::write(folder.path().join(format!("{meeting}.notitia")), "{\"version\":").unwrap();
         assert_eq!(bridge.meeting(meeting), Err(BridgeError::Unreadable));
@@ -376,7 +376,7 @@ mod tests {
         bridge.hear(0, sound(1_000, 5_000.0, 440.0));
         bridge.session.settled();
         assert_eq!(app.last("recorder"), json!({"type": "recorder", "state": "failed", "problem": "storage"}));
-        assert_eq!(app.told(), ["listed", "settings", "devices", "engines", "recorder"]);
+        assert_eq!(app.told(), ["listed", "settings", "devices", "conflicts", "engines", "recorder"]);
     }
 
     // The side of an app that lends an engine: it hears every window as the same sentence.

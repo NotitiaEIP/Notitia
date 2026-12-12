@@ -1,0 +1,5 @@
+{
+  "event": {"type":"conflicts","device":"phone-2","conflicts":[{"meeting":"recorded-1","what":"title","kept":"phone-2","lost":"computer-1"},{"meeting":"recorded-1","what":"actions/0/done","kept":"computer-1","lost":"phone-2"}]},
+  "none": {"type":"conflicts","device":"phone-2","conflicts":[]},
+  "dismiss": {"type":"dismissConflicts","meeting":"recorded-1"}
+}

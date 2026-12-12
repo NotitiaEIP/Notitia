@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::mem;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
 
 use super::stamp::Mark;
@@ -12,7 +12,7 @@ use super::{Extra, Marks, Meeting, MeetingId, MinutesState, TranscriptLine, civi
 
 // Two devices disagreed on a value, and the one kept had not seen the other: the key, and the two devices. Never a
 // word of the meeting (product rule 1). Where and when the user learns of it is US-103's.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct Conflict {
     pub what: String,

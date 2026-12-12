@@ -1,5 +1,5 @@
 {
   "forget": {"type":"forgetDevice","key":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"},
-  "event": {"type":"devices","devices":[{"key":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","device":"computer-1","name":"Ordinateur de Clément"},{"key":"2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6","device":"phone-2","name":"Pixel de Lucas"}]},
+  "event": {"type":"devices","devices":[{"key":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","device":"computer-1","name":"Ordinateur de Clément","syncedAt":"2026-12-12T14:32:00Z"},{"key":"2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6","device":"phone-2","name":"Pixel de Lucas"}]},
   "none": {"type":"devices","devices":[]}
 }

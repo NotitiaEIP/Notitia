@@ -95,6 +95,9 @@ class RustLinkTest {
         val (computer, phone) = linked()
         assertEquals(listOf("Téléphone"), computer.devices.get().map { it.name })
         assertEquals(listOf("Ordinateur"), phone.devices.get().map { it.name })
+        // Each knows when the other last synced with it, the pairing being the first sync.
+        assertNotNull(computer.devices.get().single().syncedAt)
+        assertNotNull(phone.devices.get().single().syncedAt)
     }
 
     @Test

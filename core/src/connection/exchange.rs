@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::message::{MOST_DOCUMENT_BYTES, Message, Opened, Outgoing};
 use crate::audio::FRAMES_PER_SECOND;
 use crate::audio::opus::{PACKET_BYTES, Packet};
+use crate::library::Noted;
 use crate::library::link::{Claim, Document, Inventory, Name, Settled, Want};
 use crate::library::pairing::Standing;
 use crate::meeting::MeetingId;
@@ -141,7 +142,9 @@ impl Exchange {
         matches!(self.state, State::Done)
     }
 
-    pub fn into_report(self) -> Report {
+    // The synchronisation is over: this device notes when, for the user to be told, and gives its report.
+    pub fn finish(self) -> Report {
+        self.session.library().note_synced(self.report.peer);
         self.report
     }
 
@@ -226,14 +229,15 @@ impl Exchange {
             Message::Audio(opened) => self.take_audio(&mut taking, opened)?,
             Message::Second(body) => self.take_second(&mut taking, &body)?,
             Message::AudioEnd => self.take_end(&mut taking)?,
-            Message::Over if taking.incoming.is_none() => {
+            Message::Over(noted) if taking.incoming.is_none() => {
+                self.take_noted(noted)?;
                 return match taking.owed {
                     Owed::Nothing => Ok(State::Done),
                     Owed::Asked(want) => Ok(State::Serving(Serving::of(want, Then::Done))),
                     Owed::Awaited => Err(Refused::Broken),
                 };
             }
-            Message::Over | Message::Inventory(_) | Message::Want(_) => return Err(Refused::Broken),
+            Message::Over(_) | Message::Inventory(_) | Message::Want(_) => return Err(Refused::Broken),
         }
         Ok(State::Taking(taking))
     }
@@ -256,6 +260,31 @@ impl Exchange {
             self.report.conflicts.extend(told);
         }
         Ok(())
+    }
+
+    // What the other noted when it merged what this device sent, which this device, merging after it, cannot see: noted
+    // here too, and told to the app with the rest. A value that is no name of one is left.
+    fn take_noted(&mut self, noted: Vec<Noted>) -> Result<(), Refused> {
+        if noted.is_empty() {
+            return Ok(());
+        }
+        self.trusted()?;
+        for Noted { meeting, conflict } in noted.into_iter().filter(Noted::is_sound) {
+            self.session.library().note_told_conflicts(&meeting, std::slice::from_ref(&conflict));
+            self.report.conflicts.push(Told { meeting: Some(meeting), conflict });
+        }
+        Ok(())
+    }
+
+    // The values of meetings this device lost or kept when it merged what the other sent: the other is told them, as it
+    // merges after this one and would not see them. Those of the settings and the devices are no meeting's to show.
+    fn noted(&self) -> Vec<Noted> {
+        let noted = self
+            .report
+            .conflicts
+            .iter()
+            .filter_map(|told| Some(Noted { meeting: told.meeting.clone()?, conflict: told.conflict.clone() }));
+        noted.collect()
     }
 
     fn take_audio(&mut self, taking: &mut Taking, opened: Opened) -> Result<(), Refused> {
@@ -308,7 +337,7 @@ impl Exchange {
             Some(Piece::Document(name)) => self.serve_document(name, out)?,
             Some(Piece::Audio { meeting, from }) => serving.audio = self.open_audio(meeting, from, out)?,
             None => {
-                out.say(&Message::Over)?;
+                out.say(&Message::Over(self.noted()))?;
                 return Ok(match serving.then {
                     Then::Take(taking) => State::Taking(*taking),
                     Then::Done => State::Done,

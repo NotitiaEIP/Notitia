@@ -24,7 +24,9 @@ use crate::secret::noise::{Channel, Handshake, Identity, Mode, PublicKey, Secret
 // What is said before the first message is the prologue of Noise: a header changed on the way fails the handshake.
 
 const MARK: &[u8; 7] = b"NTTLINK";
-const VERSION: u8 = b'1';
+// 2: the last `Over` of a connection carries the conflicts its sender noted (src/connection/message.rs), which a
+// version 1 would take for a broken message.
+const VERSION: u8 = b'2';
 const HEADER_BYTES: usize = MARK.len() + 2;
 const PAIRING: u8 = b'P';
 const LINKED: u8 = b'L';
@@ -1050,21 +1052,21 @@ mod tests {
         // A newer app: the older answers with its own header and stops, in clear, and both know who updates. A mode or
         // a length it does not know is the newer's to have changed, not damage.
         for (newer, mode) in [
-            (&b"NTTLINK2L"[..], LINKED),
-            (b"NTTLINK2P", PAIRING),
+            (&b"NTTLINK3L"[..], LINKED),
+            (b"NTTLINK3P", PAIRING),
             (b"NTTLINK9L", LINKED),
-            (b"NTTLINK2S", LINKED),
-            (b"NTTLINK2X", LINKED),
-            (b"NTTLINK2", LINKED),
-            (b"NTTLINK2Pxyz", PAIRING),
-            (b"NTTLINK2Sxyz", LINKED),
+            (b"NTTLINK3S", LINKED),
+            (b"NTTLINK3X", LINKED),
+            (b"NTTLINK3", LINKED),
+            (b"NTTLINK3Pxyz", PAIRING),
+            (b"NTTLINK3Sxyz", LINKED),
         ] {
             let step = greeted(&computer, newer);
             assert_eq!(refused(&step.end), Some(Refused::Newer), "{newer:?}");
             assert_eq!(step.send, [header(mode).to_vec()], "{newer:?}");
         }
         // And an older one, which a newer app is told of by the header it gets back.
-        for older in [&b"NTTLINK0L"[..], b"NTTLINK0P", b"NTTLINK0", b"NTTLINK0Zlonger"] {
+        for older in [&b"NTTLINK1L"[..], b"NTTLINK0L", b"NTTLINK0P", b"NTTLINK0", b"NTTLINK0Zlonger"] {
             let step = greeted(&computer, older);
             assert_eq!(refused(&step.end), Some(Refused::Older), "{older:?}");
             assert_eq!(step.send.len(), 1);
@@ -1076,13 +1078,13 @@ mod tests {
             assert_eq!(refused(&opens.receive(older).end), Some(Refused::Older), "{older:?}");
         }
         // And an older one that opens to a newer answerer, which answers with its own version, however long.
-        for newer in [&b"NTTLINK2L"[..], b"NTTLINK2", b"NTTLINK2Pmuch longer than a header"] {
+        for newer in [&b"NTTLINK3L"[..], b"NTTLINK3", b"NTTLINK3Pmuch longer than a header"] {
             let (mut opens, _) = Opening::dial(&phone.library, computer.key()).unwrap();
             assert_eq!(refused(&opens.receive(newer).end), Some(Refused::Newer), "{newer:?}");
         }
         // The same version in that place is nobody's answer.
         let (mut opens, _) = Opening::dial(&phone.library, computer.key()).unwrap();
-        assert_eq!(refused(&opens.receive(b"NTTLINK1L").end), Some(Refused::Broken));
+        assert_eq!(refused(&opens.receive(b"NTTLINK2L").end), Some(Refused::Broken));
     }
 
     // A connection of `phone` to `computer` brought to where the third message is next to be read: the one who opens,
@@ -1157,9 +1159,9 @@ mod tests {
             &b""[..],
             b"N",
             b"NTTLINK",
-            b"NTTLINK1",
-            b"NTTLINK1LL",
-            b"NTTLINK1X",
+            b"NTTLINK2",
+            b"NTTLINK2LL",
+            b"NTTLINK2X",
             b"nttlink1l",
             b"NTTLINKxL",
             b"NTTLINKx",
@@ -1218,7 +1220,7 @@ mod tests {
             for text in ["Pixel secret", "Bureau secret", phone.library.device(), computer.library.device()] {
                 assert!(!has(text.as_bytes()), "{text}");
             }
-            assert!(seen.starts_with(b"NTTLINK1P"));
+            assert!(seen.starts_with(b"NTTLINK2P"));
         }
     }
 
@@ -1272,7 +1274,7 @@ mod tests {
         let (phone, computer) = (Phone::new(1), Phone::new(2));
         let mut over = Opening::answer(&computer.library);
         assert!(over.receive(b"junk").end.is_some());
-        for message in [&b""[..], b"NTTLINK1L", b"junk"] {
+        for message in [&b""[..], b"NTTLINK2L", b"junk"] {
             let step = over.receive(message);
             assert!(step.send.is_empty() && step.end.is_none());
         }
@@ -1399,7 +1401,7 @@ mod tests {
         assert_eq!(Opening::join(&library, &scanned, "Pixel").err(), Some(Refused::Locked));
         assert_eq!(Opening::dial(&library, other.key()).err(), Some(Refused::Locked));
         let mut answers = Opening::answer(&library);
-        assert_eq!(refused(&answers.receive(b"NTTLINK1L").end), Some(Refused::Locked));
+        assert_eq!(refused(&answers.receive(b"NTTLINK2L").end), Some(Refused::Locked));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2, "only the device and the lock are there");
     }
 

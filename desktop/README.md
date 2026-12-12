@@ -84,7 +84,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Commande | Fait |
 | --- | --- |
 | `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur le modèle de transcription. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
-| `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`, ou `forgetDevice` (retirer un appareil relié). Les demandes de l'enregistreur sont **refusées** ici |
+| `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`, `forgetDevice` (retirer un appareil relié) ou `dismissConflicts` (les conflits d'une réunion lus). Les demandes de l'enregistreur sont **refusées** ici |
 | `core_meeting(id)` | Une réunion entière, avec ses lignes de transcription |
 | `org_apply(change)` | Une modification du classement : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `deleteForever`, `emptyTrash`, `createFolder`, `renameFolder`, `deleteFolder`, `summary`, `decisions`, `line`. Les types sont dans `src/wire.ts` |
 | `org_maintain` | Supprime ce qui est à la corbeille depuis 30 jours, et demande au cœur d'effacer l'audio arrivé au bout de sa durée (`tidy`). Appelé au lancement, puis toutes les heures |
@@ -99,7 +99,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
-`engines`, `settings`, `devices`) et ceux de l'app : `organisation`, tout le classement après chaque changement, et
+`engines`, `settings`, `devices`, `conflicts`) et ceux de l'app : `organisation`, tout le classement après chaque changement, et
 `connection`, la fin de chaque connexion d'un téléphone (`{"type":"connection","end":…}`, la fin telle que
 `core/tests/fixtures/bridge/connection.json` la donne). Un type que la
 fenêtre ne connaît pas encore est ignoré : un cœur plus récent ne la casse pas. Les erreurs sont des codes (`invalid`, `not_found`, `locked`, `absent`…), **jamais un texte de réunion**.
