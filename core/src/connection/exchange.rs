@@ -40,6 +40,8 @@ pub struct Report {
     pub(super) documents: usize,
     pub(super) audios: usize,
     pub(super) conflicts: Vec<Told>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) pairing: bool,
 }
 
 // A value of a meeting, or of the settings or the devices, that two devices wrote and one of them lost.
@@ -128,9 +130,9 @@ pub(super) struct Exchange {
 }
 
 impl Exchange {
-    pub fn new(session: Arc<Session>, peer: PublicKey, opens: bool) -> Self {
+    pub fn new(session: Arc<Session>, peer: PublicKey, opens: bool, pairing: bool) -> Self {
         let state = if opens { State::Offering } else { State::Listening };
-        Self { session, state, report: Report { peer, documents: 0, audios: 0, conflicts: Vec::new() } }
+        Self { session, state, report: Report { peer, documents: 0, audios: 0, conflicts: Vec::new(), pairing } }
     }
 
     // Whether this device has something more to say, now.

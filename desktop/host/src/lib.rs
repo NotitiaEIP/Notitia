@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod desktop;
+mod durable;
 mod floating;
 mod keystore;
 mod link;

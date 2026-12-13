@@ -113,15 +113,15 @@ async fn microphones(core: State<'_, Core>) -> Result<Vec<String>, String> {
     Ok(desktop(&core)?.microphones())
 }
 
-// The QR a phone scans to link to this computer, which listens for it while it lives (host/src/link.rs). `fallback`
-// names the computer, in the language of the window, when its system gives no name. Refused as `offline` with no local
-// network, or `locked` when the core cannot link now.
+// The QR a phone scans to link to this computer, which listens for it while it lives, and as long as a device is linked
+// (host/src/link.rs). `fallback` names the computer, in the language of the window, when its system gives no name.
+// Refused as `offline` with no local network, or `locked` when the core cannot link now.
 #[tauri::command]
 async fn link_invite(core: State<'_, Core>, fallback: String) -> Result<String, String> {
     desktop(&core)?.invite(&fallback).map_err(|refusal| refusal.code().to_owned())
 }
 
-// The QR is no longer shown: the computer stops listening, and a connection under way goes on.
+// The QR is no longer shown: the computer listens only for the devices linked, and a connection under way goes on.
 #[tauri::command]
 async fn link_stop(core: State<'_, Core>) -> Result<(), String> {
     desktop(&core)?.stop_inviting();

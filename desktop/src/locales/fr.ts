@@ -283,6 +283,10 @@ export const fr = {
     mine: "Mes appareils",
     none: "Aucun appareil relié pour l’instant.",
     forget: "Retirer",
+    neverSynced: "Pas encore synchronisé",
+    syncedToday: (time: string) => `Synchronisé aujourd’hui à ${time}`,
+    syncedYesterday: (time: string) => `Synchronisé hier à ${time}`,
+    syncedOn: (day: string, time: string) => `Synchronisé le ${day} à ${time}`,
     forgetTitle: (name: string) => `Retirer « ${name} » ?`,
     forgetBody:
       "Il ne recevra plus vos réunions, ni d’ici ni de vos autres appareils reliés. Ce qu’il a déjà reçu reste sur lui. Pour le relier de nouveau, il faudra scanner un nouveau QR code.",

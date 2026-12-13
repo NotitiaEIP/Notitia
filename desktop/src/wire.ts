@@ -143,11 +143,13 @@ export interface Conflict {
   lost: string;
 }
 
-// How a connection ended (core/tests/fixtures/bridge/connection.json).
-export type ConnectionEnd =
+// How a connection ended (core/tests/fixtures/bridge/connection.json). `pairing` marks the end of a QR scanned, apart
+// from the synchronisations of the devices already linked, which reach this computer at any time.
+export type ConnectionEnd = (
   | { type: "synced"; peer: string; documents: number; audios: number; conflicts: Conflict[] }
   | { type: "refused"; why: Verdict }
-  | { type: "cut"; opened: boolean };
+  | { type: "cut"; opened: boolean }
+) & { pairing?: true };
 
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }

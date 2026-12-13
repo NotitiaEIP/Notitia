@@ -3,7 +3,7 @@ import qrcode from "qrcode-generator";
 import type { App } from "../app";
 import { BackendError } from "../backend";
 import { h, replace } from "../dom";
-import { clock } from "../format";
+import { clock, syncedLabel } from "../format";
 import { icon } from "../icons";
 import { type Invitation, type LinkStep, linkStep } from "../state";
 import { t } from "../strings";
@@ -30,7 +30,7 @@ function deviceList(app: App): HTMLElement {
       h(
         "li",
         { class: "device-row" },
-        h("span", {}, device.name),
+        h("span", { class: "device-name" }, h("span", {}, device.name), h("span", { class: "muted small-text" }, syncedLabel(device.syncedAt))),
         h("button", { class: "button", type: "button", onclick: () => void app.forgetDevice(device) }, t.devices.forget),
       ),
     ),
@@ -61,9 +61,9 @@ function stepView(step: LinkStep, show: () => void): HTMLElement[] {
   }
 }
 
-// « Appareils » in the settings: the devices linked to this computer, and the QR a phone scans to join them
-// (docs/adr/0020-lien-entre-appareils.md). The computer listens only while the QR shows: `dispose`, when the panel goes,
-// stops it.
+// « Appareils » in the settings: the devices linked to this computer, when each last synchronised, and the QR a phone
+// scans to join them (docs/adr/0020-lien-entre-appareils.md). The computer listens while a device is linked or the QR
+// shows: `dispose`, when the panel goes, gives up the QR, and the door with it if no device is linked.
 export function linkDevicePanel(app: App): { element: HTMLElement; dispose: () => void } {
   const list = h("div", {});
   const link = h("div", { class: "qr-result" });

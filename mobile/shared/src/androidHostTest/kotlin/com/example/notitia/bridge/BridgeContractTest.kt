@@ -186,6 +186,9 @@ class BridgeContractTest {
         assertEquals(ConnectionEnd.Synced(peer, documents = 3, audios = 1, conflicts), read(fixture.getValue("synced")))
         assertEquals(ConnectionEnd.Why.entries, fixture.getValue("refused").jsonArray.map { (read(it) as ConnectionEnd.Refused).why })
         assertEquals(listOf(false, true), fixture.getValue("cut").jsonArray.map { (read(it) as ConnectionEnd.Cut).opened })
+        // The end of a pairing says so, for the computer, which listens all the time: the phone reads it as any other.
+        val pairing = fixture.getValue("pairing").jsonArray.map(read)
+        assertEquals(listOf(ConnectionEnd.Synced(peer, 0, 0, emptyList()), ConnectionEnd.Refused(ConnectionEnd.Why.Expired), ConnectionEnd.Cut(true)), pairing)
         // What the app says when the core could not: the same text as the core's own.
         assertEquals(fixture.getValue("broken"), CoreJson.parseToJsonElement(checkNotNull(brokenTurn().end)))
         assertEquals(null, readConnectionEnd("""{"type":"gone"}"""))

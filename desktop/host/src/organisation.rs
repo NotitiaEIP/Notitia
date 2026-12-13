@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::durable;
 use crate::seal::{SALT_BYTES, Seal, SealError};
 
 // What the app keeps about the meetings that the core does not: which are pinned, in which folder, under which tags,
@@ -362,21 +362,13 @@ impl Store {
 }
 
 impl Sealed {
-    // Durable before it is used: a temporary file, synced, then renamed over the old one.
     fn write(&self, organisation: &Organisation) -> Result<(), OrganisationError> {
         let clear = serde_json::to_vec(organisation).map_err(|_| OrganisationError::Failed)?;
         let sealed = self.seal.seal(ABOUT, &clear).map_err(|error: SealError| match error {
             SealError::NoRandom | SealError::Forged => OrganisationError::Failed,
         })?;
         let bytes = [&[VERSION][..], &self.salt, &sealed].concat();
-        let temporary = self.path.with_extension("seal.tmp");
-        let written = (|| {
-            let mut file = fs::File::create(&temporary)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&temporary, &self.path)
-        })();
-        written.map_err(|_| OrganisationError::Failed)
+        durable::write(&self.path, &bytes).map_err(|_| OrganisationError::Failed)
     }
 }
 

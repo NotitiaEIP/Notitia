@@ -388,8 +388,8 @@ export function createDemo(): Backend {
       clearTimeout(linking);
       linking = setTimeout(() => {
         const key = "d".repeat(64);
-        tell({ type: "devices", devices: [{ key, device: "phone-demo", name: "Pixel de démo" }] });
-        tell({ type: "connection", end: { type: "synced", peer: key, documents: stored.length, audios: 0, conflicts: [] } });
+        tell({ type: "devices", devices: [{ key, device: "phone-demo", name: "Pixel de démo", syncedAt: new Date().toISOString() }] });
+        tell({ type: "connection", end: { type: "synced", peer: key, documents: stored.length, audios: 0, conflicts: [], pairing: true } });
       }, 6_000);
       return "NOTITIA1:DEMO:DEMO:127.0.0.1:0";
     },

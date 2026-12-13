@@ -83,14 +83,17 @@ describe("the examples of the core", () => {
   });
 
   it("end a connection as the window reads it, each end counted", () => {
-    const ends = fixture<{ synced: ConnectionEnd; refused: ConnectionEnd[]; cut: ConnectionEnd[]; broken: ConnectionEnd }>("connection");
+    const ends = fixture<{ synced: ConnectionEnd; refused: ConnectionEnd[]; cut: ConnectionEnd[]; broken: ConnectionEnd; pairing: ConnectionEnd[] }>(
+      "connection",
+    );
     let state = initial;
-    for (const end of [ends.synced, ...ends.refused, ...ends.cut, ends.broken]) {
+    for (const end of [ends.synced, ...ends.refused, ...ends.cut, ...ends.pairing, ends.broken]) {
       const event = parseEvent(JSON.stringify({ type: "connection", end }));
       expect(event).toEqual({ type: "connection", end });
       if (event) state = reduce(state, event);
     }
-    expect(state.connection).toEqual({ end: ends.broken, count: 11 });
+    expect(state.connection).toEqual({ end: ends.broken, count: 14 });
+    expect(ends.pairing.every((end) => end.pairing === true) && [ends.synced, ...ends.refused, ...ends.cut].every((end) => end.pairing === undefined)).toBe(true);
     expect(ends.synced.type === "synced" && ends.synced.conflicts[1]?.meeting).toBeNull();
   });
 

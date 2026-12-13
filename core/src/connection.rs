@@ -62,18 +62,27 @@ pub struct Turn {
 }
 
 // How a connection ended, as a value (docs/adr/0004-pont-json.md): text to the apps, which read it with their own
-// types, and never a word of a meeting.
+// types, and never a word of a meeting. Each end of a pairing says so (`"pairing": true`, absent otherwise): a computer
+// that listens all the time tells the end of the QR it shows apart from the synchronisations of its devices.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Over {
     // Both devices hold what the other did: the documents received, the audio copied, and the values lost to one of them.
     Synced(Report),
     // The devices did not open, or one was refused on the way: told as a verdict, never as a failure.
-    Refused { why: Refused },
+    Refused {
+        why: Refused,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pairing: bool,
+    },
     // The socket closed before the end. What was received stays, and the part of an audio goes on at the next connection.
     // `opened` false: it was cut while the devices were still opening, which for a device that dials a key says that
     // the one aimed at is not there: it answers nobody it does not know.
-    Cut { opened: bool },
+    Cut {
+        opened: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pairing: bool,
+    },
 }
 
 impl Over {
@@ -100,6 +109,8 @@ struct Wire {
 
 pub struct Connection {
     opens: bool,
+    // Known from the start by the one who opens, from the header by the one who answers: false for a stranger cut before.
+    pairing: bool,
     stream: Stream,
     stage: Stage,
     // What it said before the app first spoke to it: the first messages of the one who opens, or why it cannot.
@@ -109,12 +120,12 @@ pub struct Connection {
 impl Connection {
     // To a device that is linked. A key this device does not know, or has forgotten, is refused at the first turn.
     pub(crate) fn dial(session: &Arc<Session>, key: PublicKey) -> Self {
-        Self::opening(session, Opening::dial(session.library(), key))
+        Self::opening(session, Opening::dial(session.library(), key), false)
     }
 
     // To the device of a QR just scanned.
     pub(crate) fn join(session: &Arc<Session>, scanned: &Scanned, name: &str) -> Self {
-        Self::opening(session, Opening::join(session.library(), scanned, name))
+        Self::opening(session, Opening::join(session.library(), scanned, name), true)
     }
 
     // The side that listens: nothing to say until the first bytes come.
@@ -123,22 +134,23 @@ impl Connection {
     }
 
     fn with(session: &Arc<Session>, opening: Box<Opening>, opens: bool) -> Self {
+        let pairing = opening.pairing();
         let stage = Stage::Opening { opening, session: session.clone() };
-        Self { opens, stream: Stream::default(), stage, first: Turn::default() }
+        Self { opens, pairing, stream: Stream::default(), stage, first: Turn::default() }
     }
 
-    fn opening(session: &Arc<Session>, opened: Result<(Opening, Vec<Vec<u8>>), Refused>) -> Self {
+    fn opening(session: &Arc<Session>, opened: Result<(Opening, Vec<Vec<u8>>), Refused>, pairing: bool) -> Self {
         let (opening, messages) = match opened {
             Ok(opened) => opened,
             Err(why) => {
-                let first = Turn { end: Some(Over::Refused { why }), ..Turn::default() };
-                return Self { opens: true, stream: Stream::default(), stage: Stage::Over, first };
+                let first = Turn { end: Some(Over::Refused { why, pairing }), ..Turn::default() };
+                return Self { opens: true, pairing, stream: Stream::default(), stage: Stage::Over, first };
             }
         };
         let mut connection = Self::with(session, Box::new(opening), true);
         match messages.iter().map(|message| frame(message)).collect::<Result<Vec<_>, _>>() {
             Ok(framed) => connection.first.send = framed.concat(),
-            Err(_) => connection.finish(Over::Refused { why: Refused::Broken }),
+            Err(_) => connection.finish(Refused::Broken),
         }
         connection
     }
@@ -153,7 +165,7 @@ impl Connection {
             // Nothing more of this connection is sent, but the verdict that closes the opening: it was made before.
             turn.send.clear();
             turn.more = false;
-            turn.end = Some(Over::Refused { why });
+            turn.end = Some(self.refused(why));
             self.leave();
         }
         turn
@@ -166,16 +178,20 @@ impl Connection {
         turn.more = false;
         let cut = match self.leave() {
             Stage::Over => None,
-            Stage::Opening { .. } => Some(Over::Cut { opened: false }),
-            Stage::Exchange { .. } => Some(Over::Cut { opened: true }),
+            Stage::Opening { .. } => Some(Over::Cut { opened: false, pairing: self.pairing }),
+            Stage::Exchange { .. } => Some(Over::Cut { opened: true, pairing: self.pairing }),
         };
         turn.end = turn.end.or(cut);
         turn
     }
 
-    fn finish(&mut self, over: Over) {
-        self.first.end = Some(over);
+    fn finish(&mut self, why: Refused) {
+        self.first.end = Some(self.refused(why));
         self.leave();
+    }
+
+    fn refused(&self, why: Refused) -> Over {
+        Over::Refused { why, pairing: self.pairing }
     }
 
     // Over: nothing is held any more, neither the session nor what the socket left half read.
@@ -199,17 +215,18 @@ impl Connection {
         match &mut self.stage {
             Stage::Opening { opening, session } => {
                 let step = opening.receive(message);
+                self.pairing = opening.pairing();
                 for message in &step.send {
                     turn.send.extend(frame(message)?);
                 }
                 match step.end {
                     None => {}
                     Some(End::Refused(why)) => {
-                        turn.end = Some(Over::Refused { why });
+                        turn.end = Some(Over::Refused { why, pairing: self.pairing });
                         self.leave();
                     }
                     Some(End::Opened { channel, peer }) => {
-                        let exchange = Box::new(Exchange::new(session.clone(), peer, self.opens));
+                        let exchange = Box::new(Exchange::new(session.clone(), peer, self.opens, self.pairing));
                         let wire =
                             Box::new(Wire { channel, incoming: Messages::default(), outgoing: Outgoing::default() });
                         self.stage = Stage::Exchange { wire, exchange };
@@ -297,6 +314,7 @@ mod tests {
                 told(Some("recorded-1"), "title", "phone-2", "computer-1"),
                 told(None, "devices", "computer-1", "phone-2"),
             ],
+            pairing: false,
         });
         let json = |over: &Over| serde_json::from_str::<Value>(&over.json()).unwrap();
         assert_eq!(json(&synced), fixture["synced"]);
@@ -319,11 +337,22 @@ mod tests {
             | Refused::Broken
             | Refused::Locked) = why;
         }
-        let refused: Vec<Value> = whys.iter().map(|why| json(&Over::Refused { why: *why })).collect();
+        let refused: Vec<Value> = whys.iter().map(|why| json(&Over::Refused { why: *why, pairing: false })).collect();
         assert_eq!(Value::from(refused), fixture["refused"]);
-        let cut: Vec<Value> = [false, true].iter().map(|opened| json(&Over::Cut { opened: *opened })).collect();
+        let cut: Vec<Value> =
+            [false, true].iter().map(|opened| json(&Over::Cut { opened: *opened, pairing: false })).collect();
         assert_eq!(Value::from(cut), fixture["cut"]);
         assert_eq!(serde_json::from_str::<Value>(BROKEN).unwrap(), fixture["broken"]);
+        let paired = Over::Synced(Report {
+            peer: PublicKey::parse("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap(),
+            documents: 0,
+            audios: 0,
+            conflicts: Vec::new(),
+            pairing: true,
+        });
+        let pairing =
+            [paired, Over::Refused { why: Refused::Expired, pairing: true }, Over::Cut { opened: true, pairing: true }];
+        assert_eq!(Value::from(pairing.iter().map(json).collect::<Vec<_>>()), fixture["pairing"]);
     }
 
     // What an app reads of how a connection ended.
@@ -532,7 +561,7 @@ mod tests {
         let refused = phone.session.dial(&"7".repeat(64)).unwrap();
         let mut cut = phone.session.dial(&linked_key(&phone, &computer)).unwrap();
         assert!(cut.receive(&[]).end.is_none());
-        assert!(matches!(cut.closed().end, Some(Over::Cut { opened: false })));
+        assert!(matches!(cut.closed().end, Some(Over::Cut { opened: false, .. })));
         let mut opened = phone.session.answer();
         assert!(opened.closed().end.is_some());
         let phone = phone.relaunched();
@@ -581,6 +610,43 @@ mod tests {
         opened.run();
         assert_eq!(opened.ended().map(said), [cut(true), cut(true)]);
         assert!(near.has_part("recorded-3") && !near.has_audio("recorded-3"));
+    }
+
+    // A computer listens all the time: the end of the QR it shows must stand apart from the synchronisations of its
+    // devices, and a stranger stays out of both.
+    #[test]
+    fn the_ends_of_a_pairing_say_so_and_no_other_does() {
+        let pairing = |over: &Over| said(over).get("pairing").cloned();
+        let (phone, computer) = (Peer::new(1, START, &[], &[]), Peer::new(2, START, &[], &[]));
+        assert_eq!(
+            pair(&phone, &computer).ended().map(pairing),
+            [Some(serde_json::json!(true)), Some(serde_json::json!(true))]
+        );
+        assert_eq!(connect(&phone, &computer).ended().map(pairing), [None, None]);
+
+        // A QR used up is refused at its header, which said it was a pairing: the one who scans hears nothing.
+        let text = computer.session.invite("Ordinateur", "127.0.0.1:4242").unwrap();
+        Duo::new(phone.session.join(&text, "Téléphone").unwrap(), computer.session.answer()).run();
+        let mut again = Duo::new(phone.session.join(&text, "Téléphone").unwrap(), computer.session.answer());
+        again.run();
+        let ended = [
+            serde_json::json!({"type": "cut", "opened": false, "pairing": true}),
+            serde_json::json!({"type": "refused", "why": "expired", "pairing": true}),
+        ];
+        assert_eq!(again.ended().map(said), ended);
+
+        // Refused before a word, the one who scans knows it was a pairing all the same.
+        let own = phone.session.invite("Téléphone", "127.0.0.1:4242").unwrap();
+        let refused = phone.session.join(&own, "Téléphone").unwrap().receive(&[]).end.unwrap();
+        assert_eq!(said(&refused), serde_json::json!({"type": "refused", "why": "broken", "pairing": true}));
+
+        // A stranger who says nothing, or a header that is none: no pairing to tell.
+        assert_eq!(
+            said(&computer.session.answer().closed().end.unwrap()),
+            serde_json::json!({"type": "cut", "opened": false})
+        );
+        let broken = computer.session.answer().receive(&[0, 9, b'N', b'T', b'T', b'L', b'I', b'N', b'K', b'2', b'X']);
+        assert_eq!(said(&broken.end.unwrap()), serde_json::json!({"type": "refused", "why": "broken"}));
     }
 
     #[test]
@@ -719,7 +785,7 @@ mod tests {
     // The phone, listening, for the computer it knows.
     fn listening(phone: &Peer, computer: &Peer) -> Exchange {
         let key = PublicKey::parse(&linked_key(phone, computer)).unwrap();
-        Exchange::new(phone.session.clone(), key, false)
+        Exchange::new(phone.session.clone(), key, false, false)
     }
 
     fn bytes_of(peer: &Peer, name: &Name) -> Vec<u8> {
@@ -881,7 +947,7 @@ mod tests {
         let good = conversation(&computer);
         each_damaged(&[&witness, &witness_v2, &good], 300, |bytes| {
             for opens in [false, true] {
-                let mut exchange = Exchange::new(phone.session.clone(), key, opens);
+                let mut exchange = Exchange::new(phone.session.clone(), key, opens, false);
                 let (mut out, mut messages) = (Outgoing::default(), Messages::default());
                 exchange.send(&mut out, ROOM).unwrap();
                 messages.push(bytes);

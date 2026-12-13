@@ -173,7 +173,8 @@ describe("the small window of a recording", () => {
 describe("the panel of a QR", () => {
   const phone = { key: "a".repeat(64), device: "phone-2", name: "Pixel de Lucas" };
   const invitation: Invitation = { qr: "NOTITIA1:K:S:192.168.1.20:52000", until: 300_000, endedBefore: 1 };
-  const ended = (end: ConnectionEnd, count = 2) => ({ devices: [phone], connection: { end, count } });
+  const ended = (end: ConnectionEnd, count = 2) => ({ devices: [phone], connection: { end: { ...end, pairing: true as const }, count } });
+  const routine = (end: ConnectionEnd, count = 2) => ({ devices: [phone], connection: { end, count } });
 
   it("shows the QR and the time left while it lives", () => {
     expect(linkStep(ended({ type: "cut", opened: true }, 1), invitation, 60_000)).toEqual({ kind: "showing", qr: invitation.qr, leftMs: 240_000 });
@@ -183,12 +184,20 @@ describe("the panel of a QR", () => {
   it("says the phone linked, by the name it gave", () => {
     const synced: ConnectionEnd = { type: "synced", peer: phone.key, documents: 2, audios: 1, conflicts: [] };
     expect(linkStep(ended(synced), invitation, 60_000)).toEqual({ kind: "linked", name: "Pixel de Lucas" });
-    expect(linkStep({ devices: [], connection: { end: synced, count: 2 } }, invitation, 60_000)).toEqual({ kind: "linked", name: undefined });
+    expect(linkStep({ devices: [], connection: { end: { ...synced, pairing: true }, count: 2 } }, invitation, 60_000)).toEqual({ kind: "linked", name: undefined });
+  });
+
+  it("keeps the QR through the synchronisations of the devices already linked", () => {
+    const synced: ConnectionEnd = { type: "synced", peer: phone.key, documents: 2, audios: 1, conflicts: [] };
+    for (const end of [synced, { type: "cut", opened: true }, { type: "refused", why: "forgotten" }] as ConnectionEnd[]) {
+      expect(linkStep(routine(end), invitation, 60_000)).toEqual({ kind: "showing", qr: invitation.qr, leftMs: 240_000 });
+    }
   });
 
   it("keeps the QR through a stranger or an old code, which end before opening", () => {
     for (const end of [{ type: "refused", why: "broken" }, { type: "cut", opened: false }] as ConnectionEnd[]) {
       expect(linkStep(ended(end), invitation, 60_000).kind).toBe("showing");
+      expect(linkStep(routine(end), invitation, 60_000).kind).toBe("showing");
     }
   });
 

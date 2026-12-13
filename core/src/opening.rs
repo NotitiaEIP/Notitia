@@ -222,6 +222,8 @@ enum Moved {
 pub(crate) struct Opening {
     library: Arc<Library>,
     state: State,
+    // A pairing, by a QR: from the start for the one who scans, from a sound header for the one who answers.
+    pairing: bool,
 }
 
 fn header(mode: u8) -> [u8; HEADER_BYTES] {
@@ -290,13 +292,19 @@ impl Opening {
         let mut handshake = Handshake::initiate(identity, &key, mode, &header).map_err(said)?;
         let one = handshake.write(b"").map_err(said)?;
         let to = Aim { key, own: identity.public() };
+        let pairing = asking.is_some();
         let state = State::Two { handshake, to, asking };
-        Ok((Self { library: library.clone(), state }, vec![header.to_vec(), one]))
+        Ok((Self { library: library.clone(), state, pairing }, vec![header.to_vec(), one]))
     }
 
     // The side that answers: it has nothing to send until the first messages come.
     pub fn answer(library: &Arc<Library>) -> Self {
-        Self { library: library.clone(), state: State::Header }
+        Self { library: library.clone(), state: State::Header, pairing: false }
+    }
+
+    // Whether this is a pairing, as far as this device knows: an app tells the end of one apart from a synchronisation.
+    pub fn pairing(&self) -> bool {
+        self.pairing
     }
 
     pub fn receive(&mut self, message: &[u8]) -> Step {
@@ -311,7 +319,7 @@ impl Opening {
         }
     }
 
-    fn advance(&self, state: State, message: &[u8]) -> Result<Moved, Refused> {
+    fn advance(&mut self, state: State, message: &[u8]) -> Result<Moved, Refused> {
         match state {
             State::Header => self.header(message),
             State::One { mut handshake, secret, own } => {
@@ -328,7 +336,7 @@ impl Opening {
 
     // The mark and the version are read before anything is encrypted, so that the older of two apps can tell the
     // newer is, and say so back. The length and the mode are this version's alone to check.
-    fn header(&self, message: &[u8]) -> Result<Moved, Refused> {
+    fn header(&mut self, message: &[u8]) -> Result<Moved, Refused> {
         let version = version_of(message).ok_or(Refused::Broken)?;
         let mode = message.get(HEADER_BYTES - 1).copied().filter(|mode| [PAIRING, LINKED].contains(mode));
         // Both ways, so that whichever of the two is older learns it from the other's header, before any encryption.
@@ -337,6 +345,8 @@ impl Opening {
             return Ok(Moved::Over(vec![header(mode.unwrap_or(LINKED)).to_vec()], End::Refused(refused)));
         }
         let mode = mode.filter(|_| message.len() == HEADER_BYTES).ok_or(Refused::Broken)?;
+        // Before what may refuse it: a QR used up or a lock is the end of this pairing, for the app to say.
+        self.pairing = mode == PAIRING;
         // Not drawn for a stranger: a device that was never paired has no key to answer with, and answers nobody.
         let identity = self.library.identity().ok_or(Refused::Locked)?;
         let secret = match mode {

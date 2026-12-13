@@ -25,7 +25,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Vue « Actions » de toutes les réunions | Fait |
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, micro, rappel RGPD, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
-| **Relier un téléphone** par QR code, et « Mes appareils » avec « Retirer » | Fait côté ordinateur ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) : l'ordinateur écoute tant que le QR vit, l'appairage fait la première synchro. Le scan sur Android vient avec US-102, la synchro aux connexions suivantes avec US-103. Voir « Relier un téléphone » |
+| **Relier un téléphone** par QR code, et « Mes appareils » avec l'heure de la dernière synchro et « Retirer » | Fait ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) : l'appairage fait la première synchro, puis l'ordinateur reste joignable sur le Wi-Fi et s'y annonce (DNS-SD) tant qu'un appareil est relié. Le téléphone qui le retrouve et se synchronise seul vient avec T-154. Voir « Relier un téléphone » |
 | **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Le modèle de transcription »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
 | **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
@@ -62,7 +62,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Pour… | Voir |
 | --- | --- |
 | Ouvrir le cœur, relayer ses événements, les demandes | `host/src/desktop.rs` |
-| Le lien avec un téléphone : l'écoute, l'adresse, la boucle d'une connexion | `host/src/link.rs`, seul fichier de l'app qui ouvre un socket |
+| Le lien avec un téléphone : la porte où l'ordinateur écoute, son port, la boucle d'une connexion | `host/src/link.rs` ; l'adresse et l'annonce DNS-SD dans `host/src/link/network.rs`. Seuls fichiers de l'app qui ouvrent un socket |
 | Le modèle de transcription offert au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
@@ -93,8 +93,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `recording_command(command)` | `pause`, `resume`, `stop` ou `dismiss` |
 | `microphones` | Les noms des micros que le système montre |
 | `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
-| `link_invite(fallback)` | Le texte du QR qu'un téléphone scanne, et l'écoute qui va avec, 5 minutes au plus. `fallback` nomme l'ordinateur si le système ne lui donne pas de nom. Refusé avec `offline` (aucun réseau local) ou `locked` (pas de clé, ou un fichier du lien d'une app plus récente) |
-| `link_stop` | Le panneau du QR est fermé : l'ordinateur n'écoute plus. Une connexion en cours continue |
+| `link_invite(fallback)` | Le texte du QR qu'un téléphone scanne, qui donne l'adresse de la porte, ouverte tant que le QR vit (5 minutes au plus). `fallback` nomme l'ordinateur si le système ne lui donne pas de nom. Refusé avec `offline` (aucun réseau local) ou `locked` (pas de clé, ou un fichier du lien d'une app plus récente) |
+| `link_stop` | Le panneau du QR est fermé : la porte ne reste que pour les appareils reliés. Une connexion en cours continue |
 | `floating_drag` | Déplace la petite fenêtre d'un enregistrement, qui n'a pas de cadre, tant que le bouton de la souris est enfoncé |
 | `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
@@ -231,20 +231,28 @@ Réglages › Appareils montre « Mes appareils », avec « Retirer » pour chac
 est celui du cœur ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) ; l'app ne fait que porter ses octets
 (`host/src/link.rs`) :
 
-- **Le QR** porte la clé publique de l'ordinateur, un secret à usage unique et l'adresse où il écoute
-  (`NOTITIA1:<clé>:<secret>:<ip>:<port>`). L'adresse est celle de la route par défaut : pas celle d'un conteneur ou d'une
-  machine virtuelle. Il vit 5 minutes, et un nouveau remplace l'ancien.
-- **L'ordinateur n'écoute que tant que le QR vit**, sur cette seule adresse : l'appairage, la fermeture du panneau et
-  les 5 minutes ferment l'écoute. Une connexion en cours n'est jamais coupée par eux : l'appairage enchaîne sur la
-  première synchro, sur la même connexion.
+- **Une seule porte** (règle 36 de l'ADR) : l'ordinateur écoute tant que l'app est ouverte et qu'un appareil est relié,
+  ou qu'un QR est affiché. Sans appareil relié ni QR, rien n'écoute. Un fil, le gardien, l'ouvre et la ferme ; il dort
+  sans aucun réveil quand personne n'en veut.
+- **Sur une seule adresse**, celle de la route par défaut : pas celle d'un conteneur ou d'une machine virtuelle. Changer
+  de Wi-Fi la déplace en 2 s au plus, avec le même port.
+- **Le même port d'un lancement à l'autre**, gardé dans `link-port` à côté des réunions : la dernière adresse que le
+  téléphone retient reste bonne. Pris par un autre programme, il en vient un neuf.
+- **L'annonce DNS-SD** `_notitia._tcp` : un nom tiré au hasard à chaque ouverture de la porte, son adresse et son port,
+  rien d'autre (ni nom d'utilisateur, ni nom d'ordinateur, ni TXT). Elle est retirée quand la porte se ferme. Pour la
+  voir sous Linux : `avahi-browse -rt _notitia._tcp`.
+- **Le QR** porte la clé publique de l'ordinateur, un secret à usage unique et l'adresse de la porte
+  (`NOTITIA1:<clé>:<secret>:<ip>:<port>`). Il vit 5 minutes, et un nouveau remplace l'ancien, sur la même porte. Le
+  panneau ne lit que les fins d'un appairage (`"pairing": true`) : une synchro d'un appareil déjà relié ne le change pas.
 - **Chaque connexion vit sur son fil** (quatre au plus), suit la boucle de la règle 35 et se ferme après 30 s sans un
-  octet. Sa fin part à la fenêtre (`connection`). Un inconnu sur le réseau, ou un téléphone qui scanne un vieux code,
-  finit `broken` ou `cut` avant l'ouverture : le QR reste affiché.
-- **Fermer ou recharger l'app coupe les connexions** et attend qu'elles lâchent le cœur : sinon le cœur rouvert serait
-  `busy`.
+  octet. Sa fin part à la fenêtre (`connection`). Une porte qui se ferme (le dernier appareil retiré) ne coupe jamais une
+  connexion en cours. Un inconnu sur le réseau, ou un téléphone qui scanne un vieux code, finit `broken` ou `cut` avant
+  l'ouverture : le QR reste affiché.
+- **Fermer ou recharger l'app coupe les connexions**, retire l'annonce et attend que tout lâche le cœur : sinon le cœur
+  rouvert serait `busy`.
 - **La première écoute** fait demander au pare-feu de Windows s'il laisse passer Notitia sur les réseaux privés : il faut
-  accepter. Sous Linux, un pare-feu `ufw` actif bloque l'écoute, sur un port qui change à chaque QR : le téléphone ne
-  trouve alors personne. US-103 dira quand le réseau bloque les échanges.
+  accepter. Sous Linux, un pare-feu `ufw` actif bloque l'écoute : il faut ouvrir le port écrit dans `link-port` en TCP,
+  et 5353 en UDP pour l'annonce. US-103 dira quand le réseau bloque les échanges.
 
 Pour l'essayer sans téléphone, la démo (`npm run dev`, dans un navigateur) relie un « Pixel de démo » six secondes après
 l'affichage du QR.
@@ -290,9 +298,10 @@ Ce que l'app tient par construction, en plus des règles du cœur :
   la petite fenêtre d'un enregistrement, qui ne peut que suivre l'enregistrement, le mettre en pause ou l'arrêter). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
   ouverte quand on relance Notitia. Sa politique de contenu (`tauri.conf.json`) n'autorise que l'interface elle-même et le
   canal interne de Tauri : pas de police, de script ni d'image venus d'Internet. Pas de télémétrie, pas de rapport
-  d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener` et
-  `UdpSocket` partout sauf dans `host/src/link.rs`, le lien vers les appareils de l'utilisateur, sur le réseau local et
-  chiffré de bout en bout par le cœur ; et `deny.toml` refuse les clients HTTP et TLS (`reqwest`, `hyper`, `rustls`, `openssl`…) et les SDK de
+  d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener`,
+  `UdpSocket` et le répondeur DNS-SD (`mdns_sd::ServiceDaemon`) partout sauf dans `host/src/link.rs` et `host/src/link/`,
+  le lien vers les appareils de l'utilisateur, sur le réseau local, chiffré de bout en bout par le cœur, et son annonce,
+  qui ne nomme personne ; et `deny.toml` refuse les clients HTTP et TLS (`reqwest`, `hyper`, `rustls`, `openssl`…) et les SDK de
   mesure (`sentry`…) : `cargo deny check bans licenses sources` échoue si l'un d'eux entre dans l'arbre.
 - **Données en local, hors du profil itinérant.** Les réunions vivent dans le dossier de données *locales* de
   l'utilisateur : `~/.local/share/com.notitia.desktop/meetings` sous Linux, `%LOCALAPPDATA%\com.notitia.desktop\meetings`
@@ -340,8 +349,10 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 5. Enregistrer cinq minutes, arrêter, relancer l'app, réécouter : le son doit être clair et complet.
 6. Débrancher le micro en pleine réunion : l'enregistrement passe à « interrompu » et se reprend.
 7. Ranger une réunion dans un dossier, lui mettre un tag, la mettre à la corbeille, relancer l'app : tout est resté. « Supprimer définitivement » l'efface avec son audio.
-8. Relier un téléphone (avec US-102 côté Android) : le QR s'affiche, le téléphone le scanne sur le même Wi-Fi, les deux
-   se voient dans « Mes appareils », une réunion passe, « Retirer » marche. Sous Windows, le pare-feu demande une fois.
+8. Relier un téléphone : le QR s'affiche, le téléphone le scanne sur le même Wi-Fi, les deux se voient dans « Mes
+   appareils », avec l'heure de la synchro, une réunion passe, « Retirer » marche. Sous Windows, le pare-feu demande une
+   fois. Avec un appareil relié, `avahi-browse -rt _notitia._tcp` (Linux) montre l'annonce : un nom de 16 chiffres
+   hexadécimaux, une seule IPv4, aucun TXT ; relancer l'app garde le port et change le nom ; retirer l'appareil la retire.
 9. Chaque action de la fenêtre principale (ouvrir, lire, enregistrer, réglages, modèles) et de la petite fenêtre (pause,
    arrêt, retour) marche : une commande oubliée dans une capacité n'est refusée qu'à l'appel.
 10. La petite fenêtre d'un enregistrement, pendant un vrai appel Teams : elle reste au-dessus, se déplace, ne prend pas le focus (voir « L'essayer », plus haut). Sous Windows 11 comme sous Ubuntu en Wayland.
