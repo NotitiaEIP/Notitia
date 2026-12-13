@@ -1,0 +1,329 @@
+package com.example.notitia.bridge
+
+import com.example.notitia.meeting.LinkedDevice
+import com.example.notitia.meeting.RecorderState
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// A door that would not take a key is tried again with it past this: a handshake the Wi-Fi cut hides no computer long.
+private val REMEMBERED = 10.minutes
+
+// The announcements this app has seen, so that one seen again is no moment: a few hundred bytes at most.
+private const val MOST_SEEN = 64
+
+// This phone synchronises on its own with the devices it is linked to, in the foreground (docs/adr/0020, rule 37):
+// SyncPlan says when, this carries each synchronisation, one at a time. Every input goes through one coroutine, the
+// only one that touches the plan and what is remembered between two synchronisations, so neither needs a lock.
+internal class CoreSyncs(
+    private val session: CoreSession,
+    private val dialer: LinkDialer,
+    private val finder: LinkFinder,
+    private val foreground: StateFlow<Boolean>,
+    private val scope: CoroutineScope,
+    // The socket blocks while it connects, and the networks of the phone are read from the system.
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    // A clock that never goes back: the plan only compares its times.
+    private val clock: () -> Duration = TimeSource.Monotonic.markNow()::elapsedNow,
+    private val wait: suspend (Duration) -> Unit = { delay(it) },
+) {
+    private sealed interface Input {
+        data class Foreground(val now: Boolean) : Input
+
+        // The change counter of the session, as it was told.
+        data class Changes(val count: Long) : Input
+
+        data object Recorded : Input
+
+        data class Announced(val now: Set<Announcement>) : Input
+
+        data object Due : Input
+
+        data class Ended(val pass: Pass) : Input
+    }
+
+    private val inputs = Channel<Input>(Channel.UNLIMITED)
+    private val plan = SyncPlan()
+    private val carrying = MutableStateFlow<String?>(null)
+
+    // Each live announcement, read by every synchronisation as it goes.
+    private val announced = MutableStateFlow(emptySet<Announcement>())
+
+    // What only the coroutine of the inputs touches.
+    private val seen = LinkedHashSet<Announcement>()
+    private val foundMeanwhile = mutableSetOf<Announcement>()
+    private var lastAnswered = emptySet<String>()
+    private val refused = mutableMapOf<Refusal, Duration>()
+    private var running = false
+    private var accounted = 0L
+    private var timer: Job? = null
+    private var timerAt: Duration? = null
+
+    // The key of the device a connection is carried with, while it is.
+    val syncing: StateFlow<String?> = carrying.asStateFlow()
+
+    init {
+        scope.launch {
+            // Once the meetings are listed, the devices are: the core tells them as it opens.
+            session.meetings.first { it != null }
+            accounted = session.changes.value
+            follow()
+            for (input in inputs) take(input)
+        }
+    }
+
+    private fun follow() {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { foreground.collect { inputs.send(Input.Foreground(it)) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { session.changes.collect { inputs.send(Input.Changes(it)) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var was: RecorderState = session.recorder.value
+            session.recorderChanges.collect { now ->
+                // The core says Idle once the audio is sealed and the duration written.
+                if (was is RecorderState.Active && now == RecorderState.Idle) inputs.send(Input.Recorded)
+                was = now
+            }
+        }
+        // The search runs while it can find anything: in the foreground, linked to a device, and let reach the network.
+        scope.launch {
+            combine(foreground, session.linkedDevices) { open, devices -> open && devices.isNotEmpty() }
+                .distinctUntilChanged()
+                .collectLatest { searching ->
+                    try {
+                        if (searching) {
+                            // Asked again each minute: a permission given from the app's own question is no return.
+                            while (!dialer.allowed) wait(EVERY)
+                            finder.announced().collect { inputs.send(Input.Announced(it)) }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A search the system failed leaves the last addresses alone until the next return.
+                    } finally {
+                        withContext(NonCancellable) { inputs.send(Input.Announced(emptySet())) }
+                    }
+                }
+        }
+    }
+
+    private fun take(input: Input) {
+        val now = clock()
+        val run = when (input) {
+            is Input.Foreground -> if (input.now) {
+                plan.opened(now)
+            } else {
+                plan.closed()
+                null
+            }
+            // A change counted by a synchronisation, or told while one runs, is the synchronisation's.
+            is Input.Changes -> {
+                if (!running && input.count > accounted) {
+                    accounted = input.count
+                    plan.changed(now)
+                }
+                null
+            }
+            Input.Recorded -> plan.moment(now)
+            is Input.Announced -> announce(input.now, now)
+            Input.Due -> {
+                timerAt = null
+                plan.due(now)
+            }
+            is Input.Ended -> end(input.pass, now)
+        }
+        run?.let { start(now) }
+        rearm()
+    }
+
+    // A door seen for the first time is a moment, unless the synchronisation under way, or the last one, reached its
+    // address: the search finds the computer a second after the opening's synchronisation has.
+    private fun announce(now: Set<Announcement>, at: Duration): SyncPlan.Run? {
+        announced.value = now
+        refused.keys.retainAll { it.announcement in now }
+        val fresh = now.filter { seen.add(it) }
+        while (seen.size > MOST_SEEN) seen.remove(seen.first())
+        return when {
+            running -> {
+                foundMeanwhile += fresh
+                null
+            }
+            fresh.any { it.address !in lastAnswered } -> plan.moment(at)
+            else -> null
+        }
+    }
+
+    private fun end(pass: Pass, now: Duration): SyncPlan.Run? {
+        running = false
+        val count = session.changes.value
+        val news = pass.documents > 0 || count > accounted
+        accounted = count
+        pass.refused.forEach { refused[it] = now }
+        lastAnswered = pass.answered.toSet()
+        val missed = foundMeanwhile.any { it.address !in lastAnswered }
+        foundMeanwhile.clear()
+        return plan.ended(now, news) ?: if (missed) plan.moment(now) else null
+    }
+
+    private fun start(now: Duration) {
+        running = true
+        accounted = session.changes.value
+        refused.entries.removeAll { (_, at) -> now - at >= REMEMBERED }
+        val pass = Pass(refused.keys.toSet())
+        scope.launch {
+            try {
+                carry(pass)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A dialer that throws ends this synchronisation, never the app: the next one tries again.
+            } finally {
+                carrying.value = null
+                inputs.trySend(Input.Ended(pass))
+            }
+        }
+    }
+
+    // One timer, for the time the plan says: early or late, due reads the time again.
+    private fun rearm() {
+        val at = plan.wake
+        if (at == timerAt) return
+        timer?.cancel()
+        timerAt = at
+        timer = at?.let {
+            scope.launch {
+                wait(it - clock())
+                inputs.send(Input.Due)
+            }
+        }
+    }
+
+    // Each linked device in turn, the ones reached before first, while the app stays in the foreground: a connection
+    // under way ends on its own, bounded by the quiet of its socket, and no other starts.
+    private suspend fun carry(pass: Pass) {
+        if (!dialer.allowed) return
+        val subnets = withContext(io) { dialer.subnets() }
+        for (device in session.linkedDevices.value.sortedBy { it.address == null }) {
+            for (address in pass.candidates(device, announced.value, subnets)) {
+                if (!foreground.value) return
+                val tried = attempt(device, address) ?: return
+                pass.tried(device, address, tried, announced.value)
+                if (tried != Attempt.Elsewhere && tried != Attempt.Silent) break
+            }
+        }
+    }
+
+    // null when the core is not open: nothing more can be carried.
+    private suspend fun attempt(device: LinkedDevice, address: String): Attempt? {
+        val socket = withContext(io) { dialer.connect(address) } ?: return Attempt.Silent
+        carrying.value = device.key
+        val told = try {
+            session.sync(device.key, socket)
+        } finally {
+            carrying.value = null
+        } ?: return null
+        return when (val end = readConnectionEnd(told)) {
+            is ConnectionEnd.Synced -> {
+                if (address != device.address) session.send(Reached(device.key, address))
+                Attempt.Synced(end.documents)
+            }
+            // Before the keys are proved, the answer says this door is not this device's: another may be behind it.
+            is ConnectionEnd.Cut if !end.opened -> Attempt.Elsewhere
+            is ConnectionEnd.Refused if end.why == ConnectionEnd.Why.Newer || end.why == ConnectionEnd.Why.Older ->
+                Attempt.Elsewhere
+            else -> Attempt.Ended
+        }
+    }
+}
+
+// How a try at an address ended.
+internal sealed interface Attempt {
+    // Nothing answered in time.
+    data object Silent : Attempt
+
+    // Something answered that is not this device, or not one this app can talk to.
+    data object Elsewhere : Attempt
+
+    data class Synced(val documents: Int) : Attempt
+
+    // The device answered, and the connection ended otherwise: refused, or cut once open.
+    data object Ended : Attempt
+}
+
+// An announcement that would not take a key, remembered so that it is not knocked on again with it every minute.
+internal data class Refusal(val announcement: Announcement, val key: String)
+
+// One synchronisation: what it was given, and what it learnt on its way, touched by its own coroutine only until it ends.
+internal class Pass(private val remembered: Set<Refusal>) {
+    private val silent = mutableSetOf<String>()
+
+    // Where a device answered, and which: the door of one device is no other's.
+    private val answeredBy = mutableMapOf<String, String>()
+
+    val answered: Set<String>
+        get() = answeredBy.keys
+
+    var documents = 0
+        private set
+
+    // Learnt on the way, for the next synchronisations.
+    val refused = mutableSetOf<Refusal>()
+
+    fun candidates(device: LinkedDevice, announced: Set<Announcement>, subnets: List<Subnet>): List<String> {
+        val hidden = (remembered + refused).filter { it.key == device.key }.map { it.announcement }.toSet()
+        val taken = silent + answeredBy.filterValues { it != device.key }.keys
+        return candidates(device.address, announced.filter { it !in hidden }, announced, taken, subnets)
+    }
+
+    fun tried(device: LinkedDevice, address: String, attempt: Attempt, announced: Set<Announcement>) {
+        when (attempt) {
+            Attempt.Silent -> silent += address
+            Attempt.Elsewhere -> refused += announced.filter { it.address == address }.map { Refusal(it, device.key) }
+            is Attempt.Synced -> {
+                answeredBy[address] = device.key
+                documents += attempt.documents
+            }
+            Attempt.Ended -> answeredBy[address] = device.key
+        }
+    }
+}
+
+// The addresses to try for a device, in order. The last one that worked comes first while it is still announced, or
+// while nothing else is; else after those announced, for the device may have moved to another network. It is tried only
+// on a network of this phone, never through a carrier's, and announced it needs no such check: it is on this one.
+// open: the announcements that may take this device's key; all: every one, to tell if the last address is announced.
+internal fun candidates(
+    last: String?,
+    open: List<Announcement>,
+    all: Set<Announcement>,
+    taken: Set<String>,
+    subnets: List<Subnet>,
+): List<String> {
+    val lastAnnounced = last != null && all.any { it.address == last }
+    val reachable = last?.takeIf { it !in taken }?.takeIf { address ->
+        lastAnnounced || LinkAddress.read(address)?.let { read -> subnets.any { it.holds(read) } } == true
+    }
+    val others = open.map { it.address }.filter { it != last && it !in taken }.distinct()
+    return when {
+        reachable == null -> others
+        lastAnnounced || others.isEmpty() -> listOf(reachable) + others
+        else -> others + reachable
+    }
+}

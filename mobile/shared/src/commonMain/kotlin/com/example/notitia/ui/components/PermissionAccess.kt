@@ -24,3 +24,7 @@ expect fun rememberMicrophoneAccess(): PermissionAccess
 // that reaches it.
 @Composable
 expect fun rememberLinkAccess(): PermissionAccess
+
+// What the syncs with a linked computer need, where the system guards it: the local network.
+@Composable
+expect fun rememberLocalNetworkAccess(): PermissionAccess

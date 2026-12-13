@@ -39,9 +39,19 @@ import com.example.notitia.ui.components.NotitiaButton
 import com.example.notitia.ui.components.QrViewfinder
 import com.example.notitia.ui.components.cardShadow
 import com.example.notitia.ui.components.rememberLinkAccess
+import com.example.notitia.ui.components.rememberLocalNetworkAccess
+import com.example.notitia.ui.components.rememberToday
+import com.example.notitia.ui.meetings.MeetingDay
+import com.example.notitia.ui.meetings.clockTime
+import com.example.notitia.ui.meetings.shortDateLabel
 import com.example.notitia.ui.theme.NotitiaPreviews
 import com.example.notitia.ui.theme.NotitiaTheme
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.check_circle
 import notitia.shared.generated.resources.devices_back_description
@@ -52,8 +62,16 @@ import notitia.shared.generated.resources.devices_forget_message
 import notitia.shared.generated.resources.devices_forget_title
 import notitia.shared.generated.resources.devices_link
 import notitia.shared.generated.resources.devices_link_footer
+import notitia.shared.generated.resources.devices_network_allow
+import notitia.shared.generated.resources.devices_network_off
+import notitia.shared.generated.resources.devices_never_synced
 import notitia.shared.generated.resources.devices_none
 import notitia.shared.generated.resources.devices_private
+import notitia.shared.generated.resources.devices_synced_date
+import notitia.shared.generated.resources.devices_synced_today
+import notitia.shared.generated.resources.devices_synced_weekday
+import notitia.shared.generated.resources.devices_synced_yesterday
+import notitia.shared.generated.resources.devices_syncing
 import notitia.shared.generated.resources.info
 import notitia.shared.generated.resources.link_broken
 import notitia.shared.generated.resources.link_connecting
@@ -79,13 +97,16 @@ import notitia.shared.generated.resources.scan_viewfinder
 import notitia.shared.generated.resources.settings
 import notitia.shared.generated.resources.settings_back_description
 import notitia.shared.generated.resources.settings_devices
+import notitia.shared.generated.resources.weekdays_in_sentence
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 
-// As « Mes appareils » on the computer: the devices linked, each removed after a question, and a computer linked by
-// the QR it shows. Where a linking stands shows on top, until the page is left. The camera and the local network are
-// asked for when the user touches « Relier un ordinateur », never before: onScan opens the camera once allowed.
+// As « Mes appareils » on the computer: the devices linked, each with its last sync and removed after a question, and a
+// computer linked by the QR it shows. Where a linking stands shows on top, until the page is left. The camera and the
+// local network are asked for when the user touches « Relier un ordinateur », never before: onScan opens the camera
+// once allowed. syncing: the key of the device a synchronisation is carried with.
 @Composable
 fun DevicesScreen(
     devices: List<LinkedDevice>,
@@ -95,10 +116,17 @@ fun DevicesScreen(
     onForget: (LinkedDevice) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    syncing: String? = null,
 ) {
     val spacing = NotitiaTheme.spacing
     val access = rememberLinkAccess()
+    val network = rememberLocalNetworkAccess()
     var refused by remember { mutableStateOf(false) }
+    var networkRefused by remember { mutableStateOf(false) }
+    val shownSyncing = shownAfter(syncing, SYNCING_SHOWN_AFTER)
+    val today = rememberToday()
+    val now = remember(today, devices) { Clock.System.now() }
+    val zone = remember(today) { TimeZone.currentSystemDefault() }
     var asked by remember { mutableStateOf<Pair<LinkedDevice, Rect?>?>(null) }
     // Read only when a row is touched, so a layout writes here without recomposing anything.
     val rows = remember { mutableMapOf<String, Rect>() }
@@ -123,11 +151,27 @@ fun DevicesScreen(
                 if (index > 0) RowDivider()
                 SettingRow(
                     label = device.name,
+                    detail = syncLine(device.syncedAt, device.key == shownSyncing, now, zone).text(),
                     modifier = Modifier.onGloballyPositioned { rows[device.key] = it.boundsInWindow() },
                 ) {
                     ForgetButton(device.name) { asked = device to rows[device.key] }
                 }
             }
+        }
+        // Taken back in the system's settings, or by Android from an app left unused: the syncs try nothing meanwhile.
+        if (canLink && devices.isNotEmpty() && !network.granted && !(refused && !access.granted)) {
+            Text(
+                text = stringResource(Res.string.devices_network_off),
+                style = NotitiaTheme.typography.body,
+                modifier = Modifier.padding(top = spacing.xl),
+            )
+            NotitiaButton(
+                text = stringResource(if (networkRefused) Res.string.scan_access_settings else Res.string.devices_network_allow),
+                onClick = {
+                    if (networkRefused) network.openSettings() else network.request { granted -> networkRefused = !granted }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = spacing.l),
+            )
         }
         // Refused once, the system asks no more: the settings are where it is undone, and coming back reads it again.
         if (canLink && refused && !access.granted) {
@@ -238,6 +282,36 @@ private fun LinkStatus(linking: Linking, modifier: Modifier = Modifier) {
     }
 }
 
+// A synchronisation with nothing to tell lasts milliseconds, each minute: only a longer one shows.
+private val SYNCING_SHOWN_AFTER = 600.milliseconds
+
+// value once it has stayed for after; nothing at once when it goes or changes.
+@Composable
+private fun shownAfter(value: String?, after: Duration): String? {
+    var shown by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(value) {
+        shown = null
+        if (value != null) {
+            delay(after)
+            shown = value
+        }
+    }
+    return shown
+}
+
+@Composable
+private fun SyncLine.text(): String = when (this) {
+    SyncLine.Syncing -> stringResource(Res.string.devices_syncing)
+    SyncLine.Never -> stringResource(Res.string.devices_never_synced)
+    is SyncLine.Synced -> when (val on = day) {
+        is MeetingDay.Today -> stringResource(Res.string.devices_synced_today, clockTime(on.time))
+        is MeetingDay.Yesterday -> stringResource(Res.string.devices_synced_yesterday, clockTime(on.time))
+        is MeetingDay.ThisWeek ->
+            stringResource(Res.string.devices_synced_weekday, stringArrayResource(Res.array.weekdays_in_sentence)[on.dayOfWeek.ordinal])
+        is MeetingDay.Earlier -> stringResource(Res.string.devices_synced_date, shortDateLabel(on.date))
+    }
+}
+
 private val LinkProblem.message: StringResource
     get() = when (this) {
         LinkProblem.Unreachable -> Res.string.link_unreachable
@@ -307,7 +381,10 @@ fun ScanScreen(
 @Composable
 private fun DevicesScreenPreview() = NotitiaTheme {
     DevicesScreen(
-        devices = listOf(LinkedDevice(key = "preview", device = "computer-1", name = "MacBook de Clément")),
+        devices = listOf(
+            LinkedDevice(key = "preview", device = "computer-1", name = "MacBook de Clément", syncedAt = Clock.System.now()),
+            LinkedDevice(key = "phone", device = "phone-2", name = "Pixel de Lucas"),
+        ),
         linking = Linking.Failed(LinkProblem.Unreachable),
         canLink = true,
         onScan = {},

@@ -19,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.example.notitia.bridge.LOCAL_NETWORK
+import com.example.notitia.bridge.reachesLocalNetwork
 
 // Before Android 13 there is no question to ask: notifications are on unless turned off in the settings.
 @Composable
@@ -47,18 +49,21 @@ actual fun rememberMicrophoneAccess(): PermissionAccess = rememberPermissionAcce
 // times out. Both are asked at once, when the user scans.
 @Composable
 actual fun rememberLinkAccess(): PermissionAccess {
-    val needed = remember {
-        listOfNotNull(
-            Manifest.permission.CAMERA,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) Manifest.permission.ACCESS_LOCAL_NETWORK else null,
-        )
-    }
+    val needed = remember { listOfNotNull(Manifest.permission.CAMERA, LOCAL_NETWORK) }
     return rememberPermissionAccess(
         permissions = needed,
         allowed = { context -> needed.all(context::allows) },
         settings = ::appDetails,
     )
 }
+
+// The same question the syncs ask of the dialer, so the screen and the syncs never disagree.
+@Composable
+actual fun rememberLocalNetworkAccess(): PermissionAccess = rememberPermissionAccess(
+    permissions = listOfNotNull(LOCAL_NETWORK),
+    allowed = ::reachesLocalNetwork,
+    settings = ::appDetails,
+)
 
 private fun Context.allows(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 

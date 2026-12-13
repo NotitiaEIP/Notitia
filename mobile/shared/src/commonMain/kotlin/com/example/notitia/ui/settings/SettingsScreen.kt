@@ -113,9 +113,11 @@ fun SettingsRoute(
         )
         SettingsPage.Devices -> {
             val linking by deviceLinks.linking.collectAsStateWithLifecycle()
+            val syncing by deviceLinks.syncing.collectAsStateWithLifecycle()
             DevicesScreen(
                 devices = devices,
                 linking = linking,
+                syncing = syncing,
                 canLink = deviceLinks.canLink,
                 onScan = { page = SettingsPage.Scan },
                 onForget = deviceLinks::forget,

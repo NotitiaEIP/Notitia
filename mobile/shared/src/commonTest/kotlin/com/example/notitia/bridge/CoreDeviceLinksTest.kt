@@ -38,10 +38,14 @@ private class FakeDialer(private val socket: () -> LinkSocket? = { FakeSocket("a
 
     override val deviceName = "Pixel 9"
 
+    override val allowed = true
+
     override fun connect(address: String): LinkSocket? {
         dialed += address
         return socket()
     }
+
+    override fun subnets() = emptyList<Subnet>()
 }
 
 class CoreDeviceLinksTest {
@@ -68,6 +72,16 @@ class CoreDeviceLinksTest {
         assertEquals(Linking.Linked(computer), links.linking.value)
         assertEquals(listOf(computer), links.devices.value)
         assertTrue(socket.closed)
+        assertEquals(listOf<CoreRequest>(Reached("computer-key", ADDRESS)), core.applied, "the first sync without a QR goes there")
+    }
+
+    @Test
+    fun aLinkingThatFailsKeepsNoAddress() = runBlocking {
+        val core = LinkingCore(ScriptedConnection(turn("hello"), turn(end = CUT)))
+        val links = links(core, FakeDialer())
+        assertTrue(links.link(QR))
+        assertEquals(Linking.Failed(LinkProblem.Cut), links.linking.value)
+        assertEquals(emptyList(), core.applied)
     }
 
     @Test

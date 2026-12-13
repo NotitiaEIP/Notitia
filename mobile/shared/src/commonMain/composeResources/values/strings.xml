@@ -40,6 +40,14 @@
     <string name="devices_forget_confirm">Retirer l’appareil</string>
     <string name="devices_link">Relier un ordinateur</string>
     <string name="devices_link_footer">Sur l’ordinateur, ouvrez Réglages, puis Appareils, et affichez le QR code. Les deux appareils doivent être sur le même Wi-Fi.</string>
+    <string name="devices_syncing">Synchronisation…</string>
+    <string name="devices_synced_today">Synchronisé aujourd’hui à %1$s</string>
+    <string name="devices_synced_yesterday">Synchronisé hier à %1$s</string>
+    <string name="devices_synced_weekday">Synchronisé %1$s</string>
+    <string name="devices_synced_date">Synchronisé le %1$s</string>
+    <string name="devices_never_synced">Pas encore synchronisé</string>
+    <string name="devices_network_off">Notitia n’a plus accès aux appareils à proximité&#160;: vos appareils ne se synchronisent plus.</string>
+    <string name="devices_network_allow">Autoriser</string>
     <string name="devices_private">Sans compte ni serveur&#160;: vos réunions passent d’un appareil à l’autre sur votre Wi-Fi, chiffrées.</string>
     <string name="link_connecting">Connexion à l’ordinateur…</string>
     <string name="link_connecting_detail">Gardez les deux appareils sur le même Wi-Fi. Vous pouvez quitter cet écran&#160;: la première synchronisation continue.</string>
@@ -277,6 +285,16 @@
     <string name="search_delete">Supprimer</string>
     <string name="search_deleted">Recherche supprimée</string>
     <string name="search_options">Options</string>
+    <!-- Inside a sentence: « Synchronisé lundi ». -->
+    <string-array name="weekdays_in_sentence">
+        <item>lundi</item>
+        <item>mardi</item>
+        <item>mercredi</item>
+        <item>jeudi</item>
+        <item>vendredi</item>
+        <item>samedi</item>
+        <item>dimanche</item>
+    </string-array>
     <string-array name="weekdays">
         <item>Lundi</item>
         <item>Mardi</item>

@@ -88,5 +88,17 @@ private object IosLinkAccess : PermissionAccess {
     override fun openSettings() = Unit
 }
 
+// The iPhone syncs nothing yet (T-128): nothing it asks for is missing.
+@Composable
+actual fun rememberLocalNetworkAccess(): PermissionAccess = IosLocalNetworkAccess
+
+private object IosLocalNetworkAccess : PermissionAccess {
+    override val granted = true
+
+    override fun request(onResult: (granted: Boolean) -> Unit) = onResult(true)
+
+    override fun openSettings() = Unit
+}
+
 // UserNotifications answers on a queue of its own; Compose state is changed on the main thread.
 private fun onMain(block: () -> Unit) = dispatch_async(dispatch_get_main_queue(), block)

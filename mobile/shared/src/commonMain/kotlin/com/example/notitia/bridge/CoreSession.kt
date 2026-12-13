@@ -84,6 +84,7 @@ internal class CoreSession(
     private val keeping = MutableStateFlow<KeepAudio?>(null)
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
     private val noted = MutableStateFlow<CoreEvent.Conflicts?>(null)
+    private val changed = MutableStateFlow(0L)
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
     private val day = MutableStateFlow<LocalDate?>(null)
@@ -129,6 +130,12 @@ internal class CoreSession(
 
     // The conflicts of the meetings the user has not read, as the core tells them: null until it has.
     val conflicts: StateFlow<CoreEvent.Conflicts?> = noted.asStateFlow()
+
+    // How many times the core told of a change to what a link carries: a meeting, but the one being recorded, which no
+    // link sends; a removal; the settings; the devices linked, by key or name, never by the time or the address of a
+    // sync, which each sync tells again. Counted on the thread of the event, before the call that made it returns: a
+    // synchronisation reads it before and after, and knows what it brought.
+    val changes: StateFlow<Long> = changed.asStateFlow()
 
     // The board of the day shown, with the meetings held when it came. null until it is there.
     val board: StateFlow<ActionBoard?> = placed.asStateFlow()
@@ -210,8 +217,12 @@ internal class CoreSession(
     // To the device of the QR scanned, on a socket already open to it: no connection is made that has no socket to
     // end it. How it ended (core/tests/fixtures/bridge/connection.json), or null while the core is not open, the
     // socket closed either way.
-    suspend fun link(text: String, name: String, socket: LinkSocket): String? {
-        val connection = join(text, name)
+    suspend fun link(text: String, name: String, socket: LinkSocket): String? = carried(join(text, name), socket)
+
+    // The same, to a device linked already, by its key.
+    suspend fun sync(key: String, socket: LinkSocket): String? = carried(dial(key), socket)
+
+    private suspend fun carried(connection: CoreConnection?, socket: LinkSocket): String? {
         if (connection == null) {
             socket.close()
             return null
@@ -292,18 +303,20 @@ internal class CoreSession(
                     }
                 }
                 if (was?.holdsActions() == true || read.meeting.holdsActions()) askBoard()
+                if (read.meeting.id != (recording.value as? RecorderState.Active)?.meetingId) count()
             }
             is CoreEvent.Removed -> {
                 list { told -> told.filterNot { it.id in read.meetings } }
                 askBoard()
+                count()
             }
             // Made for a day the screens have left, at midnight say: the next one is on its way.
             is CoreEvent.Board -> if (read.today == day.value) placed.value = read.among(told.value)
             is CoreEvent.Unsaved -> behind.value = read.meetings
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
             is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
-            is CoreEvent.Settings -> keeping.value = read.keepAudio
-            is CoreEvent.Devices -> linked.value = read.devices
+            is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
+            is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read
         }
     }
@@ -314,6 +327,8 @@ internal class CoreSession(
         if (listed) shown.update { told.value }
     }
 
+    private fun count() = changed.update { it + 1 }
+
     private fun tellRecorder(state: RecorderState) {
         recording.value = state
         recorderSteps.tryEmit(state)
@@ -322,3 +337,6 @@ internal class CoreSession(
 
 // Only written minutes hold actions: a meeting recorded or heard meanwhile moves nothing on the board.
 private fun Meeting.holdsActions() = (minutes as? MinutesState.Written)?.minutes?.actions?.isNotEmpty() == true
+
+// What the devices document says of each: the time and the address of a sync are this device's own notes.
+private fun List<LinkedDevice>.named() = map { it.key to it.name }
