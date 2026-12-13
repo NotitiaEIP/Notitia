@@ -19,6 +19,8 @@ const VERSION: u32 = 1;
 const MOST_WHAT: usize = 128;
 // As long as the identifier of a device is kept in "My devices" (src/library/devices.rs).
 const MOST_DEVICE: usize = 64;
+// Longer than any address an app dials: an IPv6 with its port and its zone fits.
+const MOST_ADDRESS: usize = 64;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -39,8 +41,28 @@ pub(crate) struct Synced {
 pub(crate) struct Last {
     #[serde(with = "instant")]
     pub synced_at: UtcDateTime,
+    // Where the app that dials reached it last (rule 37): written by the app, never read here. Not checked when read
+    // back, so that what a newer app writes there cannot cost the notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+// Where an app reached a linked device, as it says it: a short text without control characters, which this core keeps
+// and tells back without reading it. Anything else is a fault of the app.
+#[derive(Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+#[serde(try_from = "String")]
+pub struct Address(String);
+
+impl TryFrom<String> for Address {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let sound = !text.is_empty() && text.chars().count() <= MOST_ADDRESS && !text.chars().any(char::is_control);
+        if sound { Ok(Self(text)) } else { Err("no address an app dials") }
+    }
 }
 
 // A value of a meeting that two devices wrote and one of them kept of only one, as the apps are told it, and as the
@@ -127,14 +149,36 @@ pub(super) fn encode(synced: &Synced) -> Option<Vec<u8>> {
 // The notes are under their own lock, taken after `behind` or `announcing` and never before another: the events they
 // tell follow the order of the notes.
 impl Library {
-    // A connection with `key` ended synced. Told with the devices; nothing for a key that is not linked any more.
+    // A connection with `key` ended synced. Told with the devices; nothing for a key that is not linked any more. The
+    // rest of what is kept of the device stays: its address, and what a newer app keeps there.
     pub(crate) fn note_synced(&self, key: PublicKey) {
         if self.standing(&key) != Standing::Linked {
             return;
         }
         let synced_at = self.now();
         let mut notes = lock(&self.notes);
-        notes.synced.devices.insert(key, Last { synced_at, extra: Extra::new() });
+        notes.synced.devices.entry(key).and_modify(|last| last.synced_at = synced_at).or_insert(Last {
+            synced_at,
+            address: None,
+            extra: Extra::new(),
+        });
+        self.keep_notes(&notes);
+        drop(notes);
+        self.tell_devices();
+    }
+
+    // The app reached `key` at this address, after a connection that ended synced: kept for a linked device that has
+    // synced, so that a key never linked, or forgotten meanwhile, leaves nothing. Told with the devices when it changed.
+    pub(crate) fn note_reached(&self, key: PublicKey, address: Address) {
+        if self.standing(&key) != Standing::Linked {
+            return;
+        }
+        let mut notes = lock(&self.notes);
+        let Some(last) = notes.synced.devices.get_mut(&key) else { return };
+        if last.address.as_ref() == Some(&address.0) {
+            return;
+        }
+        last.address = Some(address.0);
         self.keep_notes(&notes);
         drop(notes);
         self.tell_devices();
@@ -189,16 +233,16 @@ impl Library {
         self.tell_conflicts(&notes);
     }
 
-    // When each linked device last synced, for the devices event: a device no longer linked is dropped from the notes.
-    // `linked` is None while the devices cannot be read, which drops nothing.
-    pub(super) fn synced_at(&self, linked: Option<&[PublicKey]>) -> BTreeMap<PublicKey, UtcDateTime> {
+    // When each linked device last synced, and where it was reached, for the devices event: a device no longer linked
+    // is dropped from the notes. `linked` is None while the devices cannot be read, which drops nothing.
+    pub(super) fn lasts(&self, linked: Option<&[PublicKey]>) -> BTreeMap<PublicKey, Last> {
         let mut notes = lock(&self.notes);
         if let Some(linked) = linked
             && notes.synced.keep_devices(|key| linked.contains(key))
         {
             self.keep_notes(&notes);
         }
-        notes.synced.devices.iter().map(|(key, last)| (*key, last.synced_at)).collect()
+        notes.synced.devices.clone()
     }
 
     fn tell_conflicts(&self, notes: &Notes) {

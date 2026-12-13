@@ -264,6 +264,7 @@ impl Library {
                     device: paired.device.clone(),
                     name: paired.name.clone(),
                     synced_at: None,
+                    address: None,
                 };
                 (*key, told)
             })
@@ -271,8 +272,11 @@ impl Library {
         let open = known.is_open();
         drop(known);
         let keys: Vec<PublicKey> = linked.iter().map(|(key, _)| *key).collect();
-        let synced_at = self.synced_at(open.then_some(keys.as_slice()));
-        let linked = linked.into_iter().map(|(key, told)| Linked { synced_at: synced_at.get(&key).copied(), ..told });
+        let mut lasts = self.lasts(open.then_some(keys.as_slice()));
+        let linked = linked.into_iter().map(|(key, told)| match lasts.remove(&key) {
+            Some(last) => Linked { synced_at: Some(last.synced_at), address: last.address, ..told },
+            None => told,
+        });
         let devices = if open { linked.collect() } else { Vec::new() };
         self.listener.on_event(&Event::Devices { devices });
     }

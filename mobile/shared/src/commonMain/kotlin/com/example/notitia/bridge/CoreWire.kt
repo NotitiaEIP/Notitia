@@ -80,6 +80,12 @@ enum class ExitCause {
 @SerialName("forgetDevice")
 internal data class ForgetDevice(val key: String) : CoreRequest
 
+// This app reached a linked device at this address, ip:port, by a connection that ended synced: the core keeps it,
+// sealed and on this device only, and tells it back in the devices event for the next time this app dials it.
+@Serializable
+@SerialName("reached")
+internal data class Reached(val key: String, val address: String) : CoreRequest
+
 // The user read the conflicts of a meeting: on this device only.
 @Serializable
 @SerialName("dismissConflicts")

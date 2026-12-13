@@ -7,9 +7,16 @@ import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
 // A device the user linked to this one, as the core names it in its devices event: key says which to call or forget,
-// device is its id in the marks of a meeting, name what the user reads, syncedAt when it last synced with this one.
+// device is its id in the marks of a meeting, name what the user reads, syncedAt when it last synced with this one, and
+// address where this app reached it then, ip:port.
 @Serializable
-data class LinkedDevice(val key: String, val device: String, val name: String, val syncedAt: Instant? = null)
+data class LinkedDevice(
+    val key: String,
+    val device: String,
+    val name: String,
+    val syncedAt: Instant? = null,
+    val address: String? = null,
+)
 
 // Where the linking of this phone to a computer stands, from the QR scanned to how it ended.
 sealed interface Linking {
@@ -62,6 +69,9 @@ interface DeviceLinks {
 
     val linking: StateFlow<Linking>
 
+    // The key of the device a synchronisation is carried with, while it is: this app syncs on its own in the foreground.
+    val syncing: StateFlow<String?>
+
     // false where this app cannot link yet: the iPhone (T-128), a preview.
     val canLink: Boolean
 
@@ -81,6 +91,7 @@ interface DeviceLinks {
 class PreviewDeviceLinks(
     linked: List<LinkedDevice> = listOf(LinkedDevice(key = "preview", device = "computer-1", name = "MacBook de Clément")),
     state: Linking = Linking.Idle,
+    syncingWith: String? = null,
 ) : DeviceLinks {
     private val held = MutableStateFlow(linked)
     private val shown = MutableStateFlow(state)
@@ -88,6 +99,8 @@ class PreviewDeviceLinks(
     override val devices: StateFlow<List<LinkedDevice>> = held.asStateFlow()
 
     override val linking: StateFlow<Linking> = shown.asStateFlow()
+
+    override val syncing: StateFlow<String?> = MutableStateFlow(syncingWith).asStateFlow()
 
     override val canLink = true
 

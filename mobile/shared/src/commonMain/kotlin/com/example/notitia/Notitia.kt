@@ -7,8 +7,10 @@ import com.example.notitia.bridge.CoreDeviceLinks
 import com.example.notitia.bridge.CoreMeetings
 import com.example.notitia.bridge.CoreRecording
 import com.example.notitia.bridge.CoreSession
+import com.example.notitia.bridge.CoreSyncs
 import com.example.notitia.bridge.ExitCause
 import com.example.notitia.bridge.LinkDialer
+import com.example.notitia.bridge.LinkFinder
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.AudioKeeping
 import com.example.notitia.meeting.DeviceLinks
@@ -32,6 +34,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.filterNotNull
@@ -58,8 +62,12 @@ class Notitia(
     // The model files the core runs itself, as this phone was given them, and how its last process ended.
     models: () -> List<OfferedModel> = { emptyList() },
     exited: () -> ExitCause? = { null },
-    // How this device reaches the user's others on the local network: null where it cannot yet.
+    // How this device reaches the user's others on the local network: null where it cannot yet. It finds them by what
+    // they announce there, and synchronises with them while foreground says the app is in front of the user: never
+    // before the platform says so.
     linkDialer: LinkDialer? = null,
+    linkFinder: LinkFinder = LinkFinder { flowOf(emptySet()) },
+    foreground: StateFlow<Boolean> = MutableStateFlow(false),
     val answerEngine: AnswerEngine = SampleAnswerEngine,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
     val clock: Clock = Clock.System,
@@ -84,7 +92,10 @@ class Notitia(
     val audioKeeping: AudioKeeping = session?.let(::CoreAudioKeeping) ?: PreviewAudioKeeping()
 
     // The devices linked to this one, and the linking of a new one, which outlives the screen it starts from.
-    val deviceLinks: DeviceLinks = session?.let { CoreDeviceLinks(it, linkDialer, scope) } ?: PreviewDeviceLinks()
+    val deviceLinks: DeviceLinks = session?.let { session ->
+        val syncs = linkDialer?.let { CoreSyncs(session, it, linkFinder, foreground, scope) }
+        CoreDeviceLinks(session, linkDialer, scope, syncs = syncs)
+    } ?: PreviewDeviceLinks()
 
     // The reminders follow the meetings: ticking, moving or removing an action moves its notification too. A new line
     // of a transcription changes no reminder, so it schedules nothing.

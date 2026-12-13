@@ -36,6 +36,12 @@ impl Told {
         let mut events = told.iter().map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap());
         events.rfind(|event| event["type"] == kind)
     }
+
+    // How many events of a kind the app was told.
+    pub fn count(&self, kind: &str) -> usize {
+        let told = self.0.lock().unwrap();
+        told.iter().filter(|text| serde_json::from_str::<serde_json::Value>(text).unwrap()["type"] == kind).count()
+    }
 }
 
 // A device of the user: a session on a folder of its own.

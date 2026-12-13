@@ -2,9 +2,11 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
+import com.example.notitia.meeting.Linking
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
@@ -14,6 +16,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 
 // Two real cores, each in a folder of its own, linked and synchronised through the bridge of the phone, by the loop of
 // the app and the socket of Android: what no fake can prove, that the loop written once is enough, and that the events
@@ -80,6 +88,51 @@ class RustLinkTest {
         assertEquals("192.168.1.20:4242", phone.core.scanned(qr))
         val ends = between(assertNotNull(phone.core.join(qr, "Téléphone")), assertNotNull(computer.core.answer()))
         assertTrue(ends.all { it is ConnectionEnd.Synced }, "$ends")
+    }
+
+    // A computer's door on this machine: each connection answered by its core, on a thread of its own, until closed.
+    private class Door(core: NotitiaCore) : AutoCloseable {
+        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        val address = "127.0.0.1:${server.localPort}"
+
+        init {
+            thread(isDaemon = true) {
+                while (true) {
+                    val socket = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    thread(isDaemon = true) { carry(checkNotNull(core.answer()), AndroidLinkSocket(socket)) }
+                }
+            }
+        }
+
+        override fun close() = server.close()
+    }
+
+    // The phone's own socket, on this machine's network, every address it dials kept in order.
+    private class Loopback : LinkDialer {
+        val dialed = CopyOnWriteArrayList<String>()
+
+        override val deviceName = "Téléphone"
+
+        override val allowed = true
+
+        override fun connect(address: String): LinkSocket? {
+            dialed += address
+            return connectLink(address)?.let(::Cutting)
+        }
+
+        override fun subnets() = listOf(Subnet(byteArrayOf(127, 0, 0, 1), 8))
+    }
+
+    private fun eventually(what: String, condition: () -> Boolean) {
+        val until = System.nanoTime() + 20_000_000_000
+        while (!condition()) {
+            assertTrue(System.nanoTime() < until, what)
+            Thread.sleep(20)
+        }
     }
 
     private fun Device.forget(key: String) {
@@ -168,5 +221,47 @@ class RustLinkTest {
         running.join(30_000)
         assertTrue(!running.isAlive, "the connection waits for the changes")
         assertTrue(ends.get().all { it is ConnectionEnd.Synced }, "${ends.get()}")
+    }
+
+    // The app of the phone as it runs, its session, its syncs and its devices over the real core: linked by the QR, then
+    // synchronised by the key alone, wherever the computer is found.
+    @Test
+    fun thePhoneFindsTheComputerWhereverItIsAndSynchronisesOnItsOwn() {
+        val (computer, stranger) = device("computer") to device("stranger")
+        val session = CoreSession(RustCore(), File(folder, "phone").path, key = { ByteArray(KEY_BYTES) { 9 } })
+        val dialer = Loopback()
+        val found = MutableStateFlow(emptySet<Announcement>())
+        val foreground = MutableStateFlow(false)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val links = CoreDeviceLinks(session, dialer, scope, syncs = CoreSyncs(session, dialer, { found }, foreground, scope))
+            val first = Door(computer.core).use { door ->
+                runBlocking { assertTrue(links.link(assertNotNull(computer.core.invite("Ordinateur", door.address)))) }
+                eventually("linked") { links.linking.value is Linking.Linked }
+                eventually("the address of the QR is kept") { session.linkedDevices.value.singleOrNull()?.address == door.address }
+                assertEquals(null, computer.core.apply("""{"type":"settings","keepAudio":"week"}"""))
+                foreground.value = true
+                eventually("synchronised by the key alone") { session.keepAudio.value == KeepAudio.Week }
+                foreground.value = false
+                door.address
+            }
+            // On another Wi-Fi: nothing answers where it was reached, and it is announced behind a stranger's computer.
+            Door(stranger.core).use { strangers ->
+                Door(computer.core).use { moved ->
+                    assertEquals(null, computer.core.apply("""{"type":"settings","keepAudio":"day"}"""))
+                    dialer.dialed.clear()
+                    found.value = linkedSetOf(Announcement("door-x", strangers.address), Announcement("door-c", moved.address))
+                    foreground.value = true
+                    eventually("found where it is announced") { session.keepAudio.value == KeepAudio.Day }
+                    eventually("the new address is kept") { session.linkedDevices.value.single().address == moved.address }
+                    val dialed = dialer.dialed.toList()
+                    assertTrue(dialed.indexOf(strangers.address) in 0..<dialed.indexOf(moved.address), "$dialed")
+                    assertTrue(dialed.all { it in setOf(first, strangers.address, moved.address) }, "$dialed")
+                    assertEquals(emptyList(), stranger.devices.get(), "the stranger learnt nothing")
+                }
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 }

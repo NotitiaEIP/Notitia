@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 // This phone linked to a computer by the QR it shows: the core says if a text is one, then makes and ends the
 // connection; this only opens the socket and tells the screens where it stands. One linking at a time, run in scope,
 // which no screen holds: the first synchronisation goes on when the user leaves the page. The devices are the
-// session's, as the core tells them.
+// session's, as the core tells them. The syncs that follow are CoreSyncs', apart: a scan never waits for an audio.
 internal class CoreDeviceLinks(
     private val session: CoreSession,
     // null where this app cannot reach another device yet.
@@ -28,12 +28,16 @@ internal class CoreDeviceLinks(
     private val scope: CoroutineScope,
     // The socket blocks while it connects.
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    // Made by the caller from the same dialer: null when there is none.
+    syncs: CoreSyncs? = null,
 ) : DeviceLinks {
     private val state = MutableStateFlow<Linking>(Linking.Idle)
 
     override val devices: StateFlow<List<LinkedDevice>> = session.linkedDevices
 
     override val linking: StateFlow<Linking> = state.asStateFlow()
+
+    override val syncing: StateFlow<String?> = syncs?.syncing ?: MutableStateFlow(null)
 
     override val canLink = dialer != null
 
@@ -59,7 +63,10 @@ internal class CoreDeviceLinks(
         when {
             socket == null -> Linking.Failed(LinkProblem.Unreachable)
             end == null -> Linking.Failed(LinkProblem.Broken)
-            else -> readConnectionEnd(end).toLinking(devices.value)
+            else -> readConnectionEnd(end).also { linked ->
+                // The first synchronisation without a QR goes where this one went.
+                if (linked is ConnectionEnd.Synced) session.send(Reached(linked.peer, address))
+            }.toLinking(devices.value)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

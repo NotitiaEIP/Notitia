@@ -26,8 +26,8 @@ use pairing::{Invitation, Known, Own};
 pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
-pub use synced::Noted;
 use synced::Notes;
+pub use synced::{Address, Noted};
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -71,6 +71,9 @@ pub struct Linked {
     // When it last synced with this device. Absent until it has.
     #[serde(with = "meeting::instant::option", skip_serializing_if = "Option::is_none")]
     pub synced_at: Option<UtcDateTime>,
+    // Where the app that dials reached it last, as that app said. Absent until it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -778,11 +781,17 @@ pub(crate) mod testing {
         (0..seconds).for_each(|second| writer.append(&packets(second, tracks)).unwrap());
     }
 
-    // The devices whose last sync the folder keeps.
-    pub fn synced_devices(folder: &Path, key_byte: u8) -> usize {
+    // What the folder keeps of its syncs, as its file says it.
+    pub fn synced_file(folder: &Path, key_byte: u8) -> serde_json::Value {
         let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
         let store::Found::Read(synced) = store.synced().unwrap() else { panic!("the notes are read") };
-        synced.devices.len()
+        serde_json::to_value(synced).unwrap()
+    }
+
+    // In place of what the folder keeps of its syncs, as a newer app could write it.
+    pub fn keep_synced_file(folder: &Path, key_byte: u8, file: serde_json::Value) {
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        store.keep_synced(&serde_json::from_value(file).unwrap()).unwrap();
     }
 }
 

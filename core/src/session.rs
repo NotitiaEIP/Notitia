@@ -10,7 +10,7 @@ use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
 use crate::library::link::{Document, Received};
-use crate::library::{self, Choice, Library, LibraryError};
+use crate::library::{self, Address, Choice, Library, LibraryError};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
@@ -38,6 +38,9 @@ pub enum Request {
     ForgetDevice(PublicKey),
     // The user read the conflicts of a meeting: on this device only.
     DismissConflicts(MeetingId),
+    // The app reached a linked device at this address, by a connection that ended synced: kept on this device only,
+    // for the next time it dials (docs/adr/0020-lien-entre-appareils.md, rule 37).
+    Reached(PublicKey, Address),
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -50,6 +53,7 @@ enum Asked {
     Exited { cause: Cause },
     ForgetDevice { key: PublicKey },
     DismissConflicts { meeting: MeetingId },
+    Reached { key: PublicKey, address: Address },
 }
 
 impl Request {
@@ -65,6 +69,7 @@ impl Request {
                 Asked::Exited { cause } => Request::Exited(cause),
                 Asked::ForgetDevice { key } => Request::ForgetDevice(key),
                 Asked::DismissConflicts { meeting } => Request::DismissConflicts(meeting),
+                Asked::Reached { key, address } => Request::Reached(key, address),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -251,6 +256,7 @@ impl Session {
                 self.library.forget_linked(key);
             }
             Request::DismissConflicts(meeting) => self.library.dismiss_conflicts(&meeting),
+            Request::Reached(key, address) => self.library.note_reached(key, address),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             Request::Board(ask) => {
                 let board = self.library.view(|meetings| Board::of(meetings, &ask));
@@ -434,11 +440,12 @@ mod tests {
     #[test]
     fn the_devices_are_told_and_forgotten_as_the_apps_read_them() {
         let fixture: Value = serde_json::from_str(DEVICES).unwrap();
-        let linked = |key: &str, device: &str, name: &str, synced_at| Linked {
+        let linked = |key: &str, device: &str, name: &str, synced_at, address: Option<&str>| Linked {
             key: key.into(),
             device: device.into(),
             name: name.into(),
             synced_at,
+            address: address.map(str::to_owned),
         };
         let told = library::Event::Devices {
             devices: vec![
@@ -447,11 +454,13 @@ mod tests {
                     "computer-1",
                     "Ordinateur de Clément",
                     Some(time::macros::utc_datetime!(2026-12-12 14:32)),
+                    Some("192.168.1.20:4242"),
                 ),
                 linked(
                     "2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6",
                     "phone-2",
                     "Pixel de Lucas",
+                    None,
                     None,
                 ),
             ],
@@ -463,6 +472,15 @@ mod tests {
         // A key that is not one is a fault of the app, and so is any other type of change with its key.
         assert_eq!(Request::read(r#"{"type":"forgetDevice","key":"abc"}"#), None);
         assert_eq!(Request::read(r#"{"type":"forgetDevice"}"#), None);
+        let address = Address::try_from("192.168.1.20:4242".to_owned()).unwrap();
+        assert_eq!(Request::read(&fixture["reached"].to_string()), Some(Request::Reached(key, address)));
+        // An address is a short text of the app, which the core tells back without reading it: nothing else is one.
+        let reached = |address: &str| format!(r#"{{"type":"reached","key":"{}","address":{address}}}"#, key);
+        let longest = format!("\"{}\"", "1".repeat(64));
+        assert!(Request::read(&reached(&longest)).is_some());
+        for unsound in ["\"\"", &format!("\"{}\"", "1".repeat(65)), "\"192.168.1.20\\n:4242\"", "4242", "null"] {
+            assert_eq!(Request::read(&reached(unsound)), None, "{unsound}");
+        }
     }
 
     #[test]

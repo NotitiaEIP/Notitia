@@ -45,6 +45,8 @@ kotlin {
             implementation(project(":coreAndroid"))
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
+            // Whether the app is in front of the user, for the syncs with the computer: Google's, Apache 2.0.
+            implementation(libs.androidx.lifecycle.process)
             // The QR of a computer, read on the phone: no Google service, which would see the secret it carries.
             implementation(libs.camera.camera2)
             implementation(libs.camera.lifecycle)

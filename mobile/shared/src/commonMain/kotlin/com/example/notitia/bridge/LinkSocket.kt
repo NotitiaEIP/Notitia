@@ -1,5 +1,7 @@
 package com.example.notitia.bridge
 
+import kotlinx.coroutines.flow.Flow
+
 // A socket to another device of the user, driven from the one thread of its connection. It never throws, so the loop
 // always reaches an end the core reads: a socket that failed, was closed or stayed quiet reads -1 and writes false.
 // The quiet is the platform's to keep, as the computer's own socket does (rule 35): a read with nothing for 30
@@ -20,8 +22,27 @@ interface LinkSocket {
 interface LinkDialer {
     val deviceName: String
 
-    // To the address of a QR, ip:port (NotitiaCore.scanned). Blocks; null when nothing answered in time.
+    // Whether the system lets this app reach the local network now: Android 17 asks the user. Read again at each use.
+    val allowed: Boolean
+
+    // To an address, ip:port, of a QR (NotitiaCore.scanned), an announcement, or where a device was reached before.
+    // Blocks; null when nothing answered in time.
     fun connect(address: String): LinkSocket?
+
+    // The IPv4 networks this device is on now: an address remembered is dialled only on its own network, never through
+    // a carrier's (docs/adr/0020-lien-entre-appareils.md, rule 37). Blocks a little.
+    fun subnets(): List<Subnet>
+}
+
+// A device of the user announced on the local network (DNS-SD _notitia._tcp): the name its door draws each time it
+// opens, and where it listens, ip:port.
+data class Announcement(val name: String, val address: String)
+
+// How this device finds the user's others on the local network.
+fun interface LinkFinder {
+    // Every announcement resolved, as they come and go, for as long as it is collected: the search stops with the
+    // collection.
+    fun announced(): Flow<Set<Announcement>>
 }
 
 // One read: the largest frame of the core and its length (rule 26).

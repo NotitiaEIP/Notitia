@@ -147,15 +147,16 @@ class BridgeContractTest {
         assertEquals(listOf(none, engines), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
     }
 
-    // The devices linked are told, and forgotten, in the text the core writes and reads.
+    // The devices linked are told, forgotten and reached, in the text the core writes and reads.
     @Test
     fun theLinkedDevicesAreToldAndForgottenAsTheCoreReadsAndWritesThem() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("devices.json").readText()).jsonObject
         val key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
         assertEquals(fixture.getValue("forget"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), ForgetDevice(key)))
+        assertEquals(fixture.getValue("reached"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), Reached(key, "192.168.1.20:4242")))
         val told = CoreEvent.Devices(
             listOf(
-                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z")),
+                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z"), "192.168.1.20:4242"),
                 LinkedDevice("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
             ),
         )

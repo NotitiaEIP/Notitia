@@ -498,10 +498,58 @@ mod tests {
         let key = linked_key(&phone, &computer);
         phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
         let phone = phone.relaunched();
+        let file = crate::library::testing::synced_file(phone.folder.path(), 1);
+        assert_eq!(file.get("devices"), None, "nothing kept of a device forgotten");
+    }
+
+    fn reached(peer: &Peer, key: &str, address: &str) {
+        let asked = format!(r#"{{"type":"reached","key":"{key}","address":"{address}"}}"#);
+        peer.session.apply(Request::read(&asked).unwrap());
+    }
+
+    // Where the app that dials reached the other last (rule 37): kept with its last sync, sealed and on this device
+    // alone, through the syncs that follow and a launch, for a linked device only, and gone with it.
+    #[test]
+    fn where_a_device_was_reached_is_kept_with_its_last_sync_until_it_is_forgotten() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        let address = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["address"].clone();
+        assert_eq!(address(&phone), Value::Null, "nothing until the app says");
+        reached(&phone, &key, "192.168.1.20:4242");
+        assert_eq!(address(&phone), "192.168.1.20:4242");
+        let told = phone.told.count("devices");
+        reached(&phone, &key, "192.168.1.20:4242");
+        reached(&phone, &"ab".repeat(32), "192.168.1.30:4242");
+        assert_eq!(phone.told.count("devices"), told, "the same address, or a key never linked, changes nothing");
+        connect(&phone, &computer);
+        assert_eq!(address(&phone), "192.168.1.20:4242", "a sync keeps it");
+        assert_eq!(address(&computer), Value::Null, "the other is never told");
+        let phone = phone.relaunched();
+        assert_eq!(address(&phone), "192.168.1.20:4242");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"192.168".len()).any(|bytes| bytes == b"192.168"), "sealed");
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        reached(&phone, &key, "192.168.1.20:4242");
+        let file = crate::library::testing::synced_file(phone.relaunched().folder.path(), 1);
+        assert_eq!(file.get("devices"), None, "forgotten, nothing is kept of it");
+    }
+
+    // A newer app keeps more of a device than this one knows: a sync here keeps it, with the address.
+    #[test]
+    fn a_sync_keeps_what_a_newer_app_kept_of_the_device() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        reached(&phone, &key, "192.168.1.20:4242");
+        let mut file = crate::library::testing::synced_file(phone.folder.path(), 1);
+        file["devices"][&key]["hint"] = "kept".into();
+        crate::library::testing::keep_synced_file(phone.folder.path(), 1, file);
+        let phone = phone.relaunched();
+        *phone.hour.lock().unwrap() = START + time::Duration::minutes(10);
+        connect(&phone, &computer);
+        let kept = &crate::library::testing::synced_file(phone.folder.path(), 1)["devices"][&key];
         assert_eq!(
-            crate::library::testing::synced_devices(phone.folder.path(), 1),
-            0,
-            "nothing kept of a device forgotten"
+            (&kept["syncedAt"], &kept["address"], &kept["hint"]),
+            (&Value::from("2026-12-02T10:10:00Z"), &Value::from("192.168.1.20:4242"), &Value::from("kept"))
         );
     }
 

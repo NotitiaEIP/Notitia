@@ -1,10 +1,14 @@
 package com.example.notitia.bridge
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -14,6 +18,14 @@ private const val CONNECT_MS = 10_000
 
 // With nothing to read, or a write that cannot go out, for as long, the other device is gone (rule 35).
 private const val QUIET_MS = 30_000
+
+// The permission Android 17 asks for the local network, for an app that targets it: none before.
+internal val LOCAL_NETWORK: String? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) Manifest.permission.ACCESS_LOCAL_NETWORK else null
+
+// Without it, a connection to the local network only times out, and the search for the computer finds nothing.
+internal fun reachesLocalNetwork(context: Context): Boolean =
+    LOCAL_NETWORK?.let { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } ?: true
 
 // The phone reaches the computer of a QR, on the local network: the bytes past the handshake are sealed by the core
 // (product rule 1).
@@ -29,7 +41,20 @@ class AndroidLinkDialer(private val context: Context) : LinkDialer {
             return named?.takeIf { it.isNotBlank() } ?: Build.MODEL
         }
 
+    override val allowed: Boolean
+        get() = reachesLocalNetwork(context)
+
     override fun connect(address: String): LinkSocket? = connectLink(address)
+
+    // Read from the interfaces themselves, which needs no permission: the app asks for no state of the network.
+    override fun subnets(): List<Subnet> = try {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.interfaceAddresses }
+            .mapNotNull { bound -> (bound.address as? Inet4Address)?.let { Subnet(it.address, bound.networkPrefixLength.toInt()) } }
+    } catch (_: Exception) {
+        emptyList()
+    }
 }
 
 internal fun connectLink(address: String, quietMs: Int = QUIET_MS): LinkSocket? {
@@ -44,17 +69,9 @@ internal fun connectLink(address: String, quietMs: Int = QUIET_MS): LinkSocket? 
     }
 }
 
-// ip:port, the IPv4 address the computer gives (desktop/host/src/link.rs). Built from its four numbers, never looked
-// up: InetAddress.getByName would ask the network's resolver for a text that is no address.
-internal fun socketAddress(address: String): InetSocketAddress? {
-    val (host, port) = address.split(':').takeIf { it.size == 2 } ?: return null
-    val bytes = host.split('.').map { part ->
-        part.takeIf { it.length in 1..3 && it.all(Char::isDigit) }?.toInt()?.takeIf { it <= 255 } ?: return null
-    }
-    val number = port.takeIf { it.length in 1..5 && it.all(Char::isDigit) }?.toInt()?.takeIf { it in 1..65_535 }
-    if (bytes.size != 4 || number == null) return null
-    return InetSocketAddress(InetAddress.getByAddress(ByteArray(4) { bytes[it].toByte() }), number)
-}
+// Built from the four numbers of the address, never looked up (LinkAddress).
+internal fun socketAddress(address: String): InetSocketAddress? =
+    LinkAddress.read(address)?.let { InetSocketAddress(InetAddress.getByAddress(it.bytes()), it.port) }
 
 // Java's sockets keep no time for a write, which waits as long as TCP retries, a quarter of an hour, for a computer
 // gone from the Wi-Fi: each write closes its socket past the quiet. Cancelled tasks leave the queue at once, so the
