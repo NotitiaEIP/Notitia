@@ -151,9 +151,9 @@ Seulement quand le développeur dit que c'est terminé et qu'il a relu le code. 
    gh pr merge --auto --squash
    ```
 
-5. Quand le développeur confirme que la PR est ouverte, vérifie qu'elle est liée à l'issue (`gh pr view --json closingIssuesReferences`) et passe la tâche en « Need review ». Remplis aussi le champ « Réel (j/h) », que l'équipe compare à l'estimation à la revue de sprint : estime-le depuis les commits, puis fais-le valider au développeur (voir « Estimer le temps passé »).
+5. Quand le développeur confirme que la PR est ouverte, vérifie qu'elle est liée à l'issue (`gh pr view --json closingIssuesReferences`). Ne change pas le statut de la tâche et ne propose pas de le changer : elle reste « In progress » jusqu'à la fusion. Le champ « Réel (j/h) » est facultatif : ne le calcule et ne le propose que si le développeur le demande (voir « Estimer le temps passé »).
 
-Ensuite, la relecture est facultative : GitHub demande le binôme du domaine, listé dans `.github/CODEOWNERS`, mais la PR n'attend pas son approbation. Dès que la CI est verte, elle se fusionne toute seule, l'issue se ferme et la tâche passe en « Acquise ». Si le développeur veut un avis avant la fusion, propose les mêmes commandes sans `gh pr merge --auto --squash` : il fusionnera lui-même après la relecture.
+Ensuite, la relecture est facultative : GitHub demande le binôme du domaine, listé dans `.github/CODEOWNERS`, mais la PR n'attend pas son approbation. Dès que la CI est verte, elle se fusionne toute seule, l'issue se ferme et le Project passe la tâche en « Acquise ». Si le développeur veut un avis avant la fusion, propose les mêmes commandes sans `gh pr merge --auto --squash` : il fusionnera lui-même après la relecture.
 
 ### Le message de commit et la description de PR
 
@@ -200,7 +200,7 @@ git merge --no-commit origin/main
 
 ### Estimer le temps passé
 
-Le temps passé se lit dans les commits de la branche, à l'heure du développeur :
+Seulement si le développeur le demande : le champ « Réel (j/h) » est facultatif. Le temps passé se lit dans les commits de la branche, à l'heure du développeur :
 
 ```bash
 git log origin/main..HEAD --reverse --date=format-local:'%a %d/%m %H:%M' --format='%ad  %s'
@@ -213,7 +213,7 @@ git log origin/main..HEAD --reverse --date=format-local:'%a %d/%m %H:%M' --forma
 
 ### Si le relecteur demande des changements
 
-Si la PR est encore ouverte, repasse la tâche en « In progress », corrige sur la même branche, puis propose un nouveau `git commit` et un `git push`. Pas de nouvelle PR : la PR existante se met à jour. Si elle est déjà fusionnée, la correction devient une nouvelle issue, avec sa branche et sa PR.
+Si la PR est encore ouverte, corrige sur la même branche, puis propose un nouveau `git commit` et un `git push`. Pas de nouvelle PR : la PR existante se met à jour. Si elle est déjà fusionnée, la correction devient une nouvelle issue, avec sa branche et sa PR.
 
 ## Publier une version
 
@@ -239,11 +239,11 @@ Tout le travail de l'équipe vit dans le Project [Notitia](https://github.com/or
 
 | Champ | Valeurs |
 | --- | --- |
-| Status | Todo, In progress, Need review, Acquise |
+| Status | Todo, In progress, Need review, Acquise. Le Project passe la tâche en « Acquise » à la fusion ; « Need review » ne se met qu'à la main |
 | Plateforme | Android, iOS, Commun, Ordinateur, IA, Hors code |
 | Priorité | P0 indispensable au jalon, P1 important, P2 si le temps le permet |
 | Terrain | Validé terrain, Hypothèse, À décider, Remis en cause |
-| Estimation (j/h), Difficulté, Réel (j/h) | Des nombres : jours-homme, difficulté de 1 à 5 |
+| Estimation (j/h), Difficulté, Réel (j/h) | Des nombres : jours-homme, difficulté de 1 à 5. « Réel (j/h) » est facultatif |
 | Sprint | Deux semaines, du lundi au dimanche |
 
 Les epics et leur responsable :
@@ -261,8 +261,12 @@ Les epics et leur responsable :
 | E9 Modèles maison | #13 | @Alexou52 |
 | E10 Retrouver mes réunions sur tous mes appareils | #14 | @nathanderenty |
 | E11 Notitia pour les organisations | #15 | @sadikamine1 |
-| Socle technique | #16 | @clembdn |
+| E13 Offres et abonnement | #194 | @clembdn |
+| E14 Une interface pro et cohérente sur chaque plateforme | #375 | @clembdn |
+| Socle technique 2 | #382 | @clembdn |
 | Business et rendus EIP | #17 | @clembdn |
+
+Socle technique (#16) a atteint les 100 sous-issues que GitHub permet : une nouvelle tâche technique va sous Socle technique 2 (#382).
 
 Les identifiants dont `gh` a besoin :
 
@@ -272,13 +276,12 @@ Les identifiants dont `gh` a besoin :
 | Champ Status | `PVTSSF_lADOD4mZuM4BofzFzhm_qII` |
 | Todo | `162fef56` |
 | In progress | `09676934` |
-| Need review | `9e1f8211` |
 | Acquise | `b659614a` |
 | Champ Réel (j/h) | `PVTF_lADOD4mZuM4BofzFzhm_qM4` |
 
 Les autres champs et leurs options : `gh project field-list 10 --owner NotitiaEIP --format json`.
 
-Retrouver l'item d'une issue (ici la 12), puis changer son statut ou remplir le temps réel :
+Retrouver l'item d'une issue (ici la 12), puis changer son statut, ou remplir le temps réel si le développeur le demande :
 
 ```bash
 gh project item-list 10 --owner NotitiaEIP --format json --limit 1000 --jq '.items[] | select(.content.number == 12) | .id'
