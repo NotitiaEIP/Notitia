@@ -105,7 +105,7 @@ fn between(mut opens: Connection, mut answers: Connection) -> ([usize; 2], [Over
             ended[end] = turn.end;
         }
     }
-    (wrote, ended.map(|over| over.unwrap_or(Over::Cut { opened: false })))
+    (wrote, ended.map(|over| over.unwrap_or(Over::Cut { opened: false, pairing: false })))
 }
 
 fn synced(over: &Over) -> bool {

@@ -265,7 +265,8 @@ export function linkStep(state: Pick<State, "connection" | "devices">, invitatio
   if (!invitation) return { kind: "idle" };
   if (before && before.kind !== "idle" && before.kind !== "showing" && before.kind !== "failed") return before;
   const { connection } = state;
-  if (connection && connection.count > invitation.endedBefore) {
+  // Only the end of a pairing answers the QR: a device already linked synchronises whenever it likes.
+  if (connection && connection.count > invitation.endedBefore && connection.end.pairing) {
     const { end } = connection;
     if (end.type === "synced") return { kind: "linked", name: state.devices.find((device) => device.key === end.peer)?.name };
     if (end.type === "cut" && end.opened) return { kind: "cut" };

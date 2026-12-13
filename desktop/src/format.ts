@@ -17,13 +17,36 @@ export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function dayLabel(date: Date, now: Date = new Date()): string {
+// Today, yesterday, or neither, on the user's calendar.
+function nearDay(date: Date, now: Date): "today" | "yesterday" | undefined {
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (dayKey(date) === dayKey(now)) return t.today;
-  if (dayKey(date) === dayKey(yesterday)) return t.yesterday;
-  const label = date.getFullYear() === now.getFullYear() ? dayLong().format(date) : `${day().format(date)} ${date.getFullYear()}`;
+  if (dayKey(date) === dayKey(now)) return "today";
+  if (dayKey(date) === dayKey(yesterday)) return "yesterday";
+  return undefined;
+}
+
+// "lundi 7 décembre", or "7 décembre 2025" for another year.
+function farDay(date: Date, now: Date): string {
+  return date.getFullYear() === now.getFullYear() ? dayLong().format(date) : `${day().format(date)} ${date.getFullYear()}`;
+}
+
+export function dayLabel(date: Date, now: Date = new Date()): string {
+  const near = nearDay(date, now);
+  if (near) return t[near];
+  const label = farDay(date, now);
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+// When a linked device last synchronised, to the minute, with the day once it is not today. Drawn with the list: a
+// label of yesterday's synchronisation still says today until the list is drawn again.
+export function syncedLabel(syncedAt: string | undefined, now: Date = new Date()): string {
+  if (!syncedAt) return t.devices.neverSynced;
+  const date = new Date(syncedAt);
+  const near = nearDay(date, now);
+  if (near === "today") return t.devices.syncedToday(time(date));
+  if (near === "yesterday") return t.devices.syncedYesterday(time(date));
+  return t.devices.syncedOn(farDay(date, now), time(date));
 }
 
 export function time(date: Date): string {

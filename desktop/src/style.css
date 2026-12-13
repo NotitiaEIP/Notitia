@@ -1572,6 +1572,13 @@ body.floating {
   gap: var(--space-m);
 }
 
+.device-name {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
 .qr-result {
   display: flex;
   flex-direction: column;

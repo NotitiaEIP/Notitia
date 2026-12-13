@@ -281,6 +281,10 @@ export const en: Strings = {
     mine: "My devices",
     none: "No device linked yet.",
     forget: "Remove",
+    neverSynced: "Not synced yet",
+    syncedToday: (time: string) => `Synced today at ${time}`,
+    syncedYesterday: (time: string) => `Synced yesterday at ${time}`,
+    syncedOn: (day: string, time: string) => `Synced on ${day} at ${time}`,
     forgetTitle: (name: string) => `Remove “${name}”?`,
     forgetBody:
       "It will no longer receive your meetings, from here or from your other linked devices. What it already received stays on it. To link it again, scan a new QR code.",
