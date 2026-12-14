@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a .notitia file is, for the desktop of Linux to open it with Notitia (bundle.fileAssociations). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.notitia">
+    <comment>Notitia meeting</comment>
+    <comment xml:lang="fr">Réunion Notitia</comment>
+    <glob pattern="*.notitia"/>
+  </mime-type>
+</mime-info>

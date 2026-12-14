@@ -58,8 +58,11 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.MeetingFiles
+import com.example.notitia.meeting.MeetingStatus
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.TranscriptLine
+import com.example.notitia.ui.actions.SheetReveal
 import com.example.notitia.ui.components.ActionRow
 import com.example.notitia.ui.components.BackButton
 import com.example.notitia.ui.components.ContextMenu
@@ -94,6 +97,7 @@ import notitia.shared.generated.resources.delete
 import notitia.shared.generated.resources.edit
 import notitia.shared.generated.resources.meeting_delete
 import notitia.shared.generated.resources.meeting_rename
+import notitia.shared.generated.resources.meeting_send
 import notitia.shared.generated.resources.meetings_title
 import notitia.shared.generated.resources.minutes_actions
 import notitia.shared.generated.resources.minutes_audio_erased
@@ -111,6 +115,7 @@ import notitia.shared.generated.resources.minutes_tab_minutes
 import notitia.shared.generated.resources.minutes_tab_transcript
 import notitia.shared.generated.resources.more_horiz
 import notitia.shared.generated.resources.participants
+import notitia.shared.generated.resources.send_to_mobile
 import notitia.shared.generated.resources.transcript_empty
 import notitia.shared.generated.resources.transcript_failed
 import notitia.shared.generated.resources.transcript_unreadable
@@ -139,9 +144,14 @@ fun MinutesRoute(
     // Their names, for the conflicts: read only while a meeting is open, since each sync tells them again.
     devices: StateFlow<List<LinkedDevice>>,
     onDismissConflicts: (List<MeetingConflict>) -> Unit,
+    // Sent to another device as a file, from the menu: not where this app cannot write one yet.
+    files: MeetingFiles,
+    // The screens' own, which recede under the sheet of the file.
+    reveal: SheetReveal,
     modifier: Modifier = Modifier,
 ) {
     val linked by devices.collectAsStateWithLifecycle()
+    var sending by remember(meeting.id) { mutableStateOf(false) }
     val today = rememberToday()
     val now = remember(today) { Clock.System.now() }
     val minutes = meeting.toMinutes(item)
@@ -179,8 +189,18 @@ fun MinutesRoute(
         conflicts = conflictLines(meeting, conflicts, thisDevice, linked),
         // The ones shown, not the meeting's: one noted since stays to be read.
         onDismissConflicts = { onDismissConflicts(conflicts) },
+        onSend = if (files.canSend) ({ sending = true }) else null,
         modifier = modifier,
     )
+    if (sending) {
+        SendFileSheet(
+            meeting = meeting.id,
+            unfinished = item.status !is MeetingStatus.Ready,
+            files = files,
+            reveal = reveal,
+            onDismiss = { sending = false },
+        )
+    }
 }
 
 // The success vibration of DESIGN.md, once minutes awaited on this screen are written: not for minutes opened ready.
@@ -214,6 +234,7 @@ fun MinutesScreen(
     revision: Any? = null,
     conflicts: List<ConflictLine> = emptyList(),
     onDismissConflicts: () -> Unit = {},
+    onSend: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val spacing = NotitiaTheme.spacing
@@ -234,6 +255,7 @@ fun MinutesScreen(
             backDescription = backDescription,
             onBack = onBack,
             onRename = { renameRequests++ },
+            onSend = onSend,
             onDelete = { confirmingDelete = true },
             onMorePlaced = { moreButton = it },
         )
@@ -307,13 +329,15 @@ fun MinutesScreen(
     )
 }
 
-// The meeting's own actions, as in Notes: rename puts the cursor in the title, delete asks first, in red and last.
+// The meeting's own actions, as in Notes: rename puts the cursor in the title, send opens the sheet of its file, delete
+// asks first, in red and last.
 @Composable
 private fun TopBar(
     backLabel: String,
     backDescription: String,
     onBack: () -> Unit,
     onRename: () -> Unit,
+    onSend: (() -> Unit)?,
     onDelete: () -> Unit,
     onMorePlaced: (Rect) -> Unit,
 ) {
@@ -341,6 +365,11 @@ private fun TopBar(
             ContextMenu(menu) {
                 ContextMenuItem(Res.drawable.edit, stringResource(Res.string.meeting_rename), colors.text) {
                     menu.choose(onRename)
+                }
+                if (onSend != null) {
+                    ContextMenuItem(Res.drawable.send_to_mobile, stringResource(Res.string.meeting_send), colors.text) {
+                        menu.choose(onSend)
+                    }
                 }
                 ContextMenuItem(Res.drawable.delete, stringResource(Res.string.meeting_delete), colors.red) {
                     menu.choose(onDelete)

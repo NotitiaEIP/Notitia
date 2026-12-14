@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use notitia::{BROKEN, Connection, Session};
+use notitia::{BROKEN, Connection, Session, Turn};
 
 pub use self::network::{Announcement, Network, SystemNetwork};
 use crate::desktop::{Emit, Refusal};
@@ -424,7 +424,7 @@ fn pump(connection: &mut Connection, socket: &mut (impl Read + Write)) -> String
     let mut turn = connection.receive(&[]);
     loop {
         if socket.write_all(&turn.send).and_then(|()| socket.flush()).is_err() {
-            turn = connection.closed();
+            return ended(connection.closed());
         }
         if let Some(end) = turn.end {
             return end.json();
@@ -433,14 +433,20 @@ fn pump(connection: &mut Connection, socket: &mut (impl Read + Write)) -> String
             connection.receive(&[])
         } else {
             match socket.read(&mut buffer) {
-                Ok(0) => connection.closed(),
+                Ok(0) => return ended(connection.closed()),
                 Ok(read) => connection.receive(&buffer[..read]),
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 // The 30 seconds of quiet, a socket reset, or the app that closes.
-                Err(_) => connection.closed(),
+                Err(_) => return ended(connection.closed()),
             }
         };
     }
+}
+
+// The core ends every connection whose socket ended. One that had ended already says nothing more: its last bytes did
+// not leave, a disk full under the last piece of a file say, which is broken, and never a loop.
+fn ended(turn: Turn) -> String {
+    turn.end.map_or_else(|| BROKEN.to_owned(), |end| end.json())
 }
 
 // The name the phone shows for this computer: the one its system gives it, or `fallback`.

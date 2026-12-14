@@ -343,6 +343,44 @@ export const fr = {
       locked: "Le lien n’est pas possible pour l’instant sur l’un des deux appareils.",
     },
   },
+
+  file: {
+    send: "Envoyer vers un appareil",
+    // Shown in clear wherever the file goes: never the meeting's title nor its date.
+    name: "Réunion Notitia.notitia",
+    saveTitle: "Enregistrer la réunion à envoyer",
+    sendBody:
+      "Notitia enregistre la réunion dans un fichier chiffré, à envoyer comme vous voulez : clé USB, messagerie ou partage. Pour l’ouvrir, il faudra le code qui s’affichera ensuite.",
+    unfinished: "La transcription ou le compte rendu ne sont pas finis : le fichier part avec ce qui est déjà écrit.",
+    save: "Enregistrer le fichier…",
+    saving: "Préparation du fichier…",
+    written: "Fichier enregistré. Pour l’ouvrir, il faudra ce code : donnez-le à part, de vive voix ou par message.",
+    writtenNoAudio: "Fichier enregistré, sans l’audio, déjà effacé. Pour l’ouvrir, il faudra ce code : donnez-le à part, de vive voix ou par message.",
+    codeLabel: (spelled: string) => `Code : ${spelled}`,
+    copy: "Copier",
+    copied: "Copié",
+    unavailable: "Cette réunion ne peut pas partir pour l’instant.",
+    unwritable: "Ce dossier n’accepte pas le fichier. Choisissez-en un autre.",
+    failed: "Le fichier n’a pas pu être préparé. Réessayez.",
+    byFile: "Par fichier",
+    byFileBody:
+      "Sans Wi-Fi commun, ou pour donner une réunion à un collègue : ouvrez-la, puis « Envoyer vers un appareil ». Une réunion reçue s’ouvre ici, ou en glissant son fichier sur la fenêtre.",
+    pick: "Ouvrir une réunion reçue…",
+    pickTitle: "Choisir la réunion reçue",
+    openTitle: "Ouvrir une réunion reçue",
+    openBody: "Tapez le code que vous a donné la personne qui vous l’a envoyée.",
+    code: "Code",
+    open: "Ouvrir la réunion",
+    opening: "Ouverture de la réunion…",
+    wrongCode: "Ce code n’ouvre pas ce fichier. Vérifiez-le avec la personne qui vous l’a envoyé.",
+    deleted: "Cette réunion a été supprimée sur cet ordinateur.",
+    told: {
+      foreign: "Ce fichier n’est pas une réunion envoyée par Notitia.",
+      newer: "Ce fichier vient d’une version plus récente de Notitia. Mettez l’app à jour pour l’ouvrir.",
+      damaged: "Ce fichier est abîmé ou incomplet. Demandez qu’on vous le renvoie.",
+      failed: "La réunion n’a pas pu être ouverte. Réessayez.",
+    },
+  },
 };
 
 export type Strings = typeof fr;

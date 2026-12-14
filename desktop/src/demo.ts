@@ -1,6 +1,8 @@
 import { BackendError, type Backend, type RecordingCommand, SOUND_RATE } from "./backend";
 import { dayKey } from "./format";
-import type { Change, CoreEvent, Edit, Edited, Entry, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
+import type { Change, CoreEvent, Edit, Edited, Entry, FileEnd, FileSent, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
+
+const DEMO_CODE = "K7Q2M-XR9PD";
 
 // A stand-in for the core, in memory, for `npm run dev` in a browser: it lets the design be worked on without a
 // window of Tauri. Everything here is made up, and disappears with the page.
@@ -396,5 +398,26 @@ export function createDemo(): Backend {
     async stopInviting(): Promise<void> {
       clearTimeout(linking);
     },
+
+    // The demo saves no file: it gives the code of its example, which opens its first meeting again.
+    async sendFile(): Promise<FileSent> {
+      await new Promise((done) => setTimeout(done, 800));
+      return { end: { type: "written", meetings: 1, audios: 1 }, code: DEMO_CODE };
+    },
+
+    async pickFile(): Promise<boolean> {
+      return true;
+    },
+
+    async receiveFiles(): Promise<void> {},
+
+    async openFile(code: string): Promise<FileEnd> {
+      await new Promise((done) => setTimeout(done, 800));
+      const [first] = stored;
+      if (code.toUpperCase().replace(/[\s-]/g, "") !== DEMO_CODE.replace("-", "") || !first) return { type: "refused", why: "code" };
+      return { type: "imported", meetings: [first.meeting.id], audios: 0, conflicts: [], deleted: [] };
+    },
+
+    async forgetFile(): Promise<void> {},
   };
 }

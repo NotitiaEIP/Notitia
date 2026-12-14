@@ -1,11 +1,16 @@
 // `#[tauri::command]` expands to `unreachable!` in its argument parsing: the code of this crate never calls it.
 #![allow(clippy::unreachable)]
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use notitia_desktop_host::{Desktop, Floating};
+use notitia_desktop_host::{Desktop, Floating, Refusal, dropped, received};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent,
+};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use tauri_plugin_single_instance as single_instance;
 
 // The core, once the window has asked for it: the window listens first, then opens, so it misses no event.
@@ -22,6 +27,10 @@ struct Small {
     floating: Mutex<Floating>,
     placed: Mutex<Option<PhysicalPosition<i32>>>,
 }
+
+// A meeting received as a file, which the user picked in a dialog or the system opened the app with: kept here until a
+// code opens it, so the window never names a path. The window learns of one by the event `file`.
+struct Received(Mutex<Option<PathBuf>>);
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -129,6 +138,77 @@ async fn link_stop(core: State<'_, Core>) -> Result<(), String> {
     Ok(())
 }
 
+// A meeting sent to another device as a file (docs/adr/0020-lien-entre-appareils.md, rule 40), saved where the user
+// chooses in the dialog of the system. `name` is the file's, which shows in clear wherever it goes: never the meeting's
+// title nor its date. None when the dialog is closed; otherwise how it ended and the code, once written.
+#[tauri::command]
+async fn file_send(
+    app: AppHandle,
+    core: State<'_, Core>,
+    meeting: String,
+    name: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    let desktop = desktop(&core)?;
+    blocking(move || {
+        let Some(path) = dialog(&app, title).set_file_name(name).blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(|_| Refusal::Invalid)?;
+        desktop.send_file(&meeting, &path).map(Some)
+    })
+    .await
+}
+
+// A meeting received as a file, picked in the dialog of the system: false when the dialog is closed.
+#[tauri::command]
+async fn file_pick(app: AppHandle, title: String) -> Result<bool, String> {
+    blocking(move || {
+        let picked = dialog(&app, title).blocking_pick_file().and_then(|path| path.into_path().ok());
+        let found = picked.is_some();
+        if found {
+            *locked(&app.state::<Received>().0) = picked;
+        }
+        Ok(found)
+    })
+    .await
+}
+
+// A file waits for its code: one the system opened the app with before the window listened.
+#[tauri::command]
+fn file_waiting(received: State<'_, Received>) -> bool {
+    locked(&received.0).is_some()
+}
+
+// The file waiting, read with the code typed: how it ended. It waits on after a wrong code, to be typed again.
+#[tauri::command]
+async fn file_open(core: State<'_, Core>, received: State<'_, Received>, code: String) -> Result<String, String> {
+    let desktop = desktop(&core)?;
+    let path = locked(&received.0).clone().ok_or_else(|| Refusal::NotFound.code().to_owned())?;
+    blocking(move || desktop.open_file(&path, &code)).await
+}
+
+// The window let go of the file waiting: opened, or given up.
+#[tauri::command]
+fn file_forget(received: State<'_, Received>) {
+    locked(&received.0).take();
+}
+
+// A dialog of the system over the main window, for the files of meetings alone.
+fn dialog(app: &AppHandle, title: String) -> FileDialogBuilder<tauri::Wry> {
+    let mut dialog = app.dialog().file().set_title(title).add_filter("Notitia", &["notitia"]);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog
+}
+
+// A dialog and a file of the size of the audio: off the threads that serve the window.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, String> {
+    let done = tauri::async_runtime::spawn_blocking(work).await.map_err(|_| Refusal::Failed.code().to_owned())?;
+    done.map_err(|refusal| refusal.code().to_owned())
+}
+
 // The small window has no frame: it is moved by its body. On the main thread, where the press of the mouse is.
 #[tauri::command]
 fn floating_drag(window: WebviewWindow) {
@@ -152,9 +232,18 @@ pub fn run() {
     drawn_through_x11();
     // First, so that a second launch ends before it opens anything.
     let built = tauri::Builder::default()
-        .plugin(single_instance::init(|app, _, _| bring_to_front(app)))
+        .plugin(single_instance::init(|app, arguments, launched_in| {
+            let arguments: Vec<OsString> = arguments.into_iter().skip(1).map(OsString::from).collect();
+            if let Some(path) = received(&arguments, Path::new(&launched_in)) {
+                *locked(&app.state::<Received>().0) = Some(path);
+                let _ = app.emit_to(MAIN, "file", ());
+            }
+            bring_to_front(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
         .manage(Core::default())
         .manage(Small::default())
+        .manage(Received(Mutex::new(launched_with())))
         .on_window_event(|window, event| {
             if window.label() != MAIN {
                 return;
@@ -173,6 +262,13 @@ pub fn run() {
                         let _ = small.destroy();
                     }
                 }
+                // A file dropped on the window waits for its code, as one picked in the dialog.
+                WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                    if let Some(path) = dropped(paths) {
+                        *locked(&window.state::<Received>().0) = Some(path);
+                        let _ = window.app_handle().emit_to(MAIN, "file", ());
+                    }
+                }
                 _ => {}
             }
         })
@@ -189,6 +285,11 @@ pub fn run() {
             model_retry,
             link_invite,
             link_stop,
+            file_send,
+            file_pick,
+            file_waiting,
+            file_open,
+            file_forget,
             floating_drag,
             main_front
         ]);
@@ -225,6 +326,12 @@ fn close_when_the_system_asks(app: &AppHandle) {
             }
         });
     }
+}
+
+// The file the system opened the app with, before any window: the window asks for it once it listens.
+fn launched_with() -> Option<PathBuf> {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    received(&arguments, &std::env::current_dir().ok()?)
 }
 
 fn bring_to_front(app: &AppHandle) {

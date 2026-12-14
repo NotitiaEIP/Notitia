@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The key of a meeting sent as a file, drawn from the code the user types (docs/adr/0020-lien-entre-appareils.md, rule
+# 40): src/secret/code.rs alone knows it. Without `password-hash`, which would bring a second `getrandom`.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 # The cipher of what the core keeps, with getrandom, hkdf, sha2 and zeroize: only the files of src/secret/ know the five
 # (secret.rs seals, secret/noise.rs opens a channel), but for sha2, which engine/known.rs also uses to check a model, and
 # zeroize, which the files of the keys of the link wipe their text with.
@@ -93,4 +96,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+# A key drawn from a code fills 64 MiB three times over (src/secret/code.rs): seconds in debug, for each file a test
+# writes or reads.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
 opt-level = 3

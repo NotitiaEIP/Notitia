@@ -13,6 +13,11 @@ const COMMANDS: &[&str] = &[
     "model_retry",
     "link_invite",
     "link_stop",
+    "file_send",
+    "file_pick",
+    "file_waiting",
+    "file_open",
+    "file_forget",
     "floating_drag",
     "main_front",
 ];

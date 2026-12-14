@@ -201,6 +201,27 @@ class BridgeContractTest {
         assertEquals(null, readConnectionEnd("""{"type":"gone"}"""))
     }
 
+    // How a file ends, in the text the core writes: each of the four, and every reason of a refusal in the order of the
+    // core's own.
+    @Test
+    fun theEndsOfAFileAreReadAsTheCoreWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("file.json").readText()).jsonObject
+        val read = { element: JsonElement -> checkNotNull(readFileEnd(element.toString())) }
+        assertEquals(FileEnd.Written(meetings = 1, audios = 1), read(fixture.getValue("written")))
+        val imported = FileEnd.Imported(
+            meetings = listOf("recorded-1"),
+            audios = 1,
+            conflicts = listOf(Conflict("recorded-1", "title", "phone-2", "computer-1")),
+            deleted = listOf("recorded-2"),
+        )
+        assertEquals(imported, read(fixture.getValue("imported")))
+        assertEquals(FileEnd.Why.entries, fixture.getValue("refused").jsonArray.map { (read(it) as FileEnd.Refused).why })
+        assertEquals(FileEnd.Cut, read(fixture.getValue("cut")))
+        // What the app says when the core could not, the same for a file as for a socket.
+        assertEquals(FileEnd.Refused(FileEnd.Why.Broken), readFileEnd(checkNotNull(brokenTurn().end)))
+        assertEquals(null, readFileEnd("""{"type":"synced","peer":"","documents":0,"audios":0}"""))
+    }
+
     // The models the core runs itself are offered beside the engines, the core says which it refuses and why, and the
     // app says how its last process ended, in the text the core reads and writes.
     @Test

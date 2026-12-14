@@ -95,13 +95,21 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
 | `link_invite(fallback)` | Le texte du QR qu'un téléphone scanne, qui donne l'adresse de la porte, ouverte tant que le QR vit (5 minutes au plus). `fallback` nomme l'ordinateur si le système ne lui donne pas de nom. Refusé avec `offline` (aucun réseau local) ou `locked` (pas de clé, ou un fichier du lien d'une app plus récente) |
 | `link_stop` | Le panneau du QR est fermé : la porte ne reste que pour les appareils reliés. Une connexion en cours continue |
+| `file_send(meeting, name, title)` | Envoie une réunion par fichier (règle 40 de l'ADR 0020) : ouvre le dialogue d'enregistrement du système, écrit le fichier chiffré, et répond avec sa fin et le code qui l'ouvre (`{"end":…,"code":"K7Q2M-XR9PD"}`), ou rien si le dialogue est fermé. Un fichier qui ne finit pas écrit est effacé. Refusé avec `unwritable` si le dossier choisi ne prend pas le fichier |
+| `file_pick(title)` | Ouvre le dialogue du système pour choisir une réunion reçue, que l'app garde jusqu'à ce qu'un code l'ouvre |
+| `file_waiting` | Dit si un fichier attend son code : celui avec lequel le système a lancé l'app |
+| `file_open(code)` | Lit le fichier qui attend, avec le code tapé, et répond avec sa fin (`core/tests/fixtures/bridge/file.json`). Après un mauvais code, le fichier attend toujours |
+| `file_forget` | La fenêtre lâche le fichier qui attend : ouvert, ou abandonné |
 | `floating_drag` | Déplace la petite fenêtre d'un enregistrement, qui n'a pas de cadre, tant que le bouton de la souris est enfoncé |
 | `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
 `engines`, `settings`, `devices`, `conflicts`, `organisation`, tout le classement après chaque changement) et celui de l'app :
 `connection`, la fin de chaque connexion d'un téléphone (`{"type":"connection","end":…}`, la fin telle que
-`core/tests/fixtures/bridge/connection.json` la donne). Un type que la
+`core/tests/fixtures/bridge/connection.json` la donne). L'événement `file`, sans contenu, dit qu'un fichier attend son
+code : glissé sur la fenêtre, ou ouvert avec Notitia par le système (l'extension `.notitia` lui est associée à
+l'installation). La fenêtre ne donne jamais un chemin : c'est l'app qui ouvre les dialogues et garde le fichier, et la
+fenêtre n'a aucun droit du plugin des dialogues. Un type que la
 fenêtre ne connaît pas encore est ignoré : un cœur plus récent ne la casse pas. Les erreurs sont des codes (`invalid`, `not_found`, `locked`, `absent`…), **jamais un texte de réunion**.
 
 Ajouter une demande : une variante dans `Change` ou `Command` du cœur, un exemple dans `core/tests/fixtures/bridge/`,

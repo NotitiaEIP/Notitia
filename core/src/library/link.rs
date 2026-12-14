@@ -124,8 +124,7 @@ pub(crate) struct Received {
     pub conflicts: Vec<Conflict>,
     // Those of a document that files many meetings, each with the meeting it is shown on.
     pub filed: Vec<(MeetingId, Conflict)>,
-    // They were lost to a deletion: no meeting is left to show them in.
-    #[cfg_attr(not(test), expect(dead_code, reason = "US-103 tells the user what a deletion cost them"))]
+    // They were lost to a deletion: no meeting is left to show them in, and a file read is told so (rule 40).
     pub deleted: bool,
     // The audio is now kept less long: what passes the new choice is due.
     pub shorter: bool,

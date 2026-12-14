@@ -9,6 +9,7 @@
 | Modifiée | Le 27 novembre 2026 par T-84 (#249) : une quatrième sorte de demande, le tableau des actions (ADR 0017) |
 | Modifiée | Le 4 décembre 2026 par T-124 (#328) : les trames du lien passent en octets, un second objet `BridgeConnection`, la règle 5 change, deux fixtures de plus (ADR 0020) |
 | Modifiée | Le 14 décembre 2026 par T-125 (#329) : le rangement, les textes retapés et l'événement `organisation` (ADR 0020, règle 39) |
+| Modifiée | Le 14 décembre 2026 par US-101 (#54) : l'envoi par fichier, trois fonctions qui rendent une connexion, et `file.json` (ADR 0020, règle 40) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |
@@ -39,13 +40,17 @@ fun scanned(text: String): String?                      // l'adresse où se conn
 fun dial(key: String): CoreConnection?                  // null : pas une clé, ou le cœur n'est pas ouvert
 fun join(text: String, name: String): CoreConnection?   // null : pas un QR, ou le cœur n'est pas ouvert
 fun answer(): CoreConnection?                           // null : le cœur n'est pas ouvert
+// L'envoi par fichier (ADR 0020, règle 40) : la même connexion, un fichier à la place du socket
+fun drawCode(): String?                                 // le code d'un fichier, K7Q2M-XR9PD ; null : pas de hasard
+fun exportFile(meeting: String, code: String): CoreConnection?   // null : pas un identifiant ni un code, ou le cœur n'est pas ouvert
+fun importFile(code: String): CoreConnection?           // null : pas un code, ou le cœur n'est pas ouvert
 interface CoreConnection { fun receive(bytes: ByteArray): CoreTurn; fun closed(): CoreTurn }
 class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 ```
 
 1. **Une demande entre, un événement ressort.** `apply` ne rend rien d'autre qu'un refus de lire : ce qui a changé, et un fichier qui n'a pas pu être écrit, arrivent par l'écouteur. L'app ne garde aucune copie qu'elle modifierait elle-même.
 2. **Le JSON est celui des types du cœur**, `Request` (`Change`, `Command`, `Choice` et `Ask`) et `Event` dans `core/src/`, sans type intermédiaire. Une réunion y a la forme du fichier `.notitia` version 2 (ADR 0003). L'app Tauri prendra ces mêmes types sans passer par UniFFI.
-3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json`, `board.json`, `devices.json` (l'oubli d'un appareil, l'adresse où il a été joint et l'événement `devices`), `conflicts.json` (les conflits retenus, leur lecture et leur fermeture précise), `organisation.json` (chaque rangement, chaque texte retapé et l'événement `organisation`, relu par Rust et par l'ordinateur) et `connection.json` (les trois fins d'une connexion, et celles d'un appairage, qui le disent) portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
+3. **Les exemples font foi.** `core/tests/fixtures/bridge/changes.json`, `events.json`, `recorder.json`, `engines.json`, `settings.json`, `board.json`, `devices.json` (l'oubli d'un appareil, l'adresse où il a été joint et l'événement `devices`), `conflicts.json` (les conflits retenus, leur lecture et leur fermeture précise), `organisation.json` (chaque rangement, chaque texte retapé et l'événement `organisation`, relu par Rust et par l'ordinateur), `connection.json` (les trois fins d'une connexion, et celles d'un appairage, qui le disent) et `file.json` (les fins d'un fichier écrit ou lu, relu aussi par l'ordinateur) portent un exemple de chaque sorte. Les tests Rust et les tests Kotlin (`BridgeContractTest`) lisent les mêmes fichiers : un champ renommé d'un seul côté casse un test. `RustCoreTest` et `RustRecordingTest` font passer une réunion inventée par le vrai cœur, compilé pour la machine qui lance les tests, de son premier son à sa suppression : le pont d'Android est prouvé à chaque PR, sans téléphone.
 4. **L'événement arrive avant l'écriture**, sur le fil qui a demandé la modification, ou sur le fil de l'enregistreur pour ses états et pour la réunion qu'il crée puis prolonge. Le cœur dit les événements des réunions un à un. L'écouteur peut relire une réunion. Il ne demande jamais rien au cœur, qui s'attendrait lui-même, et il ne lève jamais d'erreur.
 5. **Un appel à la fois, sauf `hear` et chaque connexion sur son fil.** L'app envoie ses appels dans l'ordre, sur un seul fil d'exécution hors de l'écran (`CoreSession`). Deux exceptions : `hear`, que le micro appelle depuis son propre fil sans jamais attendre une écriture, et chaque `BridgeConnection`, qui vit sur le fil de son socket, un appel à la fois. Une connexion vivante tient la session du cœur, donc le verrou du dossier : rouvrir le cœur pendant ce temps donne `Busy`, et l'app ferme ses connexions avant de rouvrir.
 6. **Une erreur ne porte aucun texte de réunion** : `NotFound` (pas de réunion, ou pas d'audio), `Unreadable`, `Invalid` (le texte n'est pas une demande, ou la clé ne fait pas 32 octets), et `Broken` côté app pour une panne du pont lui-même.

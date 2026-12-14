@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.ReceivedFile
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.reminder.ReminderTap
 import com.example.notitia.ui.actions.ActionsScreen
@@ -46,6 +48,7 @@ import com.example.notitia.ui.components.rememberMicrophoneAccess
 import com.example.notitia.ui.meetings.MeetingSelection
 import com.example.notitia.ui.meetings.MeetingsScreen
 import com.example.notitia.ui.meetings.MeetingsViewModel
+import com.example.notitia.ui.meetings.OpenFileSheet
 import com.example.notitia.ui.meetings.SelectionToolbar
 import com.example.notitia.ui.meetings.listItem
 import com.example.notitia.ui.meetings.status
@@ -72,6 +75,7 @@ import com.example.notitia.ui.theme.selectionStyle
 import kotlinx.coroutines.launch
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.actions_done_message
+import notitia.shared.generated.resources.open_file_unreadable
 import notitia.shared.generated.resources.undo
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -84,6 +88,8 @@ fun App(
     notitia: Notitia = remember { Notitia() },
     recordRequests: Int = 0,
     reminderTap: ReminderTap? = null,
+    // A meeting sent as a file, which another app handed this one.
+    receivedFile: ReceivedFile? = null,
     // Android holds its splash screen until then, so the list never opens empty for a frame.
     onLoaded: () -> Unit = {},
 ) {
@@ -142,6 +148,19 @@ fun App(
             settingsOpen = false
             selection.end()
             openedActionKey = keys.singleOrNull()
+        }
+        // The file received, copied into the app so a wrong code can be typed again after the user went to read the
+        // right one: its path is saved, so the sheet comes back with the app.
+        var received by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(receivedFile) {
+            val address = receivedFile?.address ?: return@LaunchedEffect
+            val path = notitia.meetingFiles.receive(address)
+            if (path == null) {
+                snackbars.showSnackbar(getString(Res.string.open_file_unreadable))
+                return@LaunchedEffect
+            }
+            selection.end()
+            received = path
         }
         val search = rememberSaveable(saver = SearchState.saver(notitia.answerEngine)) { SearchState(notitia.answerEngine) }
         val historyDrawer = rememberDrawerState(DrawerValue.Closed)
@@ -236,6 +255,8 @@ fun App(
                                 thisDevice = conflicts.device,
                                 devices = notitia.deviceLinks.devices,
                                 onDismissConflicts = { meetingsModel.dismissConflicts(openedMeeting.first.id, it) },
+                                files = notitia.meetingFiles,
+                                reveal = actionSheet,
                                 modifier = screenModifier,
                             )
                         } else if (settingsOpen) {
@@ -313,6 +334,25 @@ fun App(
                     }
                 }
             }
+        }
+        received?.let { path ->
+            OpenFileSheet(
+                path = path,
+                files = notitia.meetingFiles,
+                reveal = actionSheet,
+                // Where the meeting would be had it been recorded here: in the list, which Back returns to.
+                onOpened = { meeting ->
+                    tab = Tab.Meetings
+                    settingsOpen = false
+                    openedActionKey = null
+                    openedMeetingId = meeting
+                },
+                onTold = { message -> scope.launch { snackbars.showSnackbar(getString(message), duration = SnackbarDuration.Long) } },
+                onDismiss = {
+                    received = null
+                    scope.launch { notitia.meetingFiles.forget(path) }
+                },
+            )
         }
         failure?.let { problem ->
             RecordingFailedAlert(

@@ -90,24 +90,39 @@ impl Library {
     // and each audio it holds whole and may lend. `most` is the longest document a message carries: a longer one is not
     // offered, and nothing waits for it.
     pub(crate) fn inventory(&self, holding: Option<&MeetingId>, most: usize) -> Inventory {
-        let documents: BTreeMap<Name, Digest> = self
-            .names()
+        let documents = self.listed(self.names(), holding, most);
+        let audio = self.lent(&documents, holding);
+        Inventory { documents, audio }
+    }
+
+    // Of these names, each document this device holds and may offer now, with its fingerprint: the inventory of a
+    // connection, or of a file (rule 40).
+    pub(crate) fn listed(
+        &self,
+        names: impl IntoIterator<Item = Name>,
+        holding: Option<&MeetingId>,
+        most: usize,
+    ) -> BTreeMap<Name, Digest> {
+        names
             .into_iter()
             .filter(|name| !matches!(name, Name::Meeting(id) if Some(id) == holding))
             .filter_map(|name| {
                 let bytes = self.document(&name)?.bytes()?;
                 (bytes.len() <= most).then(|| (name, Digest::of(&bytes)))
             })
-            .collect();
-        // Never an audio without its meeting: a receiver that lacks the meeting asks for the audio in the same breath, and
-        // would read, seal and drop every second of it at each connection if the document did not come.
-        let audio = self.kept(|meeting| Some(meeting.id.clone()));
-        let audio = audio
-            .into_iter()
-            .filter(|id| documents.contains_key(&Name::Meeting(id.clone())))
-            .filter_map(|id| Some((id.clone(), self.lend(&id, holding)?)))
-            .collect();
-        Inventory { documents, audio }
+            .collect()
+    }
+
+    // The audio of the meetings listed that may be lent now. Never an audio without its meeting: a receiver that lacks
+    // the meeting asks for the audio in the same breath, and would read, seal and drop every second of it at each
+    // connection if the document did not come.
+    pub(crate) fn lent(
+        &self,
+        documents: &BTreeMap<Name, Digest>,
+        holding: Option<&MeetingId>,
+    ) -> BTreeMap<MeetingId, Audio> {
+        let meetings = documents.keys().filter_map(|name| if let Name::Meeting(id) = name { Some(id) } else { None });
+        meetings.filter_map(|id| Some((id.clone(), self.lend(id, holding)?))).collect()
     }
 
     // What this device asks for of what the other offers, by its own rules (rule 30): what differs from what it holds,

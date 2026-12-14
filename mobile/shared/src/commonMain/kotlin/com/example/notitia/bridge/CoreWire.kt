@@ -363,3 +363,64 @@ internal fun readConnectionEnd(text: String): ConnectionEnd? = try {
 } catch (_: IllegalArgumentException) {
     null
 }
+
+// How the writing or the reading of a file ended (core/tests/fixtures/bridge/file.json): a file is a connection with
+// nobody on the other side (docs/adr/0020-lien-entre-appareils.md, rule 40), so its ends are its own.
+@Serializable
+internal sealed interface FileEnd {
+    // Every byte is in the file: it can be shared.
+    @Serializable
+    @SerialName("written")
+    data class Written(val meetings: Int, val audios: Int) : FileEnd
+
+    // meetings: those of the file this device holds now, to open. deleted: those the user deleted here, which the file
+    // does not bring back. The conflicts are noted on their meetings, as after a sync.
+    @Serializable
+    @SerialName("imported")
+    data class Imported(
+        val meetings: List<String>,
+        val audios: Int,
+        val conflicts: List<Conflict> = emptyList(),
+        val deleted: List<String> = emptyList(),
+    ) : FileEnd
+
+    @Serializable
+    @SerialName("refused")
+    data class Refused(val why: Why) : FileEnd
+
+    // The writing stopped before the end: the file is not to be shared.
+    @Serializable
+    @SerialName("cut")
+    data object Cut : FileEnd
+
+    // Code: not the code of this file. Foreign: not a file of a meeting sent. Newer: of a newer app, this one is to be
+    // updated. Broken: damaged or incomplete. Locked: this device could not seal or open it now. Absent: the meeting
+    // cannot leave, gone or being recorded.
+    @Serializable
+    enum class Why {
+        @SerialName("code")
+        Code,
+
+        @SerialName("foreign")
+        Foreign,
+
+        @SerialName("newer")
+        Newer,
+
+        @SerialName("broken")
+        Broken,
+
+        @SerialName("locked")
+        Locked,
+
+        @SerialName("absent")
+        Absent,
+    }
+}
+
+// null for a text this app cannot read, which the screens then show as a fault of ours.
+internal fun readFileEnd(text: String): FileEnd? = try {
+    CoreJson.decodeFromString<FileEnd>(text)
+} catch (_: IllegalArgumentException) {
+    null
+}

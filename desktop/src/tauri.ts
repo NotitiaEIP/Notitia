@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { BackendError, type Backend, type RecordingCommand } from "./backend";
-import { type Change, type CoreEvent, type Info, type Meeting, type OrganisationChange, parseEvent } from "./wire";
+import { type Change, type CoreEvent, type FileEnd, type FileSent, type Info, type Meeting, type OrganisationChange, parseEvent } from "./wire";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
@@ -66,6 +66,28 @@ export const tauri: Backend = {
 
   async stopInviting(): Promise<void> {
     await call("link_stop");
+  },
+
+  async sendFile(meeting: string, name: string, title: string): Promise<FileSent | undefined> {
+    const sent = await call<string | null>("file_send", { meeting, name, title });
+    return sent === null ? undefined : (JSON.parse(sent) as FileSent);
+  },
+
+  pickFile(title: string): Promise<boolean> {
+    return call<boolean>("file_pick", { title });
+  },
+
+  async receiveFiles(waiting: () => void): Promise<void> {
+    await listen("file", () => waiting());
+    if (await call<boolean>("file_waiting")) waiting();
+  },
+
+  async openFile(code: string): Promise<FileEnd> {
+    return JSON.parse(await call<string>("file_open", { code })) as FileEnd;
+  },
+
+  async forgetFile(): Promise<void> {
+    await call("file_forget");
   },
 };
 

@@ -219,6 +219,11 @@ impl Messages {
         self.buffer.extend_from_slice(clear);
     }
 
+    // Whether every byte pushed is read: a file ends on its last message.
+    pub fn is_empty(&self) -> bool {
+        self.read == self.buffer.len()
+    }
+
     // The next message whole, None while it is not. A length that no message has is refused as soon as it is read: the
     // other side is made to wait for no memory.
     pub fn next(&mut self) -> Result<Option<Message>, Broken> {

@@ -17,6 +17,7 @@ use crate::pipeline::Pipeline;
 use crate::pipeline::guard::Cause;
 use crate::recorder::{Command, Recorder, State};
 use crate::secret::Key;
+use crate::secret::code::{Code, Cost};
 use crate::secret::noise::PublicKey;
 
 // The core as a whole: what the bridge of the phones and the computer's app call, the same functions for both.
@@ -205,6 +206,25 @@ impl Session {
     // For a device that connects: the connection that listens, which says nothing until it is spoken to.
     pub fn answer(self: &Arc<Self>) -> Connection {
         Connection::answer(self)
+    }
+
+    // A code to seal a file of meetings with, as the app shows it, for the user to give the reader another way
+    // (docs/adr/0020-lien-entre-appareils.md, rule 40). None when the system gives no randomness.
+    pub fn draw_code() -> Option<String> {
+        Code::draw().ok().map(|code| code.shown())
+    }
+
+    // The file of a meeting, sealed under `code`: a connection whose bytes the app writes to a file, as it would to a
+    // socket. None for a text that is no code, or no identifier of a meeting.
+    pub fn export_file(self: &Arc<Self>, meeting: &str, code: &str) -> Option<Connection> {
+        let meeting = MeetingId::new(meeting).ok()?;
+        Some(Connection::export(self, vec![meeting], Code::read(code)?, Cost::DRAWN))
+    }
+
+    // A file to read, which `code` opens: the app hands the connection its bytes, as a socket's. None for a text that is
+    // no code.
+    pub fn import_file(self: &Arc<Self>, code: &str) -> Option<Connection> {
+        Some(Connection::import(self, Code::read(code)?))
     }
 
     // The meetings, for what the link reads of them and writes to them.

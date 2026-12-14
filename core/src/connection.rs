@@ -1,4 +1,5 @@
 mod exchange;
+mod file;
 #[cfg(test)]
 mod history;
 mod message;
@@ -9,11 +10,14 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use crate::meeting::MeetingId;
 use crate::opening::{End, Opening, Refused, Scanned};
+use crate::secret::code::{Code, Cost};
 use crate::secret::noise::{CLEAR_BYTES, Channel, PublicKey};
 use crate::session::Session;
 use exchange::Exchange;
 pub use exchange::Report;
+use file::{FileEnd, Parcel};
 use message::{Messages, Outgoing};
 use stream::{Stream, frame};
 
@@ -25,6 +29,9 @@ use stream::{Stream, frame};
 //   layer 2  the channel       Noise: each frame sealed under its count, a stream of clear bytes cut anywhere
 //   layer 3  the messages      four bytes of length, a type, a body (connection/message.rs)
 //   what they say              an inventory, a request, the documents, the audio second by second (connection/exchange.rs)
+//
+// A file a meeting is sent in is a connection too (rule 40): its bytes are written to a file, or read from one, by the
+// same loop of the app. Its layers 1 and 2 are its own (connection/file.rs), the messages and what they say the same.
 
 // What an app is told when it cannot be told better: the text of a connection that broke.
 pub const BROKEN: &str = r#"{"type":"refused","why":"broken"}"#;
@@ -83,12 +90,19 @@ pub enum Over {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pairing: bool,
     },
+    // How a file was written or read, in its own words (connection/file.rs).
+    #[serde(skip)]
+    Filed(FileEnd),
 }
 
 impl Over {
     // As an app reads it: keys, counts and the names of values, never a word of a meeting.
     pub fn json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| BROKEN.to_owned())
+        let json = match self {
+            Self::Filed(end) => serde_json::to_string(end),
+            _ => serde_json::to_string(self),
+        };
+        json.unwrap_or_else(|_| BROKEN.to_owned())
     }
 }
 
@@ -97,6 +111,8 @@ impl Over {
 enum Stage {
     Opening { opening: Box<Opening>, session: Arc<Session> },
     Exchange { wire: Box<Wire>, exchange: Box<Exchange> },
+    // A file: its envelope and its exchange, from its first byte to its last.
+    File(Box<Parcel>),
     Over,
 }
 
@@ -133,6 +149,22 @@ impl Connection {
         Self::with(session, Box::new(Opening::answer(session.library())), false)
     }
 
+    // The file of these meetings, sealed under `code` at `cost`: its bytes come out turn after turn, the first one
+    // paying for the key.
+    pub(crate) fn export(session: &Arc<Session>, meetings: Vec<MeetingId>, code: Code, cost: Cost) -> Self {
+        Self::file(Parcel::writing(session.clone(), meetings, code, cost))
+    }
+
+    // A file to read, which `code` opens: its bytes go in as a socket's would.
+    pub(crate) fn import(session: &Arc<Session>, code: Code) -> Self {
+        Self::file(Parcel::reading(session.clone(), code))
+    }
+
+    fn file(parcel: Parcel) -> Self {
+        let stage = Stage::File(Box::new(parcel));
+        Self { opens: true, pairing: false, stream: Stream::default(), stage, first: Turn::default() }
+    }
+
     fn with(session: &Arc<Session>, opening: Box<Opening>, opens: bool) -> Self {
         let pairing = opening.pairing();
         let stage = Stage::Opening { opening, session: session.clone() };
@@ -158,6 +190,13 @@ impl Connection {
     // The bytes the app read from the socket, whatever their number and wherever they are cut, or none, to take what is
     // left to send. Never fails: whatever goes wrong is the end of the connection, and `end` says how.
     pub fn receive(&mut self, bytes: &[u8]) -> Turn {
+        if let Stage::File(parcel) = &mut self.stage {
+            let turn = parcel.receive(bytes);
+            if turn.end.is_some() {
+                self.leave();
+            }
+            return turn;
+        }
         let mut turn = mem::take(&mut self.first);
         if !matches!(self.stage, Stage::Over)
             && let Err(why) = self.advance(bytes, &mut turn)
@@ -178,6 +217,7 @@ impl Connection {
         turn.more = false;
         let cut = match self.leave() {
             Stage::Over => None,
+            Stage::File(mut parcel) => parcel.closed(),
             Stage::Opening { .. } => Some(Over::Cut { opened: false, pairing: self.pairing }),
             Stage::Exchange { .. } => Some(Over::Cut { opened: true, pairing: self.pairing }),
         };
@@ -226,7 +266,7 @@ impl Connection {
                         self.leave();
                     }
                     Some(End::Opened { channel, peer }) => {
-                        let exchange = Box::new(Exchange::new(session.clone(), peer, self.opens, self.pairing));
+                        let exchange = Box::new(Exchange::linked(session.clone(), peer, self.opens, self.pairing));
                         let wire =
                             Box::new(Wire { channel, incoming: Messages::default(), outgoing: Outgoing::default() });
                         self.stage = Stage::Exchange { wire, exchange };
@@ -240,7 +280,7 @@ impl Connection {
                     exchange.receive(message, &mut wire.outgoing)?;
                 }
             }
-            Stage::Over => {}
+            Stage::File(_) | Stage::Over => {}
         }
         Ok(())
     }
@@ -262,7 +302,7 @@ impl Connection {
             && exchange.is_done()
             && let Stage::Exchange { exchange, .. } = self.leave()
         {
-            turn.end = Some(Over::Synced(exchange.finish()));
+            turn.end = Some(exchange.finish());
         }
         Ok(())
     }
@@ -834,7 +874,7 @@ mod tests {
     // The phone, listening, for the computer it knows.
     fn listening(phone: &Peer, computer: &Peer) -> Exchange {
         let key = PublicKey::parse(&linked_key(phone, computer)).unwrap();
-        Exchange::new(phone.session.clone(), key, false, false)
+        Exchange::linked(phone.session.clone(), key, false, false)
     }
 
     fn bytes_of(peer: &Peer, name: &Name) -> Vec<u8> {
@@ -858,7 +898,7 @@ mod tests {
         say(&mut exchange, &mut out, Message::Over(Vec::new())).unwrap();
         exchange.send(&mut out, ROOM).unwrap();
         assert!(exchange.is_done());
-        assert_eq!(exchange.finish().documents, 1, "the settings were taken, the damaged meeting left");
+        assert_eq!(synced(&exchange.finish())["documents"], 1, "the settings were taken, the damaged meeting left");
         assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None);
         // A document nobody asked for is a fault, whatever it holds.
         let mut exchange = listening(&phone, &computer);
@@ -996,7 +1036,7 @@ mod tests {
         let good = conversation(&computer);
         each_damaged(&[&witness, &witness_v2, &good], 300, |bytes| {
             for opens in [false, true] {
-                let mut exchange = Exchange::new(phone.session.clone(), key, opens, false);
+                let mut exchange = Exchange::linked(phone.session.clone(), key, opens, false);
                 let (mut out, mut messages) = (Outgoing::default(), Messages::default());
                 exchange.send(&mut out, ROOM).unwrap();
                 messages.push(bytes);

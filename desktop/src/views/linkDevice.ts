@@ -7,6 +7,7 @@ import { clock, syncedLabel } from "../format";
 import { icon } from "../icons";
 import { type Invitation, type LinkStep, linkStep } from "../state";
 import { t } from "../strings";
+import { pickReceived } from "./meetingFile";
 
 // As long as the core keeps the QR (core/src/opening.rs), and the app listens for it (host/src/link.rs).
 const INVITED_MS = 5 * 60_000;
@@ -118,7 +119,17 @@ export function linkDevicePanel(app: App): { element: HTMLElement; dispose: () =
   draw();
 
   return {
-    element: h("div", { class: "panel devices" }, h("h3", {}, t.devices.mine), list, h("h3", {}, t.devices.linkPhone), link),
+    element: h(
+      "div",
+      { class: "panel devices" },
+      h("h3", {}, t.devices.mine),
+      list,
+      h("h3", {}, t.devices.linkPhone),
+      link,
+      h("h3", {}, t.file.byFile),
+      h("p", { class: "muted" }, t.file.byFileBody),
+      h("div", {}, h("button", { class: "button", type: "button", onclick: () => pickReceived(app) }, t.file.pick)),
+    ),
     dispose: () => {
       clearInterval(timer);
       unsubscribe();

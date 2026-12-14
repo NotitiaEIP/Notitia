@@ -166,6 +166,20 @@ export type ConnectionEnd = (
   | { type: "cut"; opened: boolean }
 ) & { pairing?: true };
 
+// How a meeting sent as a file ended, written or opened (core/tests/fixtures/bridge/file.json). An import names the
+// meetings it added or changed, and apart the ones deleted on this computer, which it does not bring back.
+export type FileEnd =
+  | { type: "written"; meetings: number; audios: number }
+  | { type: "imported"; meetings: string[]; audios: number; conflicts: Conflict[]; deleted: string[] }
+  | { type: "refused"; why: "code" | "foreign" | "newer" | "broken" | "locked" | "absent" }
+  | { type: "cut" };
+
+// A file saved: how it ended, and once written the code that opens it, to give apart.
+export interface FileSent {
+  end: FileEnd;
+  code?: string;
+}
+
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }
   | { type: "changed"; meeting: Meeting; at: number }

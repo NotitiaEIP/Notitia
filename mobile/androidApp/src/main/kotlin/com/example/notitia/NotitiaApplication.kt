@@ -1,6 +1,7 @@
 package com.example.notitia
 
 import android.app.Application
+import com.example.notitia.bridge.AndroidFileShelf
 import com.example.notitia.bridge.AndroidLinkDialer
 import com.example.notitia.bridge.AndroidLinkFinder
 import com.example.notitia.bridge.MeetingsKey
@@ -26,6 +27,7 @@ class NotitiaApplication : Application() {
             exited = { lastExit(this) },
             linkDialer = AndroidLinkDialer(this),
             linkFinder = AndroidLinkFinder(this),
+            fileShelf = AndroidFileShelf(this),
             foreground = appInForeground(),
             answerEngine = answerEngineForBuild(),
             reminderScheduler = AlarmReminderScheduler(this),
