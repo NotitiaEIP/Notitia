@@ -5,15 +5,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Session, library};
+use notitia::library::{self, Organise, OrganiseError};
+use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Session};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::import;
 use crate::keystore::{self, NoKey, SystemVault, Vault};
 use crate::link::{self, Link, Linking, Network, SystemNetwork};
 use crate::mic::{self, Cut, Mic, Sink};
 use crate::models::{Models, Wanted};
-use crate::organisation::{self, OrganisationError, Store};
 
 // What the window gets from the core, one line of JSON at a time, as the phones get it (docs/adr/0004-pont-json.md).
 pub type Emit = Arc<dyn Fn(String) + Send + Sync>;
@@ -80,12 +81,12 @@ impl fmt::Display for Refusal {
     }
 }
 
-impl From<OrganisationError> for Refusal {
-    fn from(error: OrganisationError) -> Self {
+impl From<OrganiseError> for Refusal {
+    fn from(error: OrganiseError) -> Self {
         match error {
-            OrganisationError::Invalid => Refusal::Invalid,
-            OrganisationError::Locked => Refusal::Locked,
-            OrganisationError::Failed => Refusal::Failed,
+            OrganiseError::Invalid => Refusal::Invalid,
+            OrganiseError::Locked => Refusal::Locked,
+            OrganiseError::Failed => Refusal::Failed,
         }
     }
 }
@@ -139,7 +140,6 @@ struct Relay {
     emit: Emit,
     mic: Arc<Mutex<Option<Box<dyn Hearing>>>>,
     said: Arc<Said>,
-    organisation: Arc<Mutex<Store>>,
     // The door of the link wants a device linked: never the session itself, which holds this relay.
     linking: Arc<Linking>,
 }
@@ -160,34 +160,12 @@ impl Listener for Relay {
             }
             *held(&self.said.state) = state;
         }
-        let removed = removed(&json);
         (self.emit)(json);
-        // The core has deleted these: the organisation lets go of them too, and the window is told.
-        if !removed.is_empty() {
-            let mut store = held(&self.organisation);
-            if store.forget(&removed) == Ok(true) {
-                (self.emit)(store.event());
-            }
-        }
     }
-}
-
-// The identifiers a `removed` event names.
-fn removed(json: &str) -> Vec<String> {
-    if !json.starts_with(r#"{"type":"removed""#) {
-        return Vec::new();
-    }
-    let event = serde_json::from_str::<Value>(json).ok();
-    let ids = event.as_ref().and_then(|event| event["meetings"].as_array());
-    ids.map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default()
 }
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 // The microphone's way into the core, and back to it when the microphone fails.
@@ -212,13 +190,11 @@ fn ask(session: &Session, request: Value) {
 pub struct Desktop {
     // First, so that its connections are cut and let go of the session before anything else closes.
     link: Link,
-    emit: Emit,
     // Before the session, so dropped first: the microphone is closed before the core it feeds.
     mic: Arc<Mutex<Option<Box<dyn Hearing>>>>,
     source: Box<dyn Source>,
     chosen: Mutex<Option<String>>,
     said: Arc<Said>,
-    organisation: Arc<Mutex<Store>>,
     session: Arc<Session>,
     models: Models,
     directory: PathBuf,
@@ -232,7 +208,7 @@ pub struct Desktop {
 const LETTING_GO: Duration = Duration::from_secs(10);
 
 // Taken before anything is read or written, the vault included: a second Notitia on the same folder would draw a key
-// of its own at a first launch, and write over the organisation of the first. The system lets it go when the process
+// of its own at a first launch, and write over the meetings of the first. The system lets it go when the process
 // ends, crashed or not. A system that keeps no lock opens as before, unguarded. Tried for half a second, as the core
 // tries its own (core/src/library/store.rs): a program started meanwhile, a process of WebKit say, holds a copy of the
 // lock from its fork to its exec.
@@ -256,7 +232,7 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Desktop {
-    // `root` holds everything the app keeps: the meetings of the core in `meetings/`, and the file of the organisation.
+    // `root` holds everything the app keeps: the files of the core in `meetings/`, the models, and the port of the link.
     // `bundled`: the folder of the models the installer brought.
     pub fn open(root: &Path, bundled: Option<PathBuf>, emit: Emit) -> Result<Self, Refusal> {
         Self::open_with(root, bundled, &SystemVault, Box::new(SystemMic), Arc::new(SystemNetwork), emit)
@@ -276,36 +252,27 @@ impl Desktop {
         let material = keystore::load_or_create(vault, now_ms());
         let key = material.as_ref().ok().and_then(|material| material.key());
         let status = if key.is_some() { Ok(()) } else { Err(NoKey::Vault) };
-        let organisation = Arc::new(Mutex::new(Store::open(
-            &root.join("organisation.seal"),
-            material.as_ref().ok().map(|material| material.bytes()),
-        )));
         let mic: Arc<Mutex<Option<Box<dyn Hearing>>>> = Arc::default();
         let said = Arc::new(Said::default());
         // Before the session, which tells whether a device is linked as it opens.
         let linking = Arc::new(Linking::default());
-        let listener = Arc::new(Relay {
-            emit: emit.clone(),
-            mic: mic.clone(),
-            said: said.clone(),
-            organisation: organisation.clone(),
-            linking: linking.clone(),
-        });
+        let listener =
+            Arc::new(Relay { emit: emit.clone(), mic: mic.clone(), said: said.clone(), linking: linking.clone() });
         // Without a key the core only reads: a change stays in memory, told as `unsaved`, and nothing is recorded
         // (docs/adr/0014-reunions-scellees.md, point 6).
         let session = Arc::new(Session::open(&directory, key, listener).map_err(Refusal::from)?);
+        if let Ok(material) = &material {
+            import::take(root, material.bytes(), &session);
+        }
         let models = Models::new(root, bundled);
         models.offer(&session);
-        emit(held(&organisation).event());
-        let link = Link::new(session.clone(), emit.clone(), linking, network, root.join("link-port"))?;
+        let link = Link::new(session.clone(), emit, linking, network, root.join("link-port"))?;
         Ok(Self {
             link,
-            emit,
             mic,
             source,
             chosen: Mutex::new(None),
             said,
-            organisation,
             session,
             models,
             directory: root.to_path_buf(),
@@ -353,33 +320,18 @@ impl Desktop {
         }
     }
 
-    // A change to what the app keeps about the meetings: folders, tags, pins, the trash, and what the user retyped.
+    // How the user files the meetings: folders, tags, pins and the trash, which the core keeps and syncs (ADR 0020,
+    // rule 39). What changed comes back as the `organisation` event; a refusal is a code the window puts in words.
     pub fn organise(&self, change: &str) -> Result<(), Refusal> {
-        let change: organisation::Change = serde_json::from_str(change).map_err(|_| Refusal::Invalid)?;
-        let outcome = {
-            let mut store = held(&self.organisation);
-            let outcome = store.apply(change, now())?;
-            (self.emit)(store.event());
-            outcome
-        };
-        self.delete(&outcome.delete);
-        Ok(())
+        let change: Organise = serde_json::from_str(change).map_err(|_| Refusal::Invalid)?;
+        Ok(self.session.organise(change)?)
     }
 
-    // Once at launch and every hour: what has been thirty days in the trash is deleted, audio included, and the core
-    // erases each audio that has stayed as long as the user chose. The core has no clock of its own: without this
-    // call it erases nothing (docs/adr/0015-audio-30-jours.md, point 2, and 0016, point 8).
+    // Once at launch and every hour: the core deletes what this computer put in the trash thirty days ago, and erases
+    // each audio kept as long as the user chose. The core has no clock of its own: without this call it erases nothing
+    // (docs/adr/0015-audio-30-jours.md, point 2, and 0016, point 8).
     pub fn maintain(&self) {
-        let due = held(&self.organisation).organisation.due(now());
-        self.delete(&due);
         ask(&self.session, json!({"type": "tidy"}));
-    }
-
-    // Outside the lock of the organisation, which the `removed` event that answers needs.
-    fn delete(&self, meetings: &[String]) {
-        if !meetings.is_empty() {
-            ask(&self.session, json!({"type": "delete", "meetings": meetings}));
-        }
     }
 
     // The QR a phone scans to link to this computer (docs/adr/0020-lien-entre-appareils.md, rule 21). This computer
@@ -909,15 +861,15 @@ mod tests {
         let id = app.meetings()[0]["id"].as_str().unwrap().to_owned();
 
         // Not from the list of meetings: only what is in the trash is deleted for good.
-        app.desktop.organise(&json!({"type":"deleteForever","meetings":[id]}).to_string()).unwrap();
+        app.desktop.organise(&json!({"type":"purge","meetings":[id]}).to_string()).unwrap();
         assert!(app.desktop.meeting(&id).is_ok());
 
         app.desktop.organise(&json!({"type":"trash","meetings":[id]}).to_string()).unwrap();
-        assert!(app.organisation()["meetings"][&id]["trashedAt"].is_i64());
+        assert!(app.organisation()["meetings"][&id]["trashedAt"].is_string());
         assert!(app.desktop.meeting(&id).is_ok(), "the trash keeps the meeting and its audio");
         assert!(app.desktop.sound(&id, 0, 1_000).is_ok());
 
-        app.desktop.organise(&json!({"type":"deleteForever","meetings":[id]}).to_string()).unwrap();
+        app.desktop.organise(&json!({"type":"purge"}).to_string()).unwrap();
         app.desktop.settled();
         assert_eq!(app.desktop.meeting(&id), Err(Refusal::NotFound));
         assert!(app.organisation()["meetings"].get(&id).is_none());
@@ -936,6 +888,37 @@ mod tests {
         assert!(app.desktop.sound(&id, 0, 1_000).is_ok());
         let meeting: Value = serde_json::from_str(&app.desktop.meeting(&id).unwrap()).unwrap();
         assert!(meeting.get("audioErasedAt").is_none());
+    }
+
+    // As this computer kept it before the core held the organisation: tests/fixtures/desktop-organisation-v1.json.
+    const BEFORE: &[u8] = include_bytes!("../../../core/tests/fixtures/desktop-organisation-v1.json");
+
+    #[test]
+    fn the_organisation_kept_before_is_given_to_the_core_once_then_set_aside() {
+        let vault = Memory::default();
+        vault.0.borrow_mut().insert("meetings-key".into(), vec![5; 32]);
+        let folder = TempDir::new().unwrap();
+        fs::create_dir_all(folder.path().join("meetings")).unwrap();
+        fs::write(folder.path().join("meetings/recorded-1.notitia"), WRITTEN).unwrap();
+        import::testing::write(folder.path(), &[5; 32], BEFORE);
+        let app = opened_at(folder, &vault, Arc::default(), Arc::new(Lan::default()));
+        let filed = &app.organisation()["meetings"][ID];
+        assert_eq!((filed["pinned"].clone(), filed["folder"].clone()), (json!(true), json!("3f9a1c2b4d5e6f70")));
+        assert_eq!(app.organisation()["folders"].as_array().unwrap().len(), 2);
+        let meeting: Value = serde_json::from_str(&app.desktop.meeting(ID).unwrap()).unwrap();
+        assert_eq!(meeting["edited"]["lines"]["0"], "Bonjour à toutes et à tous.");
+        let listed = app.meetings().into_iter().find(|listed| listed["id"] == ID).unwrap();
+        assert_eq!(listed["edited"]["summary"], "Point sur la démo, corrigé à la main.", "the list shows it too");
+        assert!(import::testing::is_taken(app._folder.path()));
+    }
+
+    #[test]
+    fn an_organisation_kept_under_another_key_is_left_where_it_is() {
+        let folder = TempDir::new().unwrap();
+        import::testing::write(folder.path(), &[9; 32], BEFORE);
+        let app = opened_at(folder, &Memory::default(), Arc::default(), Arc::new(Lan::default()));
+        assert_eq!(app.organisation()["folders"], json!([]));
+        assert!(!import::testing::is_taken(app._folder.path()));
     }
 
     #[test]

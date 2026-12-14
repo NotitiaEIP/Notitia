@@ -72,13 +72,14 @@ async fn core_apply(core: State<'_, Core>, request: String) -> Result<(), String
     desktop(&core)?.apply(&request).map_err(|refusal| refusal.code().to_owned())
 }
 
-// What the app keeps about the meetings and the core does not: folders, tags, pins, the trash, retyped text.
+// How the user files the meetings, which the core keeps and syncs: folders, tags, pins and the trash.
 #[tauri::command]
 async fn org_apply(core: State<'_, Core>, change: String) -> Result<(), String> {
     desktop(&core)?.organise(&change).map_err(|refusal| refusal.code().to_owned())
 }
 
-// At launch and every hour: the trash after thirty days, and the audio the core keeps no longer (product rule 5).
+// At launch and every hour: the trash of this computer after thirty days, and the audio the core keeps no longer
+// (product rule 5).
 #[tauri::command]
 async fn org_maintain(core: State<'_, Core>) -> Result<(), String> {
     desktop(&core)?.maintain();

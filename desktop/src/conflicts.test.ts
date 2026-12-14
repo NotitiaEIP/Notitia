@@ -34,6 +34,12 @@ describe("the conflicts of a meeting", () => {
     ]);
   });
 
+  it("name how the user filed the meeting, and what was retyped", () => {
+    const fields = ["pinned", "folder", "tags", "trashed", "edited"];
+    const told = fields.map((field) => conflict(field === "edited" ? "edited/summary" : field, { field }));
+    expect(subjects(...told)).toEqual(fields.map((of) => ({ of })));
+  });
+
   it("name a value of an action by the action's text", () => {
     const done = conflict("actions/0/done", { field: "done", action: "0" });
     const owner = conflict("actions/1/owner", { field: "owner", action: "1" });

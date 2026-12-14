@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn what_a_newer_version_adds_to_the_json_is_ignored_and_what_it_names_is_left_out() {
-        let json = br#"{"documents":[{"name":"organisation","digest":"00000000000000000000000000000000","more":1},
+        let json = br#"{"documents":[{"name":"history","digest":"00000000000000000000000000000000","more":1},
             {"name":"settings","digest":"ba7816bf8f01cfea414140de5dae2223"},
             {"name":"meeting/../x","digest":"ba7816bf8f01cfea414140de5dae2223"}],
             "audio":[{"meeting":"recorded-1","tracks":2,"frames":5,"codec":"x"},{"meeting":"../x","tracks":1,"frames":1}],

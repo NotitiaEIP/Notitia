@@ -2,9 +2,14 @@ use serde::Deserialize;
 use time::{Date, UtcDateTime};
 
 use super::{
-    Action, ActionId, ActionSource, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp, TranscriptLine,
-    civil_date, key,
+    Action, ActionId, ActionSource, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp,
+    TranscriptLine, civil_date, key,
 };
+
+// Bounds on what the user retypes, longer than any minutes the core writes: a window gone wrong cannot fill the disk.
+const LONGEST_TEXT: usize = 20_000;
+const MOST_DECISIONS: usize = 50;
+const MOST_LINES: usize = 20_000;
 
 // What an app or the recorder asks of the meetings. A value, never a function: it crosses the bridge as text, and
 // is read here as it stands. tests/fixtures/bridge/changes.json holds one of each kind, which every app writes in
@@ -102,6 +107,19 @@ pub enum Edit {
         action: ActionId,
         on: bool,
     },
+    // What the user retyped over the minutes or a line, laid over them (Meeting::edited). None shows the core's text
+    // again. One that passes the bounds changes nothing.
+    RetypeSummary {
+        text: Option<String>,
+    },
+    RetypeDecisions {
+        decisions: Option<Vec<String>>,
+    },
+    RetypeLine {
+        #[serde(rename = "atMs")]
+        at_ms: u64,
+        text: Option<String>,
+    },
 }
 
 // The minutes as the core's writer hands them over: an action as heard, before it has an identifier or a state.
@@ -142,6 +160,21 @@ impl Here {
 }
 
 impl Edit {
+    // The name of the value it writes, as a mark holds it: `title`, `actions/<id>/done`, `edited/lines/724000`.
+    pub(crate) fn key(&self) -> String {
+        match self {
+            Edit::Rename { .. } => key::TITLE.to_owned(),
+            Edit::SetDone { action, .. } => format!("{}{}", key::action(action.as_str()), key::DONE),
+            Edit::SetOwner { action, .. } => format!("{}{}", key::action(action.as_str()), key::OWNER),
+            Edit::SetDue { action, .. } | Edit::SetReminder { action, .. } => {
+                format!("{}{}", key::action(action.as_str()), key::DUE)
+            }
+            Edit::RetypeSummary { .. } => key::edited(key::SUMMARY),
+            Edit::RetypeDecisions { .. } => key::edited(key::DECISIONS),
+            Edit::RetypeLine { at_ms, .. } => key::edited_line(*at_ms),
+        }
+    }
+
     // false when the meeting is left as it was: nothing is then dated, told or written.
     pub(crate) fn apply(self, meeting: &mut Meeting, here: &Here) -> bool {
         let stamp = &here.stamp;
@@ -169,12 +202,76 @@ impl Edit {
             Edit::SetReminder { action, on } => {
                 correct(meeting, &action, key::DUE, stamp, |action| action.reminder = on && action.due.is_some())
             }
+            Edit::RetypeSummary { text } => match fitting(text, bounded) {
+                Some(text) => retype(meeting, &key::edited(key::SUMMARY), stamp, |edited| &mut edited.summary, text),
+                None => false,
+            },
+            Edit::RetypeDecisions { decisions } => match fitting(decisions, listed) {
+                Some(decisions) => {
+                    retype(meeting, &key::edited(key::DECISIONS), stamp, |edited| &mut edited.decisions, decisions)
+                }
+                None => false,
+            },
+            Edit::RetypeLine { at_ms, text } => match fitting(text, bounded) {
+                Some(text) => retype_line(meeting, at_ms, stamp, text),
+                None => false,
+            },
         };
         if changed {
             here.changed(meeting);
         }
         changed
     }
+}
+
+// What a retyped value becomes: Some(None) puts the core's text back, None is refused.
+fn fitting<T>(value: Option<T>, fits: impl FnOnce(T) -> Option<T>) -> Option<Option<T>> {
+    value.map_or(Some(None), |value| fits(value).map(Some))
+}
+
+fn bounded(text: String) -> Option<String> {
+    (text.chars().count() <= LONGEST_TEXT).then_some(text)
+}
+
+// Each decision keeps only its words, and none is blank.
+fn listed(decisions: Vec<String>) -> Option<Vec<String>> {
+    if decisions.len() > MOST_DECISIONS {
+        return None;
+    }
+    let cleaned = decisions.iter().map(|decision| decision.trim()).map(|decision| {
+        let fits = !decision.is_empty() && decision.chars().count() <= LONGEST_TEXT;
+        fits.then(|| decision.to_owned())
+    });
+    cleaned.collect()
+}
+
+fn retype<T: PartialEq>(
+    meeting: &mut Meeting,
+    key: &str,
+    stamp: &Stamp,
+    slot: impl FnOnce(&mut Edited) -> &mut Option<T>,
+    value: Option<T>,
+) -> bool {
+    let held = slot(&mut meeting.edited);
+    if *held == value {
+        return false;
+    }
+    *held = value;
+    meeting.marks.wrote(key, stamp);
+    true
+}
+
+fn retype_line(meeting: &mut Meeting, at_ms: u64, stamp: &Stamp, text: Option<String>) -> bool {
+    let lines = &mut meeting.edited.lines;
+    if lines.get(&at_ms) == text.as_ref() || (!lines.contains_key(&at_ms) && lines.len() >= MOST_LINES) {
+        return false;
+    }
+    match text {
+        Some(text) => lines.insert(at_ms, text),
+        None => lines.remove(&at_ms),
+    };
+    meeting.marks.wrote(&key::edited_line(at_ms), stamp);
+    true
 }
 
 // Minutes not written yet have no action to correct.
@@ -271,6 +368,7 @@ impl Meeting {
             marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
+            edited: Edited::default(),
             minutes: MinutesState::Writing,
             transcript: Vec::new(),
             extra: Extra::new(),
@@ -411,6 +509,61 @@ mod tests {
             summary: String::new(),
             decisions: Vec::new(),
             actions: texts.iter().map(action).collect(),
+        }
+    }
+
+    #[test]
+    fn what_the_user_retypes_is_laid_over_the_minutes_marked_and_put_back_keeps_its_mark() {
+        let mut retyped = meeting("recorded-1");
+        let before = retyped.minutes.clone();
+        assert!(Edit::RetypeSummary { text: Some("Mon résumé".into()) }.apply(&mut retyped, &here()));
+        let decisions = Some(vec!["  Une ".into(), "Deux".into()]);
+        assert!(Edit::RetypeDecisions { decisions }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeLine { at_ms: 724_000, text: Some("Bonjour".into()) }.apply(&mut retyped, &here()));
+        assert_eq!(retyped.edited.summary.as_deref(), Some("Mon résumé"));
+        assert_eq!(retyped.edited.decisions, Some(vec!["Une".to_owned(), "Deux".to_owned()]));
+        assert_eq!(retyped.edited.lines[&724_000], "Bonjour");
+        assert_eq!(retyped.minutes, before, "never written into the minutes");
+        assert_eq!(keys(&retyped.marks), ["edited/decisions", "edited/lines/724000", "edited/summary"]);
+        assert_eq!((retyped.modified_at, retyped.device.as_str()), (NOW, "phone-2"));
+
+        assert!(Edit::RetypeSummary { text: None }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeDecisions { decisions: None }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeLine { at_ms: 724_000, text: None }.apply(&mut retyped, &here()));
+        assert!(retyped.edited.is_empty());
+        assert_eq!(keys(&retyped.marks).len(), 3, "put back is a value too, which the other devices must learn");
+    }
+
+    #[test]
+    fn a_retyped_value_past_its_bounds_or_unchanged_changes_nothing() {
+        let mut retyped = meeting("recorded-1");
+        let long = "x".repeat(20_001);
+        let many: Vec<String> = (0..51).map(|n| n.to_string()).collect();
+        for edit in [
+            Edit::RetypeSummary { text: Some(long.clone()) },
+            Edit::RetypeLine { at_ms: 0, text: Some(long) },
+            Edit::RetypeDecisions { decisions: Some(many) },
+            Edit::RetypeDecisions { decisions: Some(vec!["Une".into(), "   ".into()]) },
+            Edit::RetypeSummary { text: None },
+            Edit::RetypeLine { at_ms: 0, text: None },
+        ] {
+            assert!(!edit.apply(&mut retyped, &here()));
+        }
+        assert_eq!(retyped, meeting("recorded-1"));
+    }
+
+    #[test]
+    fn each_edit_names_the_value_it_writes_as_its_mark_does() {
+        let action = || first();
+        let named = [
+            (Edit::Rename { title: "x".into() }, "title"),
+            (Edit::SetDone { action: action(), done: true }, "actions/0/done"),
+            (Edit::SetOwner { action: action(), owner: None }, "actions/0/owner"),
+            (Edit::SetReminder { action: action(), on: true }, "actions/0/due"),
+            (Edit::RetypeLine { at_ms: 12, text: None }, "edited/lines/12"),
+        ];
+        for (edit, key) in named {
+            assert_eq!(edit.key(), key);
         }
     }
 

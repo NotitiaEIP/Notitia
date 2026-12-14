@@ -1,6 +1,6 @@
 import { BackendError, type Backend, type RecordingCommand, SOUND_RATE } from "./backend";
 import { dayKey } from "./format";
-import type { Change, CoreEvent, Entry, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
+import type { Change, CoreEvent, Edit, Edited, Entry, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
 
 // A stand-in for the core, in memory, for `npm run dev` in a browser: it lets the design be worked on without a
 // window of Tauri. Everything here is made up, and disappears with the page.
@@ -108,9 +108,27 @@ function seedOrganisation(): Organisation {
     meetings: {
       "demo-1": { pinned: true, tags: ["sprint", "équipe"] },
       "demo-2": { folder: "f1", tags: ["entretien"] },
-      "demo-3": { trashedAt: Math.floor(Date.now() / 1000) - 3 * day },
+      "demo-3": { trashedAt: new Date(Date.now() - 3 * day * 1000).toISOString() },
     },
   };
+}
+
+// What the user retyped, as the core keeps it in the meeting: without its text, a value goes back to the core's.
+function retyped(before: Edited, edit: Extract<Edit, { type: "retypeSummary" | "retypeDecisions" | "retypeLine" }>): Edited | undefined {
+  const next: Edited = structuredClone(before);
+  if (edit.type === "retypeSummary") {
+    if (edit.text === undefined) delete next.summary;
+    else next.summary = edit.text;
+  } else if (edit.type === "retypeDecisions") {
+    if (edit.decisions === undefined) delete next.decisions;
+    else next.decisions = edit.decisions.map((line) => line.trim()).filter(Boolean);
+  } else {
+    const lines = (next.lines ??= {});
+    if (edit.text === undefined) delete lines[String(edit.atMs)];
+    else lines[String(edit.atMs)] = edit.text;
+    if (Object.keys(lines).length === 0) delete next.lines;
+  }
+  return Object.keys(next).length === 0 ? undefined : next;
 }
 
 export function createDemo(): Backend {
@@ -136,11 +154,10 @@ export function createDemo(): Backend {
 
   const tellOrganisation = () => tell({ type: "organisation", ...organisation });
 
-  // The same rules as host/src/organisation.rs, in memory.
+  // The same rules as the core (core/src/library/organisation.rs), in memory.
   function organise(change: OrganisationChange): void {
     const next: Organisation = structuredClone(organisation);
     const entry = (id: string): Entry => (next.meetings[id] ??= {});
-    const edits = (id: string) => (entry(id).edits ??= {});
     switch (change.type) {
       case "pin":
         entry(change.meeting).pinned = change.on;
@@ -154,17 +171,13 @@ export function createDemo(): Backend {
         entry(change.meeting).tags = [...new Map(change.tags.map((tag) => [tag.trim().toLowerCase(), tag.trim()])).values()].filter(Boolean);
         break;
       case "trash":
-        for (const id of change.meetings) entry(id).trashedAt ??= Math.floor(Date.now() / 1000);
+        for (const id of change.meetings) entry(id).trashedAt ??= new Date().toISOString();
         break;
       case "restore":
         for (const id of change.meetings) delete entry(id).trashedAt;
         break;
-      case "deleteForever":
-      case "emptyTrash": {
-        const ids =
-          change.type === "emptyTrash"
-            ? Object.keys(next.meetings).filter((id) => next.meetings[id]?.trashedAt !== undefined)
-            : change.meetings.filter((id) => next.meetings[id]?.trashedAt !== undefined);
+      case "purge": {
+        const ids = (change.meetings ?? Object.keys(next.meetings)).filter((id) => next.meetings[id]?.trashedAt !== undefined);
         stored = stored.filter((candidate) => !ids.includes(candidate.meeting.id));
         for (const id of ids) delete next.meetings[id];
         if (ids.length > 0) tell({ type: "removed", meetings: ids });
@@ -187,24 +200,8 @@ export function createDemo(): Backend {
         next.folders = next.folders.filter((folder) => folder.id !== change.folder);
         for (const known of Object.values(next.meetings)) if (known.folder === change.folder) delete known.folder;
         break;
-      case "summary":
-        if (change.text === null) delete edits(change.meeting).summary;
-        else edits(change.meeting).summary = change.text;
-        break;
-      case "decisions":
-        if (change.decisions === null) delete edits(change.meeting).decisions;
-        else edits(change.meeting).decisions = change.decisions.map((line) => line.trim()).filter(Boolean);
-        break;
-      case "line": {
-        const lines = (edits(change.meeting).lines ??= {});
-        if (change.text === null) delete lines[String(change.atMs)];
-        else lines[String(change.atMs)] = change.text;
-        break;
-      }
     }
     for (const [id, known] of Object.entries(next.meetings)) {
-      if (known.edits && Object.keys(known.edits.lines ?? {}).length === 0) delete known.edits.lines;
-      if (known.edits && Object.keys(known.edits).length === 0) delete known.edits;
       if (!known.pinned) delete known.pinned;
       if (known.tags && known.tags.length === 0) delete known.tags;
       if (Object.keys(known).length === 0) delete next.meetings[id];
@@ -281,6 +278,8 @@ export function createDemo(): Backend {
       const { edit } = change;
       if (edit.type === "rename") {
         entry.meeting = { ...entry.meeting, title: edit.title.trim() || undefined };
+      } else if (edit.type === "retypeSummary" || edit.type === "retypeDecisions" || edit.type === "retypeLine") {
+        entry.meeting = { ...entry.meeting, edited: retyped(entry.meeting.edited ?? {}, edit) };
       } else if (entry.meeting.minutes.type === "written") {
         const minutes = entry.meeting.minutes.minutes;
         const actions = minutes.actions.map((action) => {

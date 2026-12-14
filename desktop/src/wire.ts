@@ -49,6 +49,7 @@ export interface Meeting {
   device: string;
   title?: string;
   speakers?: string[];
+  edited?: Edited;
   minutes: MinutesState;
   transcript?: Line[];
 }
@@ -91,14 +92,20 @@ export interface Folder {
   name: string;
 }
 
-// What the app keeps about a meeting beside the core: where it is filed, and what the user retyped by hand.
+// How the user filed a meeting, which the core keeps apart from it and syncs (docs/adr/0020-lien-entre-appareils.md,
+// rule 39). A folder deleted since is left out.
 export interface Entry {
   pinned?: boolean;
   folder?: string;
   tags?: string[];
-  // Seconds since 1970.
-  trashedAt?: number;
-  edits?: { summary?: string; decisions?: string[]; lines?: Record<string, string> };
+  trashedAt?: string;
+}
+
+// What the user retyped by hand, laid over what the core wrote: lines by their place in the audio, in milliseconds.
+export interface Edited {
+  summary?: string;
+  decisions?: string[];
+  lines?: Record<string, string>;
 }
 
 export interface Organisation {
@@ -114,14 +121,11 @@ export type OrganisationChange =
   | { type: "tags"; meeting: string; tags: string[] }
   | { type: "trash"; meetings: string[] }
   | { type: "restore"; meetings: string[] }
-  | { type: "deleteForever"; meetings: string[] }
-  | { type: "emptyTrash" }
+  // For good, only what is in the trash: all of it when no meeting is named.
+  | { type: "purge"; meetings?: string[] }
   | { type: "createFolder"; name: string }
   | { type: "renameFolder"; folder: string; name: string }
-  | { type: "deleteFolder"; folder: string }
-  | { type: "summary"; meeting: string; text: string | null }
-  | { type: "decisions"; meeting: string; decisions: string[] | null }
-  | { type: "line"; meeting: string; atMs: number; text: string | null };
+  | { type: "deleteFolder"; folder: string };
 
 // A device linked to this one (docs/adr/0020-lien-entre-appareils.md, rule 19). The core never lists this one.
 export interface LinkedDevice {
@@ -183,7 +187,11 @@ export type Edit =
   | { type: "setDone"; action: string; done: boolean }
   | { type: "setOwner"; action: string; owner?: string }
   | { type: "setDue"; action: string; due?: string }
-  | { type: "setReminder"; action: string; on: boolean };
+  | { type: "setReminder"; action: string; on: boolean }
+  // Without its text, what the core wrote is shown again.
+  | { type: "retypeSummary"; text?: string }
+  | { type: "retypeDecisions"; decisions?: string[] }
+  | { type: "retypeLine"; atMs: number; text?: string };
 
 export type Change =
   | { type: "edit"; meeting: string; edit: Edit }

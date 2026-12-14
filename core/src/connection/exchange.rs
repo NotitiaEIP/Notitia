@@ -259,7 +259,8 @@ impl Exchange {
             self.report.documents += 1;
             let meeting = name.meeting();
             let told = received.conflicts.into_iter().map(|conflict| Told { meeting: meeting.cloned(), conflict });
-            self.report.conflicts.extend(told);
+            let filed = received.filed.into_iter().map(|(meeting, conflict)| Told { meeting: Some(meeting), conflict });
+            self.report.conflicts.extend(told.chain(filed));
         }
         Ok(())
     }
@@ -406,8 +407,9 @@ impl Serving {
         let rank = |name: &Name| match name {
             Name::Devices => 0,
             Name::Settings => 1,
-            Name::Deleted(_) => 2,
-            Name::Meeting(_) => 3,
+            Name::Organisation => 2,
+            Name::Deleted(_) => 3,
+            Name::Meeting(_) => 4,
         };
         let mut documents: Vec<Name> = want.documents.into_iter().collect();
         documents.sort_by_key(rank);

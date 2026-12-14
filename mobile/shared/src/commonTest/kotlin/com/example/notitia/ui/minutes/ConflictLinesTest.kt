@@ -11,12 +11,17 @@ import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.conflict_action_done
 import notitia.shared.generated.resources.conflict_action_due
 import notitia.shared.generated.resources.conflict_action_owner
+import notitia.shared.generated.resources.conflict_edited
+import notitia.shared.generated.resources.conflict_folder
 import notitia.shared.generated.resources.conflict_minutes
 import notitia.shared.generated.resources.conflict_other
+import notitia.shared.generated.resources.conflict_pinned
 import notitia.shared.generated.resources.conflict_some_action_done
 import notitia.shared.generated.resources.conflict_speakers
+import notitia.shared.generated.resources.conflict_tags
 import notitia.shared.generated.resources.conflict_title
 import notitia.shared.generated.resources.conflict_transcript
+import notitia.shared.generated.resources.conflict_trashed
 
 class ConflictLinesTest {
 
@@ -42,6 +47,20 @@ class ConflictLinesTest {
                 ConflictSubject(Res.string.conflict_speakers),
             ),
             subjects(conflict("title"), conflict("minutes"), conflict("recording"), conflict("speakers")),
+        )
+    }
+
+    @Test
+    fun howTheMeetingWasFiledAndWhatWasRetypedAreNamed() {
+        assertEquals(
+            listOf(
+                ConflictSubject(Res.string.conflict_pinned),
+                ConflictSubject(Res.string.conflict_folder),
+                ConflictSubject(Res.string.conflict_tags),
+                ConflictSubject(Res.string.conflict_trashed),
+                ConflictSubject(Res.string.conflict_edited),
+            ),
+            subjects(conflict("pinned"), conflict("folder"), conflict("tags"), conflict("trashed"), conflict("edited/summary", "edited")),
         )
     }
 

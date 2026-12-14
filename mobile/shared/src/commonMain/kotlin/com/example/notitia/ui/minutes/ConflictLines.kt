@@ -8,14 +8,19 @@ import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.conflict_action_done
 import notitia.shared.generated.resources.conflict_action_due
 import notitia.shared.generated.resources.conflict_action_owner
+import notitia.shared.generated.resources.conflict_edited
+import notitia.shared.generated.resources.conflict_folder
 import notitia.shared.generated.resources.conflict_minutes
 import notitia.shared.generated.resources.conflict_other
+import notitia.shared.generated.resources.conflict_pinned
 import notitia.shared.generated.resources.conflict_some_action_done
 import notitia.shared.generated.resources.conflict_some_action_due
 import notitia.shared.generated.resources.conflict_some_action_owner
 import notitia.shared.generated.resources.conflict_speakers
+import notitia.shared.generated.resources.conflict_tags
 import notitia.shared.generated.resources.conflict_title
 import notitia.shared.generated.resources.conflict_transcript
+import notitia.shared.generated.resources.conflict_trashed
 import org.jetbrains.compose.resources.StringResource
 
 // What a conflict changed, in the user's words: the action's text, when there is one, goes in the text's %1$s.
@@ -72,6 +77,12 @@ private fun subject(conflict: MeetingConflict, actionText: String?): ConflictSub
             "minutes" -> ConflictSubject(Res.string.conflict_minutes)
             "recording" -> ConflictSubject(Res.string.conflict_transcript)
             "speakers" -> ConflictSubject(Res.string.conflict_speakers)
+            "edited" -> ConflictSubject(Res.string.conflict_edited)
+            // How the user filed it on a computer, which the core keeps apart and tells on the meeting.
+            "pinned" -> ConflictSubject(Res.string.conflict_pinned)
+            "folder" -> ConflictSubject(Res.string.conflict_folder)
+            "tags" -> ConflictSubject(Res.string.conflict_tags)
+            "trashed" -> ConflictSubject(Res.string.conflict_trashed)
             else -> ConflictSubject(Res.string.conflict_other)
         }
     }

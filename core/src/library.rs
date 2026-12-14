@@ -2,6 +2,7 @@ pub(crate) mod devices;
 mod identity;
 mod index;
 pub(crate) mod link;
+mod organisation;
 pub(crate) mod pairing;
 mod sealed;
 mod settings;
@@ -22,6 +23,8 @@ use crate::meeting::{
     self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
 use crate::secret::Key;
+use organisation::Kept;
+pub use organisation::{Filing, Organise, OrganiseError};
 use pairing::{Invitation, Known, Own};
 pub use settings::Choice;
 use settings::Settings;
@@ -58,6 +61,8 @@ pub enum Event {
     // The values of meetings that two devices wrote and this one kept of only one, until the user reads them: at
     // launch, and at each change. `device` is this one, as `kept` and `lost` name it.
     Conflicts { device: String, conflicts: Vec<Unread> },
+    // How the user files the meetings: at launch, and at each change, made here or received.
+    Organisation(Filing),
 }
 
 // A device the user linked to this one: its key says which to call, which is all a connection needs.
@@ -166,6 +171,8 @@ pub struct Library {
     devices: Mutex<Known>,
     // What the synchronisations left on this device: taken after `behind` or `announcing`, never with another.
     notes: Mutex<Notes>,
+    // How the user files the meetings, shared by the devices that are linked: taken after `behind`, never with another.
+    organisation: Mutex<Kept>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
@@ -206,9 +213,11 @@ impl Library {
         let settings = store.settings().unwrap_or_default();
         let known = Known::read(store.devices());
         let notes = Notes::read(store.synced());
+        let organisation = Kept::read(store.organisation());
         // From where the files say the clock was: nothing else is kept of it, so a launch never sets it back.
         let stamper = Stamper::new(device);
         let ticks = stored.iter().flat_map(Meeting::ticks).chain(settings.marks.ticks()).chain(known.devices.ticks());
+        let ticks = ticks.chain(organisation.organisation.ticks());
         stamper.saw(ticks, now);
         // A recording the app did not live to stop lasts as long as its audio, when it is its own: the audio of a copy
         // is partly received, and says nothing of how long it lasted. Only an audio whose size tells another length
@@ -262,12 +271,14 @@ impl Library {
             identity: Mutex::new(Own::Unread),
             devices: Mutex::new(known),
             notes: Mutex::new(notes),
+            organisation: Mutex::new(organisation),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
             receiving: Arc::default(),
         };
         library.tell_devices();
         library.tell_notes();
+        library.tell_filing();
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
     }
@@ -311,6 +322,7 @@ impl Library {
             self.listener.on_event(&event);
             if let Event::Removed { meetings } = &event {
                 self.forget_conflicts(meetings);
+                self.forget_filed(meetings);
             }
         }
         self.catch_up(&mut behind, &were_behind);
@@ -819,8 +831,9 @@ mod tests {
     const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
-    // What a launch tells: the list, the choices of the user, the devices linked, then the conflicts noted.
-    const AT_LAUNCH: usize = 4;
+    // What a launch tells: the list, the choices of the user, the devices linked, the conflicts noted, then how the
+    // meetings are filed.
+    const AT_LAUNCH: usize = 5;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -854,7 +867,7 @@ mod tests {
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
                 Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
-                Event::Devices { .. } | Event::Conflicts { .. } => {}
+                Event::Devices { .. } | Event::Conflicts { .. } | Event::Organisation(_) => {}
             }
         }
     }

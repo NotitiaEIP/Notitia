@@ -158,7 +158,7 @@ export class App {
       confirm: t.org.deleteForever,
       danger: true,
     });
-    if (sure) await this.organise({ type: "deleteForever", meetings: ids });
+    if (sure) await this.organise({ type: "purge", meetings: ids });
   }
 
   async emptyTrash(): Promise<void> {
@@ -168,7 +168,7 @@ export class App {
       confirm: t.org.emptyTrash,
       danger: true,
     });
-    if (sure) await this.organise({ type: "emptyTrash" });
+    if (sure) await this.organise({ type: "purge" });
   }
 
   async deleteFolder(id: string): Promise<void> {

@@ -4,8 +4,9 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-// Seals what the app keeps beside the meetings, as the core seals its own files (core/src/secret.rs): XChaCha20-
-// Poly1305 under a key drawn from the key of the app by HKDF-SHA256, one key per file.
+// Opens what the computer kept beside the meetings before the core held it (import.rs), as the core seals its own files
+// (core/src/secret.rs): XChaCha20-Poly1305 under a key drawn from the key of the app by HKDF-SHA256, one key per file.
+// Only the tests seal any more, as the computer did then.
 
 pub const KEY_BYTES: usize = 32;
 pub const SALT_BYTES: usize = 32;
@@ -14,7 +15,6 @@ const TAG_BYTES: usize = 16;
 
 #[derive(Debug, PartialEq)]
 pub enum SealError {
-    NoRandom,
     // Not sealed with this key, not about this, or changed since. A seal cannot tell which.
     Forged,
 }
@@ -31,9 +31,10 @@ impl Seal {
     }
 
     // The nonce, the bytes made unreadable, then the tag. `about` is not kept: the same must be given to open them.
+    #[cfg(test)]
     pub fn seal(&self, about: &[u8], clear: &[u8]) -> Result<Vec<u8>, SealError> {
         let mut nonce = [0_u8; NONCE_BYTES];
-        getrandom::fill(&mut nonce).map_err(|_| SealError::NoRandom)?;
+        getrandom::fill(&mut nonce).unwrap();
         let mut sealed = [nonce.as_slice(), clear].concat();
         let hidden = &mut sealed[NONCE_BYTES..];
         let tag = self.0.encrypt_inout_detached(&XNonce::from(nonce), about, hidden.into());

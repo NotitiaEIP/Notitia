@@ -5,6 +5,8 @@ mod retention;
 mod stamp;
 mod trace;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
 
@@ -157,6 +159,9 @@ pub struct Meeting {
     // Named by the user, meeting by meeting: no voiceprint links them across meetings (product rule 4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speakers: Vec<String>,
+    // What the user retyped over what the core wrote, shown in its place: taken away, the core's text is back.
+    #[serde(default, skip_serializing_if = "Edited::is_empty")]
+    pub edited: Edited,
     pub minutes: MinutesState,
     // Last, as the longest: whoever reads a file by eye finds the rest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -182,6 +187,28 @@ impl Meeting {
     // years 0 to 9999, which neither a file nor a change can bring in.
     pub fn json(&self) -> Option<String> {
         serde_json::to_string(self).ok()
+    }
+}
+
+// Laid over the minutes and the lines, never written into them: the minutes are the writer's, the lines the recorder's,
+// and each can be written again. Each value is marked under `edited/` (ADR 0020, rule 39).
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Edited {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<Vec<String>>,
+    // By the place of the line in the audio, in milliseconds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lines: BTreeMap<u64, String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Edited {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -290,6 +317,7 @@ pub(crate) mod testing {
             marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
+            edited: Edited::default(),
             minutes: written(&["Préparer la démo"]),
             transcript: Vec::new(),
             extra: Extra::new(),

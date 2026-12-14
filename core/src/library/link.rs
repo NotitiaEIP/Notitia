@@ -7,6 +7,7 @@ pub(crate) use inventory::{Audio, Digest, Inventory, Want};
 pub(crate) use part::{Claim, Settled};
 
 use super::devices::{self, Devices};
+use super::organisation::{self, Organisation};
 use super::settings::{self, Settings};
 use super::store::{Decoded, Found};
 use super::{Entry, Event, Library, LibraryError, Meetings, Told, Transcript, lock};
@@ -15,13 +16,14 @@ use crate::meeting::merge::{self, Conflict, Merged};
 use crate::meeting::{Here, Meeting, MeetingId, Trace};
 
 // What two linked devices send each other, by name (docs/adr/0020-lien-entre-appareils.md): each meeting, what the
-// deletion of each meeting left, and the settings.
+// deletion of each meeting left, the settings, the devices, and how the user files the meetings.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Name {
     Meeting(MeetingId),
     Deleted(MeetingId),
     Settings,
     Devices,
+    Organisation,
 }
 
 impl Name {
@@ -32,6 +34,7 @@ impl Name {
             Some(("deleted", id)) => MeetingId::new(id).ok().map(Self::Deleted),
             None if text == "settings" => Some(Self::Settings),
             None if text == "devices" => Some(Self::Devices),
+            None if text == "organisation" => Some(Self::Organisation),
             _ => None,
         }
     }
@@ -40,7 +43,7 @@ impl Name {
     pub(crate) fn meeting(&self) -> Option<&MeetingId> {
         match self {
             Self::Meeting(id) | Self::Deleted(id) => Some(id),
-            Self::Settings | Self::Devices => None,
+            Self::Settings | Self::Devices | Self::Organisation => None,
         }
     }
 }
@@ -52,6 +55,7 @@ impl fmt::Display for Name {
             Self::Deleted(id) => write!(f, "deleted/{}", id.as_str()),
             Self::Settings => f.write_str("settings"),
             Self::Devices => f.write_str("devices"),
+            Self::Organisation => f.write_str("organisation"),
         }
     }
 }
@@ -65,6 +69,7 @@ pub(crate) enum Document {
     Deleted { meeting: MeetingId, trace: Trace },
     Settings(Settings),
     Devices(Devices),
+    Organisation(Organisation),
 }
 
 impl Document {
@@ -82,6 +87,10 @@ impl Document {
                 Decoded::Read(devices) => Some(Self::Devices(devices)),
                 Decoded::Damaged | Decoded::Foreign => None,
             },
+            Name::Organisation => match organisation::decode(bytes) {
+                Decoded::Read(organisation) => Some(Self::Organisation(organisation)),
+                Decoded::Damaged | Decoded::Foreign => None,
+            },
         }
     }
 
@@ -92,6 +101,7 @@ impl Document {
             Self::Deleted { trace, .. } => trace.encode(),
             Self::Settings(settings) => settings::encode(settings),
             Self::Devices(devices) => devices::encode(devices),
+            Self::Organisation(organisation) => organisation::encode(organisation),
         }
     }
 
@@ -101,6 +111,7 @@ impl Document {
             Self::Deleted { meeting, .. } => Name::Deleted(meeting.clone()),
             Self::Settings(_) => Name::Settings,
             Self::Devices(_) => Name::Devices,
+            Self::Organisation(_) => Name::Organisation,
         }
     }
 }
@@ -111,6 +122,8 @@ impl Document {
 pub(crate) struct Received {
     // Each value lost, its writer not having seen the one kept.
     pub conflicts: Vec<Conflict>,
+    // Those of a document that files many meetings, each with the meeting it is shown on.
+    pub filed: Vec<(MeetingId, Conflict)>,
     // They were lost to a deletion: no meeting is left to show them in.
     #[cfg_attr(not(test), expect(dead_code, reason = "US-103 tells the user what a deletion cost them"))]
     pub deleted: bool,
@@ -135,7 +148,7 @@ impl Library {
         let meetings = lock(&self.meetings);
         let kept = meetings.entries.iter().filter_map(Entry::file).map(Name::Meeting);
         let deleted = meetings.traced.iter().cloned().map(Name::Deleted);
-        kept.chain(deleted).chain([Name::Settings, Name::Devices]).collect()
+        kept.chain(deleted).chain([Name::Settings, Name::Devices, Name::Organisation]).collect()
     }
 
     // As its file holds it, never ahead: a change is sent once written (ADR 0020, rule 10), and a meeting only once
@@ -157,6 +170,7 @@ impl Library {
                 Ok(Found::Read(devices)) => Some(Document::Devices(devices)),
                 _ => None,
             },
+            Name::Organisation => self.organisation_document().map(Document::Organisation),
         }
     }
 
@@ -176,6 +190,7 @@ impl Library {
             Document::Deleted { trace, .. } => self.stamper.saw(trace.ticks(), now),
             Document::Settings(settings) => self.stamper.saw(settings.marks.ticks(), now),
             Document::Devices(devices) => self.stamper.saw(devices.ticks(), now),
+            Document::Organisation(organisation) => self.stamper.saw(organisation.ticks(), now),
         }
         match document {
             Document::Meeting(meeting) => self.changing(|told| {
@@ -188,6 +203,8 @@ impl Library {
             // Under its own lock, never with another.
             Document::Settings(settings) => self.receive_settings(settings),
             Document::Devices(devices) => self.receive_devices(devices),
+            // Under `behind`, as a change to the meetings, then under its own lock.
+            Document::Organisation(organisation) => self.receive_organisation(organisation),
         }
     }
 
@@ -345,6 +362,8 @@ mod tests {
     use time::macros::utc_datetime;
     use time::{Duration, UtcDateTime};
 
+    use serde_json::json;
+
     use super::*;
     use crate::audio::opus::Packet;
     use crate::library::open_sealed;
@@ -352,6 +371,7 @@ mod tests {
     use crate::library::store::Store;
     use crate::library::testing;
     use crate::library::{Choice, Clock, Listener};
+    use crate::library::{Organise, OrganiseError};
     use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::testing::{heard, id, line, meeting};
     use crate::meeting::{ActionId, Change, Edit, KeepAudio, MinutesState, key};
@@ -360,7 +380,7 @@ mod tests {
 
     pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
     // What a launch tells: the list, the choices of the user, the devices linked, then the conflicts noted.
-    const AT_LAUNCH: usize = 4;
+    const AT_LAUNCH: usize = 5;
 
     #[derive(Default)]
     pub(super) struct App(Mutex<Vec<Event>>);
@@ -498,7 +518,7 @@ mod tests {
         // A meeting that does not say who recorded it is not one a device sent.
         let nameless = Document::Meeting(Meeting { recorded_on: None, ..heard("recorded-1") });
         assert_eq!(Document::read(&named("recorded-1"), &nameless.bytes().unwrap()), None);
-        let names = [named("recorded-1"), deleted("recorded-1"), Name::Settings, Name::Devices];
+        let names = [named("recorded-1"), deleted("recorded-1"), Name::Settings, Name::Devices, Name::Organisation];
         let all: Vec<&[u8]> = sent.iter().map(Vec::as_slice).collect();
         each_damaged(&all, 2_000, |bytes| {
             for name in &names {
@@ -529,7 +549,10 @@ mod tests {
         let store = Store::open(phone.folder.path().into(), Some(sealing(1))).unwrap();
         assert_eq!(store.sealed(&id("recorded-1")).unwrap(), later, "sealed by the phone's own key");
         assert_eq!(phone.sent(&named("recorded-1")), Some(copy.clone()));
-        assert_eq!(phone.library.names(), [named("recorded-1"), named("recorded-2"), Name::Settings, Name::Devices]);
+        assert_eq!(
+            phone.library.names(),
+            [named("recorded-1"), named("recorded-2"), Name::Settings, Name::Devices, Name::Organisation]
+        );
         let told = phone.told().len();
         assert_eq!(phone.library.receive(copy), Ok(Received::default()));
         assert_eq!(phone.told().len(), told, "the same copy again tells nothing");
@@ -563,7 +586,7 @@ mod tests {
         phone.apply(Change::Lend { meetings: vec![meeting("sample-1")] });
         assert_eq!(
             (phone.library.names(), phone.library.document(&named("sample-1"))),
-            (vec![Name::Settings, Name::Devices], None)
+            (vec![Name::Settings, Name::Devices, Name::Organisation], None)
         );
         let computer = Device::new(2, NOW, &[heard("sample-1")]);
         assert_eq!(phone.library.receive(computer.sent(&named("sample-1")).unwrap()), Ok(Received::default()));
@@ -632,7 +655,7 @@ mod tests {
         let copy = computer.sent(&named("recorded-1")).unwrap();
         computer.delete("recorded-1");
         assert_eq!(tablet.library.receive(computer.sent(&deleted("recorded-1")).unwrap()), Ok(taken(Vec::new())));
-        assert_eq!(tablet.library.names(), [deleted("recorded-1"), Name::Settings, Name::Devices]);
+        assert_eq!(tablet.library.names(), [deleted("recorded-1"), Name::Settings, Name::Devices, Name::Organisation]);
         assert_eq!(tablet.library.receive(copy), Ok(taken(Vec::new())));
         assert_eq!((tablet.ids(), tablet.told().len()), (Vec::<String>::new(), AT_LAUNCH));
     }
@@ -688,7 +711,11 @@ mod tests {
         assert_eq!(fs::read(phone.path("settings")).unwrap(), newer);
         let told = phone.told().len();
         let names = phone.library.names();
-        assert_eq!(names[names.len() - 2..], [Name::Settings, Name::Devices], "the settings are still listed");
+        assert_eq!(
+            names[names.len() - 3..],
+            [Name::Settings, Name::Devices, Name::Organisation],
+            "the settings are still listed"
+        );
         assert_eq!(phone.told().len(), told);
     }
 
@@ -787,7 +814,127 @@ mod tests {
         let phone = phone.relaunched();
         assert_eq!(phone.ids(), ["recorded-2"]);
         assert!(!phone.path("recorded-1.notitia").exists());
-        assert_eq!(phone.library.names(), [named("recorded-2"), deleted("recorded-1"), Name::Settings, Name::Devices]);
+        assert_eq!(
+            phone.library.names(),
+            [named("recorded-2"), deleted("recorded-1"), Name::Settings, Name::Devices, Name::Organisation]
+        );
         assert_eq!(phone.sent(&deleted("recorded-1")), Some(Document::Deleted { meeting: id("recorded-1"), trace }));
+    }
+
+    fn organise(device: &Device, change: serde_json::Value) -> Result<Vec<MeetingId>, OrganiseError> {
+        device.library.organise(serde_json::from_value::<Organise>(change).unwrap())
+    }
+
+    // How the meetings are filed, as the app last heard it.
+    fn filing(device: &Device) -> serde_json::Value {
+        let told = device.told();
+        let last = told.iter().rev().find_map(|event| match event {
+            Event::Organisation(filing) => Some(filing.clone()),
+            _ => None,
+        });
+        serde_json::to_value(last.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn how_the_user_files_a_meeting_is_written_sealed_told_and_read_back_at_launch() {
+        let phone = Device::new(1, NOW, &[meeting("recorded-1")]);
+        assert_eq!(filing(&phone), json!({"folders": [], "meetings": {}, "writable": true}));
+        organise(&phone, json!({"type": "createFolder", "name": "Confidentiel RH"})).unwrap();
+        organise(&phone, json!({"type": "pin", "meeting": "recorded-1", "on": true})).unwrap();
+        let invalid = Err(OrganiseError::Invalid);
+        assert_eq!(organise(&phone, json!({"type": "pin", "meeting": "recorded-9", "on": true})), invalid);
+        assert_eq!(organise(&phone, json!({"type": "createFolder", "name": "confidentiel rh"})), invalid);
+        let on_disk = fs::read(phone.path("organisation")).unwrap();
+        assert!(!on_disk.windows(12).any(|bytes| bytes == b"Confidentiel"), "sealed");
+        assert_eq!(filing(&phone)["meetings"], json!({"recorded-1": {"pinned": true}}));
+        let told = filing(&phone);
+        let phone = phone.relaunched();
+        assert_eq!(filing(&phone), told);
+        assert_eq!(phone.sent(&Name::Organisation).map(|document| document.name()), Some(Name::Organisation));
+    }
+
+    #[test]
+    fn without_the_key_of_the_app_nothing_is_filed() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = Arc::new(App::default());
+        let keyless = Library::open_at(folder.path().into(), None, app.clone(), Box::new(|| NOW)).unwrap();
+        let change = serde_json::from_value(json!({"type": "createFolder", "name": "Clients"})).unwrap();
+        assert_eq!(keyless.organise(change), Err(OrganiseError::Locked));
+        let told = app.0.lock().unwrap().clone();
+        let last = told.iter().rev().find_map(|event| match event {
+            Event::Organisation(filing) => Some(serde_json::to_value(filing).unwrap()),
+            _ => None,
+        });
+        assert_eq!(last.unwrap()["writable"], false);
+        assert_eq!(keyless.document(&Name::Organisation), None);
+        assert!(!folder.path().join("organisation").exists());
+    }
+
+    #[test]
+    fn a_meeting_deleted_here_or_by_a_trace_takes_how_it_was_filed_with_it() {
+        let phone = Device::new(1, NOW, &[meeting("recorded-1"), meeting("recorded-2")]);
+        let computer = Device::new(2, NOW, &[meeting("recorded-1"), meeting("recorded-2")]);
+        organise(&phone, json!({"type": "pin", "meeting": "recorded-1", "on": true})).unwrap();
+        organise(&phone, json!({"type": "pin", "meeting": "recorded-2", "on": true})).unwrap();
+        phone.delete("recorded-1");
+        assert_eq!(filing(&phone)["meetings"], json!({"recorded-2": {"pinned": true}}));
+        computer.delete("recorded-2");
+        phone.library.receive(computer.sent(&deleted("recorded-2")).unwrap()).unwrap();
+        assert_eq!(filing(&phone)["meetings"], json!({}));
+        assert_eq!(phone.sent(&Name::Organisation), None, "emptied, as a device that never filed anything");
+    }
+
+    #[test]
+    fn the_organisation_received_is_merged_and_what_a_meeting_lost_is_noted_on_it() {
+        let phone = Device::new(1, NOW, &[meeting("recorded-1")]);
+        let computer = Device::new(2, NOW, &[meeting("recorded-1")]);
+        organise(&phone, json!({"type": "tags", "meeting": "recorded-1", "tags": ["RH"]})).unwrap();
+        organise(&phone, json!({"type": "pin", "meeting": "recorded-1", "on": true})).unwrap();
+        *computer.hour.lock().unwrap() = NOW + Duration::minutes(1);
+        organise(&computer, json!({"type": "tags", "meeting": "recorded-1", "tags": ["Budget"]})).unwrap();
+        organise(&computer, json!({"type": "createFolder", "name": "Clients"})).unwrap();
+        let received = phone.library.receive(computer.sent(&Name::Organisation).unwrap()).unwrap();
+        assert_eq!(received.filed, [(id("recorded-1"), lost(key::TAGS, &computer, &phone))]);
+        assert!(received.conflicts.is_empty());
+        let shown = filing(&phone);
+        assert_eq!(shown["meetings"]["recorded-1"], json!({"pinned": true, "tags": ["Budget"]}));
+        assert_eq!(shown["folders"][0]["name"], "Clients");
+        let told = phone.told();
+        let noted = told.iter().rev().find_map(|event| match event {
+            Event::Conflicts { conflicts, .. } => Some(serde_json::to_value(conflicts).unwrap()),
+            _ => None,
+        });
+        let noted = noted.unwrap();
+        assert_eq!((noted[0]["meeting"].clone(), noted[0]["field"].clone()), (json!("recorded-1"), json!("tags")));
+        // Received again, it tells and changes nothing.
+        let before = phone.told().len();
+        let again = phone.library.receive(computer.sent(&Name::Organisation).unwrap()).unwrap();
+        assert!(again.filed.is_empty());
+        assert_eq!(phone.told().len(), before);
+    }
+
+    #[test]
+    fn the_file_the_computer_kept_is_taken_once_with_what_the_user_retyped() {
+        const BEFORE: &[u8] = include_bytes!("../../tests/fixtures/desktop-organisation-v1.json");
+        let computer = Device::new(2, NOW, &[meeting("recorded-1"), meeting("recorded-2")]);
+        computer.library.take_organisation(BEFORE).unwrap();
+        let shown = filing(&computer);
+        assert_eq!(shown["folders"].as_array().unwrap().len(), 2);
+        let filed = json!({"pinned": true, "folder": "3f9a1c2b4d5e6f70", "tags": ["budget", "RH"]});
+        assert_eq!(shown["meetings"]["recorded-1"], filed);
+        assert_eq!(shown["meetings"]["recorded-2"], json!({"trashedAt": "2027-01-15T08:00:00Z"}));
+        let edited = computer.library.meeting(&id("recorded-1")).unwrap().edited;
+        assert_eq!(edited.summary.as_deref(), Some("Point sur la démo, corrigé à la main."));
+        assert_eq!(edited.decisions, Some(vec!["La démo a lieu le 16 novembre.".to_owned()]));
+        assert_eq!(edited.lines[&0], "Bonjour à toutes et à tous.");
+
+        // Taken again after the user changed it, it changes nothing.
+        let summary = Edit::RetypeSummary { text: None };
+        computer.apply(Change::Edit { meeting: id("recorded-1"), edit: summary });
+        let before = computer.told().len();
+        computer.library.take_organisation(BEFORE).unwrap();
+        assert_eq!(computer.told().len(), before);
+        assert_eq!(computer.library.meeting(&id("recorded-1")).unwrap().edited.summary, None);
+        assert_eq!(computer.library.take_organisation(b"not json"), Err(OrganiseError::Invalid));
     }
 }
