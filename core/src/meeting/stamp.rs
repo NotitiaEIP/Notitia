@@ -9,6 +9,8 @@ use super::{Action, Extra, Meeting, MinutesState, instant};
 // The values a device writes on its own, each marked apart, so that two devices that changed two of them keep both
 // (docs/adr/0020-lien-entre-appareils.md).
 pub(crate) mod key {
+    use crate::meeting::ActionId;
+
     // Of a meeting. The recording is what the device that records writes of it: its start, its length, its lines and
     // how far they are heard.
     pub(crate) const TITLE: &str = "title";
@@ -30,6 +32,17 @@ pub(crate) mod key {
 
     pub(crate) fn action(id: &str) -> String {
         format!("{ACTIONS}{id}/")
+    }
+
+    // The action a value is of, and the value's own name: `actions/<id>/done` is the `done` of the action `<id>`. Any
+    // other name, a value of the meeting or one a newer app wrote, is kept whole.
+    pub(crate) fn split(what: &str) -> (Option<ActionId>, &str) {
+        let of_action = what
+            .strip_prefix(ACTIONS)
+            .and_then(|rest| rest.split_once('/'))
+            .filter(|(_, value)| !value.is_empty())
+            .and_then(|(id, value)| Some((ActionId::new(id).ok()?, value)));
+        of_action.map_or((None, what), |(id, value)| (Some(id), value))
     }
 }
 
@@ -468,6 +481,7 @@ mod tests {
 
     use super::testing::{mark, marks, stamp};
     use super::*;
+    use crate::meeting::ActionId;
     use crate::meeting::testing::meeting;
     use crate::testing::each_damaged;
 
@@ -678,6 +692,23 @@ mod tests {
         given.sort();
         given.dedup();
         assert_eq!(given.len(), 8_000);
+    }
+
+    #[test]
+    fn the_name_of_a_value_says_the_action_it_is_of_and_its_own_name() {
+        let action = |id: &str| Some(ActionId::new(id).unwrap());
+        assert_eq!(key::split(key::TITLE), (None, key::TITLE));
+        assert_eq!(key::split("actions/0/done"), (action("0"), key::DONE));
+        let uuid = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+        assert_eq!(key::split(&format!("actions/{uuid}/due")), (action(uuid), key::DUE));
+        // What a newer app wrote of an action keeps its own name, slashes and all.
+        assert_eq!(key::split("actions/0/later/one"), (action("0"), "later/one"));
+        // Neither an action nor its value: the name is kept whole, as an unknown value of the meeting.
+        for whole in
+            ["agenda", "actions/", "actions/0", "actions/0/", "actions//done", "actions/../done", "actions/A/done"]
+        {
+            assert_eq!(key::split(whole), (None, whole), "{whole}");
+        }
     }
 
     #[test]

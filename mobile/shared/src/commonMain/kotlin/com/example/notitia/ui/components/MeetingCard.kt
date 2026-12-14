@@ -40,6 +40,7 @@ import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.actions_late
+import notitia.shared.generated.resources.meeting_to_check
 import notitia.shared.generated.resources.meeting_waiting
 import notitia.shared.generated.resources.minutes_writing
 import notitia.shared.generated.resources.transcription_progress
@@ -91,6 +92,7 @@ fun MeetingCard(
                     parts = details,
                     modifier = Modifier.padding(top = spacing.xs),
                     alert = late?.let { stringResource(Res.string.actions_late, it) },
+                    attention = stringResource(Res.string.meeting_to_check).takeIf { meeting.toCheck },
                 )
                 when (val status = meeting.status) {
                     is MeetingStatus.Ready -> ReadyContent(meeting.speakers, status.summary)

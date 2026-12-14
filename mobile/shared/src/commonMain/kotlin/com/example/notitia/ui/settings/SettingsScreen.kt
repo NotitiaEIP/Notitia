@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -114,10 +115,12 @@ fun SettingsRoute(
         SettingsPage.Devices -> {
             val linking by deviceLinks.linking.collectAsStateWithLifecycle()
             val syncing by deviceLinks.syncing.collectAsStateWithLifecycle()
+            val problems by deviceLinks.problems.collectAsStateWithLifecycle()
             DevicesScreen(
                 devices = devices,
                 linking = linking,
                 syncing = syncing,
+                problems = problems,
                 canLink = deviceLinks.canLink,
                 onScan = { page = SettingsPage.Scan },
                 onForget = deviceLinks::forget,
@@ -319,8 +322,14 @@ internal fun SettingsGroup(
 // A sentence read without a touch, as Android's settings end theirs with ⓘ: a bubble behind an icon would hide it.
 // The icon keeps to the first line when the text wraps.
 @Composable
-internal fun SettingsNote(icon: DrawableResource, text: String, tint: Color, modifier: Modifier = Modifier) {
-    val style = NotitiaTheme.typography.caption
+internal fun SettingsNote(
+    icon: DrawableResource,
+    text: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    style: TextStyle = NotitiaTheme.typography.caption,
+    color: Color = NotitiaTheme.colors.textSecondary,
+) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.s)) {
         Box(
             modifier = Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }),
@@ -333,7 +342,7 @@ internal fun SettingsNote(icon: DrawableResource, text: String, tint: Color, mod
                 modifier = Modifier.size(NotitiaTheme.sizes.iconSmall),
             )
         }
-        Text(text = text, style = style, color = NotitiaTheme.colors.textSecondary)
+        Text(text = text, style = style, color = color)
     }
 }
 

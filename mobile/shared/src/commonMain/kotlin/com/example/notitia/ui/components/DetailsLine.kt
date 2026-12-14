@@ -22,23 +22,29 @@ private const val SPOKEN_SEPARATOR = ", "
 fun spokenList(parts: List<String>): String = parts.joinToString(SPOKEN_SEPARATOR)
 
 // "14:02 · 42 min · 4 participants": secondary details, with fixed-width digits so they line up.
-// alert comes last, in red: something late ("2 en retard"), which its words say too.
+// alert comes after, in red: something late ("2 en retard"), and attention last, in amber: something to look at
+// ("À vérifier"). Their words say it too.
 @Composable
 fun DetailsLine(
     parts: List<String>,
     modifier: Modifier = Modifier,
     style: TextStyle = NotitiaTheme.typography.timestamp,
     alert: String? = null,
+    attention: String? = null,
     color: Color = NotitiaTheme.colors.textSecondary,
 ) {
-    val alertStyle = SpanStyle(color = NotitiaTheme.colors.red, fontWeight = FontWeight.SemiBold)
-    val all = parts + listOfNotNull(alert)
+    val colors = NotitiaTheme.colors
+    val marked = listOfNotNull(
+        alert?.let { it to SpanStyle(color = colors.red, fontWeight = FontWeight.SemiBold) },
+        attention?.let { it to SpanStyle(color = colors.amber, fontWeight = FontWeight.SemiBold) },
+    )
+    val all = parts + marked.map { it.first }
     Text(
         text = buildAnnotatedString {
             append(parts.joinToString(SEPARATOR))
-            if (alert != null) {
-                if (parts.isNotEmpty()) append(SEPARATOR)
-                withStyle(alertStyle) { append(alert) }
+            marked.forEachIndexed { index, (words, markStyle) ->
+                if (parts.isNotEmpty() || index > 0) append(SEPARATOR)
+                withStyle(markStyle) { append(words) }
             }
         },
         style = style,

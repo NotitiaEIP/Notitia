@@ -279,6 +279,28 @@ export const fr = {
     askConsentHelp: "Recommandé : la voix des participants est une donnée personnelle.",
   },
 
+  conflicts: {
+    title: "Modifiée sur deux appareils",
+    close: "Fermer",
+    toCheck: "À vérifier",
+    kept: (subject: string, kept: string, lost: string) => `${subject} : la version ${kept} a été gardée, pas celle ${lost}.`,
+    keptOne: (subject: string) => `${subject} : deux versions différentes, une seule a été gardée.`,
+    ofHere: "de cet ordinateur",
+    ofDevice: (name: string) => `de « ${name} »`,
+    ofAnother: "d’un autre appareil",
+    meetingTitle: "Titre",
+    minutes: "Compte rendu",
+    transcript: "Transcription",
+    speakers: "Participants",
+    done: (action: string) => `État de l’action « ${action} »`,
+    owner: (action: string) => `Responsable de l’action « ${action} »`,
+    due: (action: string) => `Échéance de l’action « ${action} »`,
+    someDone: "État d’une action",
+    someOwner: "Responsable d’une action",
+    someDue: "Échéance d’une action",
+    other: "Une autre modification",
+  },
+
   devices: {
     mine: "Mes appareils",
     none: "Aucun appareil relié pour l’instant.",

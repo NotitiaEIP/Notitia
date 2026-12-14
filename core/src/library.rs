@@ -27,7 +27,7 @@ pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
 use synced::Notes;
-pub use synced::{Address, Noted};
+pub use synced::{Address, Noted, Shown, Unread};
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -57,7 +57,7 @@ pub enum Event {
     Devices { devices: Vec<Linked> },
     // The values of meetings that two devices wrote and this one kept of only one, until the user reads them: at
     // launch, and at each change. `device` is this one, as `kept` and `lost` name it.
-    Conflicts { device: String, conflicts: Vec<Noted> },
+    Conflicts { device: String, conflicts: Vec<Unread> },
 }
 
 // A device the user linked to this one: its key says which to call, which is all a connection needs.

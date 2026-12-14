@@ -62,6 +62,27 @@ enum class LinkProblem {
     Broken,
 }
 
+// What keeps this phone from syncing with a linked device, as the user can act on it.
+enum class SyncProblem {
+    // Nothing of it answered, twice in a row: off, on another Wi-Fi, or kept apart by this one.
+    Unreachable,
+
+    // Its app is newer than this one: update this one.
+    ThisAppOutdated,
+
+    // Its app is older: update it.
+    OtherAppOutdated,
+
+    // It removed this phone: its QR, scanned again, links the two anew.
+    Removed,
+
+    // It no longer knows this phone, its list of devices lost: the same.
+    NotRecognised,
+
+    // One of the two cannot sync now: no key for the meetings, or a file of a newer app.
+    Locked,
+}
+
 // What the screens know of the devices linked to this one, which the Rust core keeps for every app.
 interface DeviceLinks {
     // As the core tells them: empty until it has, and while it cannot read the list.
@@ -71,6 +92,10 @@ interface DeviceLinks {
 
     // The key of the device a synchronisation is carried with, while it is: this app syncs on its own in the foreground.
     val syncing: StateFlow<String?>
+
+    // By the key of the device, what keeps the synchronisations from it, until it answers: a silence is forgotten at
+    // each return to the foreground.
+    val problems: StateFlow<Map<String, SyncProblem>>
 
     // false where this app cannot link yet: the iPhone (T-128), a preview.
     val canLink: Boolean
@@ -92,6 +117,7 @@ class PreviewDeviceLinks(
     linked: List<LinkedDevice> = listOf(LinkedDevice(key = "preview", device = "computer-1", name = "MacBook de Clément")),
     state: Linking = Linking.Idle,
     syncingWith: String? = null,
+    troubles: Map<String, SyncProblem> = emptyMap(),
 ) : DeviceLinks {
     private val held = MutableStateFlow(linked)
     private val shown = MutableStateFlow(state)
@@ -101,6 +127,8 @@ class PreviewDeviceLinks(
     override val linking: StateFlow<Linking> = shown.asStateFlow()
 
     override val syncing: StateFlow<String?> = MutableStateFlow(syncingWith).asStateFlow()
+
+    override val problems: StateFlow<Map<String, SyncProblem>> = MutableStateFlow(troubles).asStateFlow()
 
     override val canLink = true
 

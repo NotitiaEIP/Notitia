@@ -1,4 +1,5 @@
 import type { App } from "../app";
+import { conflictsOf } from "../conflicts";
 import { dayKey, dayLabel, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
@@ -29,6 +30,7 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
   const note = status(meeting, recordingId);
   const live = meeting.id === recordingId;
   const tags = entry.tags ?? [];
+  const toCheck = conflictsOf(state, meeting.id).length > 0;
   return h(
     "button",
     {
@@ -54,6 +56,7 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
       inTrash && entry.trashedAt !== undefined && h("span", {}, t.org.daysLeft(daysLeft(entry.trashedAt))),
       !live && meeting.durationMs > 0 && h("span", {}, duration(meeting.durationMs)),
       unsaved && h("span", {}, t.list.unsaved),
+      toCheck && h("span", { class: "warn-text to-check" }, icon("alert", 13), t.conflicts.toCheck),
       ...tags.slice(0, 3).map((tag) => h("span", { class: "chip" }, tag)),
     ),
   );
@@ -170,6 +173,7 @@ export function meetingList(app: App, record: () => void): HTMLElement {
       state.unsaved === previous.unsaved &&
       state.nav === previous.nav &&
       state.organisation === previous.organisation &&
+      state.conflicts === previous.conflicts &&
       state.prefs === previous.prefs &&
       recordingOf(state) === recordingOf(previous) &&
       isRecording(state.recorder) === isRecording(previous.recorder);

@@ -1,4 +1,5 @@
 import type { App } from "../app";
+import { conflictLines, conflictText, conflictsOf } from "../conflicts";
 import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
@@ -322,6 +323,37 @@ export function detailPane(app: App): HTMLElement {
         ),
     );
 
+    // The version kept is the one shown, and the other is said: never lost without a word. Closing it dismisses the
+    // ones shown, not one a sync noted since.
+    const unread = conflictsOf(state, meeting.id);
+    const conflictNotice =
+      unread.length > 0 &&
+      h(
+        "div",
+        { class: "conflict-notice", role: "status" },
+        icon("alert", 18),
+        h(
+          "div",
+          { class: "conflict-lines" },
+          h("p", { class: "conflict-title" }, t.conflicts.title),
+          ...conflictLines(meeting, unread, state.conflicts?.device, state.devices).map((line) => h("p", {}, conflictText(line))),
+        ),
+        h(
+          "button",
+          {
+            class: "button",
+            type: "button",
+            onclick: () =>
+              void app.change({
+                type: "dismissConflicts",
+                meeting: meeting.id,
+                conflicts: unread.map(({ what, kept, lost }) => ({ what, kept, lost })),
+              }),
+          },
+          t.conflicts.close,
+        ),
+      );
+
     const trashNotice =
       trashed &&
       entry.trashedAt !== undefined &&
@@ -343,6 +375,7 @@ export function detailPane(app: App): HTMLElement {
         "div",
         { class: "readable" },
         trashNotice,
+        conflictNotice,
         h(
           "header",
           { class: "detail-head" },
@@ -372,6 +405,8 @@ export function detailPane(app: App): HTMLElement {
       meetingOf(state) === meetingOf(previous) &&
       state.engines === previous.engines &&
       state.organisation === previous.organisation &&
+      state.conflicts === previous.conflicts &&
+      state.devices === previous.devices &&
       liveOf(state) === liveOf(previous);
     if (same) return;
     const active = document.activeElement;

@@ -277,6 +277,28 @@ export const en: Strings = {
     askConsentHelp: "Recommended: the voice of the participants is personal data.",
   },
 
+  conflicts: {
+    title: "Changed on two devices",
+    close: "Close",
+    toCheck: "To check",
+    kept: (subject: string, kept: string, lost: string) => `${subject}: the version ${kept} was kept, not the one ${lost}.`,
+    keptOne: (subject: string) => `${subject}: two different versions, only one was kept.`,
+    ofHere: "from this computer",
+    ofDevice: (name: string) => `from “${name}”`,
+    ofAnother: "from another device",
+    meetingTitle: "Title",
+    minutes: "Minutes",
+    transcript: "Transcript",
+    speakers: "Participants",
+    done: (action: string) => `Status of the action “${action}”`,
+    owner: (action: string) => `Owner of the action “${action}”`,
+    due: (action: string) => `Due date of the action “${action}”`,
+    someDone: "Status of an action",
+    someOwner: "Owner of an action",
+    someDue: "Due date of an action",
+    other: "Another change",
+  },
+
   devices: {
     mine: "My devices",
     none: "No device linked yet.",

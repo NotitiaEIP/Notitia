@@ -8,9 +8,11 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
+import com.example.notitia.meeting.UnreadConflicts
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -83,7 +85,7 @@ internal class CoreSession(
     private val able = MutableStateFlow(Abilities.None)
     private val keeping = MutableStateFlow<KeepAudio?>(null)
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
-    private val noted = MutableStateFlow<CoreEvent.Conflicts?>(null)
+    private val noted = MutableStateFlow(UnreadConflicts.None)
     private val changed = MutableStateFlow(0L)
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
@@ -128,8 +130,8 @@ internal class CoreSession(
     // The devices linked to this one, as the core tells them: empty until it has, and while it cannot read the list.
     val linkedDevices: StateFlow<List<LinkedDevice>> = linked.asStateFlow()
 
-    // The conflicts of the meetings the user has not read, as the core tells them: null until it has.
-    val conflicts: StateFlow<CoreEvent.Conflicts?> = noted.asStateFlow()
+    // The conflicts of the meetings the user has not read, as the core tells them: none until it has.
+    val conflicts: StateFlow<UnreadConflicts> = noted.asStateFlow()
 
     // How many times the core told of a change to what a link carries: a meeting, but the one being recorded, which no
     // link sends; a removal; the settings; the devices linked, by key or name, never by the time or the address of a
@@ -317,7 +319,7 @@ internal class CoreSession(
             is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
             is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
-            is CoreEvent.Conflicts -> noted.value = read
+            is CoreEvent.Conflicts -> noted.value = read.unread()
         }
     }
 
@@ -337,6 +339,15 @@ internal class CoreSession(
 
 // Only written minutes hold actions: a meeting recorded or heard meanwhile moves nothing on the board.
 private fun Meeting.holdsActions() = (minutes as? MinutesState.Written)?.minutes?.actions?.isNotEmpty() == true
+
+// By meeting, in the order the core told them. Those of the settings or of the devices name no meeting: no screen
+// shows them.
+private fun CoreEvent.Conflicts.unread() = UnreadConflicts(
+    device = device,
+    byMeeting = conflicts.mapNotNull { told ->
+        told.meeting?.let { it to MeetingConflict(told.what, told.field ?: told.what, told.action, told.kept, told.lost) }
+    }.groupBy({ it.first }, { it.second }),
+)
 
 // What the devices document says of each: the time and the address of a sync are this device's own notes.
 private fun List<LinkedDevice>.named() = map { it.key to it.name }

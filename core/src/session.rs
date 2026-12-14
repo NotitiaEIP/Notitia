@@ -10,7 +10,7 @@ use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
 use crate::library::link::{Document, Received};
-use crate::library::{self, Address, Choice, Library, LibraryError};
+use crate::library::{self, Address, Choice, Library, LibraryError, Shown};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
@@ -36,8 +36,9 @@ pub enum Request {
     Exited(Cause),
     // The user forgets a linked device: for good, on every device after the next synchronisation.
     ForgetDevice(PublicKey),
-    // The user read the conflicts of a meeting: on this device only.
-    DismissConflicts(MeetingId),
+    // The user read the conflicts of a meeting, on this device only: the ones the app showed, so that one noted since
+    // stays unread, or all of them when it names none.
+    DismissConflicts(MeetingId, Option<Vec<Shown>>),
     // The app reached a linked device at this address, by a connection that ended synced: kept on this device only,
     // for the next time it dials (docs/adr/0020-lien-entre-appareils.md, rule 37).
     Reached(PublicKey, Address),
@@ -52,7 +53,8 @@ enum Asked {
     Board(Ask),
     Exited { cause: Cause },
     ForgetDevice { key: PublicKey },
-    DismissConflicts { meeting: MeetingId },
+    // Without the conflicts shown, all of them.
+    DismissConflicts { meeting: MeetingId, conflicts: Option<Vec<Shown>> },
     Reached { key: PublicKey, address: Address },
 }
 
@@ -68,7 +70,7 @@ impl Request {
                 Asked::Board(ask) => Request::Board(ask),
                 Asked::Exited { cause } => Request::Exited(cause),
                 Asked::ForgetDevice { key } => Request::ForgetDevice(key),
-                Asked::DismissConflicts { meeting } => Request::DismissConflicts(meeting),
+                Asked::DismissConflicts { meeting, conflicts } => Request::DismissConflicts(meeting, conflicts),
                 Asked::Reached { key, address } => Request::Reached(key, address),
             })
         };
@@ -255,7 +257,7 @@ impl Session {
             Request::ForgetDevice(key) => {
                 self.library.forget_linked(key);
             }
-            Request::DismissConflicts(meeting) => self.library.dismiss_conflicts(&meeting),
+            Request::DismissConflicts(meeting, shown) => self.library.dismiss_conflicts(&meeting, shown.as_deref()),
             Request::Reached(key, address) => self.library.note_reached(key, address),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             Request::Board(ask) => {
@@ -490,15 +492,22 @@ mod tests {
             meeting: id("recorded-1"),
             conflict: Conflict { what: what.into(), kept: kept.into(), lost: lost.into() },
         };
+        let conflicts = [noted("title", "phone-2", "computer-1"), noted("actions/0/done", "computer-1", "phone-2")];
         let told = library::Event::Conflicts {
             device: "phone-2".into(),
-            conflicts: vec![noted("title", "phone-2", "computer-1"), noted("actions/0/done", "computer-1", "phone-2")],
+            conflicts: conflicts.into_iter().map(library::Unread::from).collect(),
         };
         assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
         let none = library::Event::Conflicts { device: "phone-2".into(), conflicts: Vec::new() };
         assert_eq!(serde_json::to_value(none).unwrap(), fixture["none"]);
-        assert_eq!(Request::read(&fixture["dismiss"].to_string()), Some(Request::DismissConflicts(id("recorded-1"))));
+        let all = Request::DismissConflicts(id("recorded-1"), None);
+        assert_eq!(Request::read(&fixture["dismiss"].to_string()), Some(all));
+        let shown: Vec<Shown> = serde_json::from_value(fixture["dismissShown"]["conflicts"].clone()).unwrap();
+        let read = Request::read(&fixture["dismissShown"].to_string());
+        assert_eq!(read, Some(Request::DismissConflicts(id("recorded-1"), Some(shown))));
         assert_eq!(Request::read(r#"{"type":"dismissConflicts","meeting":"../recorded-1"}"#), None);
+        let unsound = r#"{"type":"dismissConflicts","meeting":"recorded-1","conflicts":[{"what":"title"}]}"#;
+        assert_eq!(Request::read(unsound), None, "a conflict is named whole");
     }
 
     #[test]

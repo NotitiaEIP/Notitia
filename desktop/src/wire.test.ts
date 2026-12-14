@@ -71,15 +71,17 @@ describe("the examples of the core", () => {
   });
 
   it("tell the conflicts of the meetings, and dismiss them as the window asks it", () => {
-    const conflicts = fixture<{ event: CoreEvent; none: CoreEvent; dismiss: Change }>("conflicts");
+    const conflicts = fixture<{ event: CoreEvent; none: CoreEvent; dismiss: Change; dismissShown: Change }>("conflicts");
     const told = reduce(initial, conflicts.event);
-    expect(told.conflicts?.conflicts.map((conflict) => [conflict.meeting, conflict.what])).toEqual([
-      ["recorded-1", "title"],
-      ["recorded-1", "actions/0/done"],
+    expect(told.conflicts?.conflicts.map((conflict) => [conflict.meeting, conflict.what, conflict.field, conflict.action])).toEqual([
+      ["recorded-1", "title", "title", undefined],
+      ["recorded-1", "actions/0/done", "done", "0"],
     ]);
     expect(reduce(told, conflicts.none).conflicts?.conflicts).toEqual([]);
     const dismiss: Change = { type: "dismissConflicts", meeting: "recorded-1" };
     expect(conflicts.dismiss).toEqual(dismiss);
+    const shown: Change = { type: "dismissConflicts", meeting: "recorded-1", conflicts: [{ what: "actions/0/done", kept: "computer-1", lost: "phone-2" }] };
+    expect(conflicts.dismissShown).toEqual(shown);
   });
 
   it("end a connection as the window reads it, each end counted", () => {

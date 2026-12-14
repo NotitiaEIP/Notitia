@@ -1368,6 +1368,41 @@ body.floating {
   gap: var(--space-s);
 }
 
+/* Tinted as the trash's notice: something to look at, never an error. */
+.conflict-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-m);
+  margin-bottom: var(--space-l);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--orange) 14%, var(--window));
+}
+
+.conflict-notice > .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--orange);
+}
+
+.conflict-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.conflict-title {
+  font-weight: 600;
+}
+
+.to-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  font-weight: 600;
+}
+
 /* ---- Retyping by hand */
 
 .text-input,

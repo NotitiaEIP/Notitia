@@ -22,6 +22,8 @@ data class MeetingListItem(
     // In the order they first spoke, which gives each one its colour.
     val speakers: List<String>,
     val status: MeetingStatus,
+    // A value of it this device and another both wrote, which the user has not read yet.
+    val toCheck: Boolean = false,
 ) {
     // Whoever recorded, until the speakers are told apart (E2).
     val participants: Int get() = speakers.size.coerceAtLeast(1)
@@ -48,19 +50,20 @@ fun MinutesState.status(late: Int): MeetingStatus = when (this) {
     MinutesState.Failed, MinutesState.Unavailable -> MeetingStatus.Ready()
 }
 
-fun Meeting.listItem(title: String, status: MeetingStatus) = MeetingListItem(
+fun Meeting.listItem(title: String, status: MeetingStatus, toCheck: Boolean = false) = MeetingListItem(
     id = id,
     title = title,
     startedAt = startedAt,
     duration = duration,
     speakers = speakers,
     status = status,
+    toCheck = toCheck,
 )
 
 // A meeting the user has not named is called after the moment it was recorded.
 @Composable
-fun Meeting.listItem(status: MeetingStatus): MeetingListItem {
+fun Meeting.listItem(status: MeetingStatus, toCheck: Boolean = false): MeetingListItem {
     val start = startedAt.toLocalDateTime(TimeZone.currentSystemDefault())
     val shown = title ?: stringResource(Res.string.recording_title, shortDateLabel(start.date), clockTime(start.time))
-    return listItem(shown, status)
+    return listItem(shown, status, toCheck)
 }

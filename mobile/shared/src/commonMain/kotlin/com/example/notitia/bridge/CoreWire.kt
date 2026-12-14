@@ -86,10 +86,15 @@ internal data class ForgetDevice(val key: String) : CoreRequest
 @SerialName("reached")
 internal data class Reached(val key: String, val address: String) : CoreRequest
 
-// The user read the conflicts of a meeting: on this device only.
+// The user read the conflicts of a meeting, on this device only: the ones shown, so that one noted since stays unread,
+// or all of them when none is named.
 @Serializable
 @SerialName("dismissConflicts")
-internal data class DismissConflicts(val meeting: String) : CoreRequest
+internal data class DismissConflicts(val meeting: String, val conflicts: List<Shown>? = null) : CoreRequest
+
+// A conflict shown to the user, named as the core told it.
+@Serializable
+internal data class Shown(val what: String, val kept: String, val lost: String)
 
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
@@ -340,9 +345,17 @@ internal sealed interface ConnectionEnd {
     }
 }
 
-// A value two devices wrote and one lost: meeting is null for the settings and for the devices.
+// A value two devices wrote and one lost: meeting is null for the settings and for the devices. The conflicts event
+// reads its name for the apps: field, the value's own name, and action, the action it is of.
 @Serializable
-internal data class Conflict(val meeting: String? = null, val what: String, val kept: String, val lost: String)
+internal data class Conflict(
+    val meeting: String? = null,
+    val what: String,
+    val kept: String,
+    val lost: String,
+    val field: String? = null,
+    val action: String? = null,
+)
 
 // null for a text this app cannot read, which the screens then show as any fault of the connection.
 internal fun readConnectionEnd(text: String): ConnectionEnd? = try {

@@ -4,6 +4,7 @@ import com.example.notitia.meeting.DeviceLinks
 import com.example.notitia.meeting.LinkProblem
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Linking
+import com.example.notitia.meeting.SyncProblem
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,8 @@ internal class CoreDeviceLinks(
     override val linking: StateFlow<Linking> = state.asStateFlow()
 
     override val syncing: StateFlow<String?> = syncs?.syncing ?: MutableStateFlow(null)
+
+    override val problems: StateFlow<Map<String, SyncProblem>> = syncs?.problems ?: MutableStateFlow(emptyMap())
 
     override val canLink = dialer != null
 

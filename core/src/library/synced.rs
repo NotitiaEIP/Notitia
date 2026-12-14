@@ -8,7 +8,7 @@ use super::store::{Decoded, Found};
 use super::{Event, Library, lock};
 use crate::format::versioned;
 use crate::meeting::merge::Conflict;
-use crate::meeting::{Extra, MeetingId, instant};
+use crate::meeting::{ActionId, Extra, MeetingId, instant, key};
 use crate::secret::noise::PublicKey;
 
 // What the synchronisations left on this device alone (docs/adr/0020-lien-entre-appareils.md, rule 34): when each
@@ -85,6 +85,33 @@ impl Noted {
     }
 }
 
+// A conflict as the apps are told it: what this device noted, with the value it names read for them, the action it is
+// of and its own name, so that no app reads `actions/<id>/done` itself. Never sent to another device, which is told the
+// conflict as noted.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub struct Unread {
+    #[serde(flatten)]
+    noted: Noted,
+    field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<ActionId>,
+}
+
+impl From<Noted> for Unread {
+    fn from(noted: Noted) -> Self {
+        let (action, field) = key::split(&noted.conflict.what);
+        let field = field.to_owned();
+        Self { noted, field, action }
+    }
+}
+
+// A conflict an app showed the user, named as it was told it: what else it was told is left.
+#[derive(Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+#[serde(transparent)]
+pub struct Shown(Conflict);
+
 // The file as this device holds it.
 pub(super) struct Notes {
     synced: Synced,
@@ -114,6 +141,21 @@ impl Synced {
             told.push(conflict.clone());
         }
         *told != before
+    }
+
+    // Whether it changed. Only the conflicts shown, so that one noted since stays unread; all of them when none is.
+    fn dismiss(&mut self, meeting: &MeetingId, shown: Option<&[Shown]>) -> bool {
+        let Some(told) = self.conflicts.get_mut(meeting) else { return false };
+        let before = told.len();
+        match shown {
+            Some(shown) => told.retain(|conflict| !shown.iter().any(|Shown(seen)| seen == conflict)),
+            None => told.clear(),
+        }
+        let changed = told.len() != before;
+        if told.is_empty() {
+            self.conflicts.remove(meeting);
+        }
+        changed
     }
 
     fn keep_meetings(&mut self, kept: impl Fn(&MeetingId) -> bool) -> bool {
@@ -204,10 +246,10 @@ impl Library {
         self.note_conflicts(meeting, conflicts);
     }
 
-    // The user read them.
-    pub(crate) fn dismiss_conflicts(&self, meeting: &MeetingId) {
+    // The user read them: the ones the app showed, or all of them when it names none.
+    pub(crate) fn dismiss_conflicts(&self, meeting: &MeetingId, shown: Option<&[Shown]>) {
         let mut notes = lock(&self.notes);
-        if notes.synced.conflicts.remove(meeting).is_some() {
+        if notes.synced.dismiss(meeting, shown) {
             self.keep_notes(&notes);
             self.tell_conflicts(&notes);
         }
@@ -247,7 +289,8 @@ impl Library {
 
     fn tell_conflicts(&self, notes: &Notes) {
         let device = self.device().to_owned();
-        self.listener.on_event(&Event::Conflicts { device, conflicts: notes.synced.noted() });
+        let conflicts = notes.synced.noted().into_iter().map(Unread::from).collect();
+        self.listener.on_event(&Event::Conflicts { device, conflicts });
     }
 
     // Without a key, or on a full disk, they live in memory until the next note: they are what a sync said, which
@@ -305,6 +348,48 @@ mod tests {
         ] {
             assert!(!unsound.is_sound(), "{unsound:?}");
         }
+    }
+
+    #[test]
+    fn the_apps_are_told_the_action_and_the_value_each_conflict_names() {
+        let told = |what: &str| {
+            let noted = Noted { meeting: id("recorded-1"), conflict: lost(what, "device-2", "device-1") };
+            serde_json::to_value(Unread::from(noted)).unwrap()
+        };
+        let named = |what: &str| json!({"meeting":"recorded-1","what":what,"kept":"device-2","lost":"device-1"});
+        let with = |what: &str, extra: serde_json::Value| {
+            let mut value = named(what);
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            value
+        };
+        assert_eq!(told("title"), with("title", json!({"field":"title"})));
+        assert_eq!(told("actions/0/owner"), with("actions/0/owner", json!({"field":"owner","action":"0"})));
+        assert_eq!(told("actions/../done"), with("actions/../done", json!({"field":"actions/../done"})));
+    }
+
+    #[test]
+    fn the_conflicts_shown_are_dismissed_and_one_noted_since_stays() {
+        let mut synced = Synced::default();
+        let (meeting, other) = (id("recorded-1"), id("recorded-2"));
+        synced.note(&meeting, &[lost("title", "device-2", "device-1"), lost("actions/0/done", "device-1", "device-2")]);
+        synced.note(&other, &[lost("title", "device-1", "device-2")]);
+        // As the app was told them: what else it says is left.
+        let shown = |conflicts: serde_json::Value| serde_json::from_value::<Vec<Shown>>(conflicts).unwrap();
+        let first = shown(json!([
+            {"meeting":"recorded-1","what":"title","kept":"device-2","lost":"device-1","field":"title"},
+            {"what":"actions/0/done","kept":"device-1","lost":"device-2","field":"done","action":"0"},
+        ]));
+        // Lost again after the app showed it, by the other device this time: unread.
+        synced.note(&meeting, &[lost("actions/0/done", "device-2", "device-1")]);
+        assert!(synced.dismiss(&meeting, Some(&first)));
+        assert_eq!(synced.conflicts[&meeting], [lost("actions/0/done", "device-2", "device-1")]);
+        assert!(!synced.dismiss(&meeting, Some(&first)), "nothing shown is left");
+        let then = shown(json!([{"what":"actions/0/done","kept":"device-2","lost":"device-1"}]));
+        assert!(synced.dismiss(&meeting, Some(&then)));
+        assert!(!synced.conflicts.contains_key(&meeting), "a meeting with nothing left to read is let go");
+        assert!(synced.dismiss(&other, None), "all of them when none is named");
+        assert!(synced.conflicts.is_empty());
+        assert!(!synced.dismiss(&other, None));
     }
 
     #[test]
