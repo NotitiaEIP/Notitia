@@ -345,7 +345,7 @@ impl Desktop {
     // read. The recorder has its own calls, below.
     pub fn apply(&self, request: &str) -> Result<(), Refusal> {
         match Request::read(request) {
-            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_) | Request::DismissConflicts(_))) => {
+            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_) | Request::DismissConflicts(..))) => {
                 self.session.apply(request);
                 Ok(())
             }
@@ -1129,8 +1129,11 @@ mod tests {
             self.door().unwrap()
         }
 
-        fn closed_door(&self) {
-            eventually("the door stayed open", || self.door().is_none() && self.lan.heard().is_empty());
+        // Its announcement goes before its socket, which refuses a moment later.
+        fn closed_door(&self, door: SocketAddr) {
+            eventually("the door stayed open", || {
+                self.door().is_none() && self.lan.heard().is_empty() && refused(door)
+            });
         }
 
         // The same folder, vault and network, as at the next launch.
@@ -1208,8 +1211,7 @@ mod tests {
         assert_eq!(Session::scanned(&qr), Some(door.to_string()), "the QR gives the address of the door");
         assert_eq!(door.ip(), LOOPBACK);
         app.desktop.stop_inviting();
-        app.closed_door();
-        assert!(refused(door));
+        app.closed_door(door);
     }
 
     #[test]
@@ -1323,8 +1325,7 @@ mod tests {
         computer.desktop.apply(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap();
         computer.desktop.settled();
         assert!(computer.names().is_empty());
-        computer.closed_door();
-        assert!(refused(door));
+        computer.closed_door(door);
         assert!(computer.desktop.link_live(), "the door cut the connection under way");
     }
 
@@ -1370,9 +1371,10 @@ mod tests {
         thread::sleep(MOVED_IN_TESTS);
         assert_eq!(computer.door(), None);
         lan.move_to(Some(LOOPBACK));
-        assert_eq!(computer.opened_door().port(), door.port());
+        let reopened = computer.opened_door();
+        assert_eq!(reopened.port(), door.port());
         lan.move_to(None);
-        computer.closed_door();
+        computer.closed_door(reopened);
     }
 
     #[test]

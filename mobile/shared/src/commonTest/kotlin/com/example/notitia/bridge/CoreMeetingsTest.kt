@@ -2,7 +2,9 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.TranscriptLine
+import com.example.notitia.meeting.UnreadConflicts
 import com.example.notitia.meeting.meeting
 import com.example.notitia.ui.search.runNow
 import kotlin.test.Test
@@ -68,6 +70,32 @@ class CoreMeetingsTest {
             core.applied,
         )
         assertEquals(emptyList(), kept.meetings.value)
+    }
+
+    // The conflicts are told by meeting, and those of the settings or the devices, which name none, are not: ✕ sends
+    // back the ones shown, so that one noted since stays to be read.
+    @Test
+    fun theConflictsOfEachMeetingAreShownAndTheOnesReadAreSentBack() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(UnreadConflicts.None, kept.conflicts.value)
+        core.tell(
+            CoreEvent.Conflicts(
+                "phone-2",
+                listOf(
+                    Conflict("recorded-1", "title", "computer-1", "phone-2", field = "title"),
+                    Conflict(null, "keepAudio", "computer-1", "phone-2", field = "keepAudio"),
+                    Conflict("recorded-1", "actions/0/done", "phone-2", "computer-1", field = "done", action = "0"),
+                ),
+            ),
+        )
+        val title = MeetingConflict("title", "title", null, "computer-1", "phone-2")
+        val done = MeetingConflict("actions/0/done", "done", "0", "phone-2", "computer-1")
+        assertEquals(UnreadConflicts("phone-2", mapOf("recorded-1" to listOf(title, done))), kept.conflicts.value)
+        assertTrue("recorded-1" in kept.conflicts.value)
+        assertTrue("recorded-2" !in kept.conflicts.value)
+        kept.dismissConflicts("recorded-1", listOf(title))
+        assertEquals(listOf<CoreRequest>(DismissConflicts("recorded-1", listOf(Shown("title", "computer-1", "phone-2")))), core.applied)
     }
 
     @Test

@@ -6,9 +6,11 @@ import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.Recording
+import com.example.notitia.meeting.UnreadConflicts
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +30,7 @@ class MeetingsViewModel(
     val abilities: StateFlow<Abilities> = kept.abilities
     val board: StateFlow<ActionBoard?> = kept.board
     val lingering: StateFlow<Set<ActionId>> = kept.lingering
+    val conflicts: StateFlow<UnreadConflicts> = kept.conflicts
 
     // Seen as the meetings change, from the first list on, whichever screen shows them.
     val pace: StateFlow<TranscriptionPace> = kept.meetings
@@ -56,6 +59,8 @@ class MeetingsViewModel(
     fun delete(ids: Set<String>) = kept.delete(ids)
 
     fun rewrite(id: String) = kept.rewrite(id)
+
+    fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = kept.dismissConflicts(meeting, shown)
 
     fun startRecording() = recorder.start()
 

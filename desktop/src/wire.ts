@@ -143,6 +143,17 @@ export interface Conflict {
   lost: string;
 }
 
+// A conflict as the core tells the apps it, the name of the value read for them: field is the value's own name
+// ("title", "done"...), action the action it is of, when it is one's.
+export interface Unread extends Conflict {
+  meeting: string;
+  field: string;
+  action?: string;
+}
+
+// A conflict shown to the user, named as the core told it.
+export type Shown = Pick<Conflict, "what" | "kept" | "lost">;
+
 // How a connection ended (core/tests/fixtures/bridge/connection.json). `pairing` marks the end of a QR scanned, apart
 // from the synchronisations of the devices already linked, which reach this computer at any time.
 export type ConnectionEnd = (
@@ -163,7 +174,7 @@ export type CoreEvent =
   | { type: "devices"; devices: LinkedDevice[] }
   // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
   // computer, as kept and lost name it.
-  | { type: "conflicts"; device: string; conflicts: Array<Conflict & { meeting: string }> }
+  | { type: "conflicts"; device: string; conflicts: Unread[] }
   // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
   | { type: "connection"; end: ConnectionEnd };
 
@@ -180,8 +191,9 @@ export type Change =
   | { type: "rewrite"; meeting: string }
   // For good, on every linked device after the next synchronisation.
   | { type: "forgetDevice"; key: string }
-  // The user read the conflicts of a meeting: on this computer only.
-  | { type: "dismissConflicts"; meeting: string };
+  // The user read the conflicts of a meeting, on this computer only: the ones shown, so that one noted since stays
+  // unread, or all of them when none is named.
+  | { type: "dismissConflicts"; meeting: string; conflicts?: Shown[] };
 
 // What the settings show of the installation.
 export interface Info {

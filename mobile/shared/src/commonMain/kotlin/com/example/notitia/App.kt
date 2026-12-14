@@ -100,6 +100,7 @@ fun App(
     val pace by meetingsModel.pace.collectAsStateWithLifecycle()
     val board by meetingsModel.board.collectAsStateWithLifecycle()
     val lingering by meetingsModel.lingering.collectAsStateWithLifecycle()
+    val conflicts by meetingsModel.conflicts.collectAsStateWithLifecycle()
     // The board of the actions follows the day, wherever the screens are: the list of meetings reads what is late in it.
     val today = rememberToday()
     LaunchedEffect(today) { meetingsModel.showBoard(today) }
@@ -120,7 +121,8 @@ fun App(
         LaunchedEffect(Unit) { onLoaded() }
 
         @Composable
-        fun Meeting.item() = listItem(status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)))
+        fun Meeting.item() =
+            listItem(status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)), toCheck = id in conflicts)
         val meetings = stored.map { it.item() }
         var actionsView by rememberSaveable { mutableStateOf(ActionsView.ByDue) }
         val snackbars = remember { SnackbarHostState() }
@@ -230,6 +232,10 @@ fun App(
                                 backLabel = stringResource(tab.title),
                                 backDescription = stringResource(tab.backDescription),
                                 onBack = { openedMeetingId = null },
+                                conflicts = conflicts[openedMeeting.first.id],
+                                thisDevice = conflicts.device,
+                                devices = notitia.deviceLinks.devices,
+                                onDismissConflicts = { meetingsModel.dismissConflicts(openedMeeting.first.id, it) },
                                 modifier = screenModifier,
                             )
                         } else if (settingsOpen) {

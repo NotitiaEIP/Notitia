@@ -2,6 +2,7 @@ package com.example.notitia.bridge
 
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.LinkedDevice
+import com.example.notitia.meeting.SyncProblem
 import com.example.notitia.meeting.meeting
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,13 +24,16 @@ private const val TABLET = "tablet-key"
 private const val HOME = "192.168.1.20:4242"
 private const val MOVED = "192.168.1.30:4242"
 private const val STRANGER = "192.168.1.40:4242"
+private val REFUSALS = setOf("newer", "older", "forgotten", "unknown", "locked")
 
 private fun address(vararg numbers: Int) = ByteArray(4) { numbers[it].toByte() }
 
 private val wifi = listOf(Subnet(address(192, 168, 1, 7), 24))
 private val carrier = listOf(Subnet(address(10, 64, 3, 9), 8))
 
-private fun device(key: String, address: String? = null) = LinkedDevice(key, "$key-id", key, address = address)
+// synced: this phone synced with it before, so its silence can be said.
+private fun device(key: String, address: String? = null, synced: Boolean = false) =
+    LinkedDevice(key, "$key-id", key, syncedAt = fakeStart.takeIf { synced }, address = address)
 
 // A clock the test moves, and the waits it ends as it goes.
 private class FakeTime {
@@ -55,8 +59,8 @@ private class FakeTime {
     }
 }
 
-// The Wi-Fi: what answers at each address. A door says the key of the device behind it, or "newer" for an app that
-// refuses this one by its header.
+// The Wi-Fi: what answers at each address. A door says the key of the device behind it, or why it refuses this one:
+// "newer" or "older" by its header, "forgotten", "unknown" or "locked" once the keys are proved.
 private class Network(doors: Map<String, String>) : LinkDialer {
     val doors = doors.toMutableMap()
     val dialed = mutableListOf<String>()
@@ -116,7 +120,7 @@ private class SyncingCore(private var devices: List<LinkedDevice>) : FakeCore(me
                 onReceived(key)
                 turn(end = """{"type":"synced","peer":"$key","documents":${documents(key)},"audios":0}""")
             }
-            "newer" -> turn(end = """{"type":"refused","why":"newer"}""")
+            in REFUSALS -> turn(end = """{"type":"refused","why":"$door"}""")
             else -> turn(end = """{"type":"cut","opened":false}""")
         }
 
@@ -454,6 +458,93 @@ class CoreSyncsTest {
         syncs.network.onConnect = {}
         syncs.advance(1.minutes)
         assertEquals(1, syncs.newSyncs())
+    }
+
+    // The search finds a computer that moved a few seconds after the opening's synchronisation missed it: one missed
+    // synchronisation says nothing, two do. Never of a device this phone never synced with, which may never listen.
+    @Test
+    fun aDeviceIsSaidUnreachableAfterTwoSynchronisationsMissedItAndNoLongerOnceItAnswers() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true), device(TABLET, MOVED)), emptyMap())
+        syncs.open()
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+        syncs.advance(1.minutes)
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value)
+        syncs.network.doors[HOME] = COMPUTER
+        syncs.advance(1.minutes)
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // Another Wi-Fi, maybe: what was missed before says nothing of it, and the count starts again.
+    @Test
+    fun theSilenceIsForgottenOnReturnToTheForeground() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap())
+        syncs.open()
+        syncs.advance(1.minutes)
+        syncs.close()
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value, "kept while away")
+        syncs.open()
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // On the carrier's network, its last address is not tried, and nothing announces it: missed all the same.
+    @Test
+    fun aDeviceWithNoAddressToTryIsMissed() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(HOME to COMPUTER))
+        syncs.network.networks = carrier
+        syncs.open()
+        syncs.advance(1.minutes)
+        assertEquals(emptyList(), syncs.dialed)
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value)
+    }
+
+    @Test
+    fun aRefusalOfTheDeviceIsSaidAtOnce() {
+        for ((door, problem) in listOf(
+            "forgotten" to SyncProblem.Removed,
+            "unknown" to SyncProblem.NotRecognised,
+            "locked" to SyncProblem.Locked,
+            "newer" to SyncProblem.ThisAppOutdated,
+            "older" to SyncProblem.OtherAppOutdated,
+        )) {
+            val syncs = Syncs(listOf(device(COMPUTER, HOME)), mapOf(HOME to door))
+            syncs.open()
+            assertEquals(mapOf(COMPUTER to problem), syncs.syncs.problems.value, door)
+        }
+    }
+
+    // A computer that removed its last device closes its door: its silence then does not hide what it said, nor does
+    // a return to the foreground. Its next answer does.
+    @Test
+    fun aRefusalStaysThroughTheSilenceThatFollowsItUntilTheDeviceAnswers() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(HOME to "forgotten"))
+        syncs.open()
+        syncs.network.doors.remove(HOME)
+        syncs.advance(2.minutes)
+        syncs.close()
+        syncs.open()
+        assertEquals(mapOf(COMPUTER to SyncProblem.Removed), syncs.syncs.problems.value)
+        syncs.network.doors[HOME] = COMPUTER
+        syncs.advance(1.minutes)
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // An announced door has no name: an app of another version behind one, in an office, is no linked device's.
+    @Test
+    fun anAppOfAnotherVersionIsTheDevicesOnlyAtItsOwnAddress() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME)), mapOf(STRANGER to "newer"))
+        syncs.open()
+        syncs.announce(Announcement("door-x", STRANGER))
+        assertEquals(1, syncs.newSyncs(STRANGER))
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    @Test
+    fun withTheLocalNetworkRefusedNoDeviceIsSaidUnreachable() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap())
+        syncs.network.permitted = false
+        syncs.open()
+        syncs.advance(3.minutes)
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
     }
 
     @Test

@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import com.example.notitia.meeting.LinkProblem
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Linking
+import com.example.notitia.meeting.SyncProblem
 import com.example.notitia.ui.components.Destruction
 import com.example.notitia.ui.components.DestructiveConfirmation
 import com.example.notitia.ui.components.NotitiaButton
@@ -53,6 +54,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import notitia.shared.generated.resources.Res
+import notitia.shared.generated.resources.devices_problem_unreachable
+import notitia.shared.generated.resources.devices_problem_this_app_outdated
+import notitia.shared.generated.resources.devices_problem_other_app_outdated
+import notitia.shared.generated.resources.devices_problem_removed
+import notitia.shared.generated.resources.devices_problem_not_recognised
+import notitia.shared.generated.resources.devices_problem_locked
+import notitia.shared.generated.resources.sync_problem
 import notitia.shared.generated.resources.check_circle
 import notitia.shared.generated.resources.devices_back_description
 import notitia.shared.generated.resources.devices_forget
@@ -106,7 +114,7 @@ import org.jetbrains.compose.resources.stringResource
 // As « Mes appareils » on the computer: the devices linked, each with its last sync and removed after a question, and a
 // computer linked by the QR it shows. Where a linking stands shows on top, until the page is left. The camera and the
 // local network are asked for when the user touches « Relier un ordinateur », never before: onScan opens the camera
-// once allowed. syncing: the key of the device a synchronisation is carried with.
+// once allowed. syncing: the key of the device a synchronisation is carried with, problems what keeps each from syncing.
 @Composable
 fun DevicesScreen(
     devices: List<LinkedDevice>,
@@ -117,6 +125,7 @@ fun DevicesScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     syncing: String? = null,
+    problems: Map<String, SyncProblem> = emptyMap(),
 ) {
     val spacing = NotitiaTheme.spacing
     val access = rememberLinkAccess()
@@ -155,6 +164,24 @@ fun DevicesScreen(
                     modifier = Modifier.onGloballyPositioned { rows[device.key] = it.boundsInWindow() },
                 ) {
                     ForgetButton(device.name) { asked = device to rows[device.key] }
+                }
+            }
+        }
+        // Under the group, as iOS says what keeps a setting from working. The local network refused is said below, and
+        // the syncs try nothing meanwhile: no device is then said in trouble.
+        if (network.granted) {
+            devices.forEach { device ->
+                problems[device.key]?.let { problem ->
+                    SettingsNote(
+                        icon = Res.drawable.sync_problem,
+                        text = stringResource(problem.text, device.name),
+                        tint = NotitiaTheme.colors.amber,
+                        style = NotitiaTheme.typography.body,
+                        color = NotitiaTheme.colors.text,
+                        modifier = Modifier
+                            .padding(top = spacing.m)
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
         }
@@ -226,6 +253,16 @@ fun DevicesScreen(
         onDismiss = { asked = null },
     )
 }
+
+private val SyncProblem.text: StringResource
+    get() = when (this) {
+        SyncProblem.Unreachable -> Res.string.devices_problem_unreachable
+        SyncProblem.ThisAppOutdated -> Res.string.devices_problem_this_app_outdated
+        SyncProblem.OtherAppOutdated -> Res.string.devices_problem_other_app_outdated
+        SyncProblem.Removed -> Res.string.devices_problem_removed
+        SyncProblem.NotRecognised -> Res.string.devices_problem_not_recognised
+        SyncProblem.Locked -> Res.string.devices_problem_locked
+    }
 
 // Red, the colour of what goes, as a word rather than a bin: the row says what is removed.
 @Composable
@@ -391,6 +428,7 @@ private fun DevicesScreenPreview() = NotitiaTheme {
         onForget = {},
         onBack = {},
         modifier = Modifier.background(NotitiaTheme.colors.background),
+        problems = mapOf("preview" to SyncProblem.Unreachable),
     )
 }
 

@@ -2,6 +2,7 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.RecorderState
+import com.example.notitia.meeting.SyncProblem
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -59,11 +60,14 @@ internal class CoreSyncs(
         data object Due : Input
 
         data class Ended(val pass: Pass) : Input
+
+        data class Listed(val devices: List<LinkedDevice>) : Input
     }
 
     private val inputs = Channel<Input>(Channel.UNLIMITED)
     private val plan = SyncPlan()
     private val carrying = MutableStateFlow<String?>(null)
+    private val troubled = MutableStateFlow(emptyMap<String, SyncProblem>())
 
     // Each live announcement, read by every synchronisation as it goes.
     private val announced = MutableStateFlow(emptySet<Announcement>())
@@ -73,6 +77,7 @@ internal class CoreSyncs(
     private val foundMeanwhile = mutableSetOf<Announcement>()
     private var lastAnswered = emptySet<String>()
     private val refused = mutableMapOf<Refusal, Duration>()
+    private val troubles = SyncTroubles()
     private var running = false
     private var accounted = 0L
     private var timer: Job? = null
@@ -80,6 +85,10 @@ internal class CoreSyncs(
 
     // The key of the device a connection is carried with, while it is.
     val syncing: StateFlow<String?> = carrying.asStateFlow()
+
+    // Published once each synchronisation ended, as the devices change, and at each return to the foreground, which
+    // forgets the silence.
+    val problems: StateFlow<Map<String, SyncProblem>> = troubled.asStateFlow()
 
     init {
         scope.launch {
@@ -94,6 +103,7 @@ internal class CoreSyncs(
     private fun follow() {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { foreground.collect { inputs.send(Input.Foreground(it)) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { session.changes.collect { inputs.send(Input.Changes(it)) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { session.linkedDevices.collect { inputs.send(Input.Listed(it)) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var was: RecorderState = session.recorder.value
             session.recorderChanges.collect { now ->
@@ -128,6 +138,8 @@ internal class CoreSyncs(
         val now = clock()
         val run = when (input) {
             is Input.Foreground -> if (input.now) {
+                troubles.opened()
+                troubled.value = troubles.now
                 plan.opened(now)
             } else {
                 plan.closed()
@@ -148,6 +160,11 @@ internal class CoreSyncs(
                 plan.due(now)
             }
             is Input.Ended -> end(input.pass, now)
+            is Input.Listed -> {
+                troubles.listed(input.devices)
+                troubled.value = troubles.now
+                null
+            }
         }
         run?.let { start(now) }
         rearm()
@@ -176,6 +193,8 @@ internal class CoreSyncs(
         val news = pass.documents > 0 || count > accounted
         accounted = count
         pass.refused.forEach { refused[it] = now }
+        troubles.heard(pass.heard, session.linkedDevices.value)
+        troubled.value = troubles.now
         lastAnswered = pass.answered.toSet()
         val missed = foundMeanwhile.any { it.address !in lastAnswered }
         foundMeanwhile.clear()
@@ -225,8 +244,9 @@ internal class CoreSyncs(
                 if (!foreground.value) return
                 val tried = attempt(device, address) ?: return
                 pass.tried(device, address, tried, announced.value)
-                if (tried != Attempt.Elsewhere && tried != Attempt.Silent) break
+                if (tried !is Attempt.Elsewhere && tried != Attempt.Silent) break
             }
+            pass.concluded(device)
         }
     }
 
@@ -245,12 +265,24 @@ internal class CoreSyncs(
                 Attempt.Synced(end.documents)
             }
             // Before the keys are proved, the answer says this door is not this device's: another may be behind it.
-            is ConnectionEnd.Cut if !end.opened -> Attempt.Elsewhere
+            is ConnectionEnd.Cut if !end.opened -> Attempt.Elsewhere()
             is ConnectionEnd.Refused if end.why == ConnectionEnd.Why.Newer || end.why == ConnectionEnd.Why.Older ->
-                Attempt.Elsewhere
-            else -> Attempt.Ended
+                Attempt.Elsewhere(end.why.problem())
+            is ConnectionEnd.Refused -> Attempt.Ended(end.why.problem())
+            // Cut once open, or an end this app cannot read: the device answered.
+            is ConnectionEnd.Cut, null -> Attempt.Ended()
         }
     }
+}
+
+// Expired is a pairing's, and broken ours: neither is the user's to act on.
+private fun ConnectionEnd.Why.problem(): SyncProblem? = when (this) {
+    ConnectionEnd.Why.Newer -> SyncProblem.ThisAppOutdated
+    ConnectionEnd.Why.Older -> SyncProblem.OtherAppOutdated
+    ConnectionEnd.Why.Forgotten -> SyncProblem.Removed
+    ConnectionEnd.Why.Unknown -> SyncProblem.NotRecognised
+    ConnectionEnd.Why.Locked -> SyncProblem.Locked
+    ConnectionEnd.Why.Expired, ConnectionEnd.Why.Broken -> null
 }
 
 // How a try at an address ended.
@@ -258,13 +290,15 @@ internal sealed interface Attempt {
     // Nothing answered in time.
     data object Silent : Attempt
 
-    // Something answered that is not this device, or not one this app can talk to.
-    data object Elsewhere : Attempt
+    // Something answered that is not this device, or not one this app can talk to: outdated says which app is the
+    // older, when it is that.
+    data class Elsewhere(val outdated: SyncProblem? = null) : Attempt
 
     data class Synced(val documents: Int) : Attempt
 
-    // The device answered, and the connection ended otherwise: refused, or cut once open.
-    data object Ended : Attempt
+    // The device answered, and the connection ended otherwise: refused, or cut once open. problem is null when the
+    // user has nothing to do.
+    data class Ended(val problem: SyncProblem? = null) : Attempt
 }
 
 // An announcement that would not take a key, remembered so that it is not knocked on again with it every minute.
@@ -286,6 +320,12 @@ internal class Pass(private val remembered: Set<Refusal>) {
     // Learnt on the way, for the next synchronisations.
     val refused = mutableSetOf<Refusal>()
 
+    // What each device said, by its key: nothing for one this synchronisation stopped before.
+    private val said = mutableMapOf<String, Heard>()
+
+    val heard: Map<String, Heard>
+        get() = said
+
     fun candidates(device: LinkedDevice, announced: Set<Announcement>, subnets: List<Subnet>): List<String> {
         val hidden = (remembered + refused).filter { it.key == device.key }.map { it.announcement }.toSet()
         val taken = silent + answeredBy.filterValues { it != device.key }.keys
@@ -295,13 +335,26 @@ internal class Pass(private val remembered: Set<Refusal>) {
     fun tried(device: LinkedDevice, address: String, attempt: Attempt, announced: Set<Announcement>) {
         when (attempt) {
             Attempt.Silent -> silent += address
-            Attempt.Elsewhere -> refused += announced.filter { it.address == address }.map { Refusal(it, device.key) }
+            is Attempt.Elsewhere -> {
+                refused += announced.filter { it.address == address }.map { Refusal(it, device.key) }
+                // An announced door has no name: an app of another version is this device's only at its own address.
+                if (attempt.outdated != null && address == device.address) said[device.key] = Heard.Refused(attempt.outdated)
+            }
             is Attempt.Synced -> {
                 answeredBy[address] = device.key
                 documents += attempt.documents
+                said[device.key] = Heard.Answered
             }
-            Attempt.Ended -> answeredBy[address] = device.key
+            is Attempt.Ended -> {
+                answeredBy[address] = device.key
+                said[device.key] = attempt.problem?.let(Heard::Refused) ?: Heard.Answered
+            }
         }
+    }
+
+    // Every address of the device was tried, or there was none.
+    fun concluded(device: LinkedDevice) {
+        said.getOrPut(device.key) { Heard.Nothing }
     }
 }
 

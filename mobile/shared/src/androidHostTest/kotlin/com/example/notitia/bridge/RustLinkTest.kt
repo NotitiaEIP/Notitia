@@ -3,6 +3,7 @@ package com.example.notitia.bridge
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Linking
+import com.example.notitia.meeting.SyncProblem
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -221,6 +222,36 @@ class RustLinkTest {
         running.join(30_000)
         assertTrue(!running.isAlive, "the connection waits for the changes")
         assertTrue(ends.get().all { it is ConnectionEnd.Synced }, "${ends.get()}")
+    }
+
+    // Removed by the computer, the phone hears it at its next synchronisation and says so, rather than a silence that
+    // lasts: a new QR is the way back.
+    @Test
+    fun aPhoneTheComputerRemovedSaysSoAtItsNextSynchronisation() {
+        val computer = device("computer")
+        val session = CoreSession(RustCore(), File(folder, "phone").path, key = { ByteArray(KEY_BYTES) { 9 } })
+        val dialer = Loopback()
+        val foreground = MutableStateFlow(false)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val links = CoreDeviceLinks(session, dialer, scope, syncs = CoreSyncs(session, dialer, { MutableStateFlow(emptySet()) }, foreground, scope))
+            Door(computer.core).use { door ->
+                runBlocking { assertTrue(links.link(assertNotNull(computer.core.invite("Ordinateur", door.address)))) }
+                eventually("linked") { links.linking.value is Linking.Linked && computer.devices.get().isNotEmpty() }
+                eventually("the address of the QR is kept") { session.linkedDevices.value.singleOrNull()?.address == door.address }
+                computer.forget(computer.devices.get().single().key)
+                foreground.value = true
+                val key = session.linkedDevices.value.single().key
+                eventually("said removed") { links.problems.value == mapOf(key to SyncProblem.Removed) }
+                // Its QR scanned again: the note goes once the linking is read, the page left.
+                runBlocking { assertTrue(links.link(assertNotNull(computer.core.invite("Ordinateur", door.address)))) }
+                eventually("linked again") { links.linking.value is Linking.Linked }
+                links.dismiss()
+                eventually("no longer said removed") { links.problems.value.isEmpty() }
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 
     // The app of the phone as it runs, its session, its syncs and its devices over the real core: linked by the QR, then

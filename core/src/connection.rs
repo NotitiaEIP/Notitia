@@ -449,8 +449,9 @@ mod tests {
             (what(from_phone), what(from_computer)),
             (vec!["title".to_owned()], vec!["keepAudio".into(), "title".into()])
         );
-        let title =
-            serde_json::json!([{"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1"}]);
+        let title = serde_json::json!([
+            {"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1", "field": "title"}
+        ]);
         assert_eq!(noted(&phone), serde_json::json!({"type": "conflicts", "device": "device-1", "conflicts": title}));
         assert_eq!(
             noted(&computer),

@@ -168,10 +168,16 @@ class BridgeContractTest {
     @Test
     fun theConflictsAreToldAndDismissedAsTheCoreReadsAndWritesThem() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("conflicts.json").readText()).jsonObject
-        assertEquals(fixture.getValue("dismiss"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), DismissConflicts("recorded-1")))
+        val asked = { request: CoreRequest -> CoreJson.encodeToJsonElement(CoreRequest.serializer(), request) }
+        assertEquals(fixture.getValue("dismiss"), asked(DismissConflicts("recorded-1")))
+        val shown = DismissConflicts("recorded-1", listOf(Shown("actions/0/done", "computer-1", "phone-2")))
+        assertEquals(fixture.getValue("dismissShown"), asked(shown))
         val told = CoreEvent.Conflicts(
             "phone-2",
-            listOf(Conflict("recorded-1", "title", "phone-2", "computer-1"), Conflict("recorded-1", "actions/0/done", "computer-1", "phone-2")),
+            listOf(
+                Conflict("recorded-1", "title", "phone-2", "computer-1", field = "title"),
+                Conflict("recorded-1", "actions/0/done", "computer-1", "phone-2", field = "done", action = "0"),
+            ),
         )
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
         assertEquals(CoreEvent.Conflicts("phone-2", emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))

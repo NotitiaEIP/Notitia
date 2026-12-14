@@ -4,8 +4,10 @@ import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.TranscriptLine
+import com.example.notitia.meeting.UnreadConflicts
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.LocalDate
 
@@ -17,6 +19,7 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override val abilities: StateFlow<Abilities> = session.abilities
     override val board: StateFlow<ActionBoard?> = session.board
     override val lingering: StateFlow<Set<ActionId>> = session.lingering
+    override val conflicts: StateFlow<UnreadConflicts> = session.conflicts
 
     override fun showBoard(today: LocalDate) = session.showBoard(today)
 
@@ -39,6 +42,9 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override fun setDue(id: ActionId, due: LocalDate?) = edit(id.meetingId, MeetingEdit.SetDue(id.actionId, due))
 
     override fun setReminder(id: ActionId, on: Boolean) = edit(id.meetingId, MeetingEdit.SetReminder(id.actionId, on))
+
+    override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) =
+        session.send(DismissConflicts(meeting, shown.map { Shown(it.what, it.kept, it.lost) }))
 
     private fun edit(meeting: String, edit: MeetingEdit) = session.send(Change.Edit(meeting, edit))
 }

@@ -23,6 +23,9 @@ interface Meetings {
     // Ticked on the board and not let go yet: they keep their place, so no card moves under the finger.
     val lingering: StateFlow<Set<ActionId>>
 
+    // The values of meetings this device and another both wrote, one version kept, until the user has read them.
+    val conflicts: StateFlow<UnreadConflicts>
+
     // The day of the screens: the board follows it, and each change of the actions.
     fun showBoard(today: LocalDate)
 
@@ -48,15 +51,23 @@ interface Meetings {
     fun setDue(id: ActionId, due: LocalDate?)
 
     fun setReminder(id: ActionId, on: Boolean)
+
+    // The user read the conflicts of a meeting that were shown, on this device only: one noted since stays.
+    fun dismissConflicts(meeting: String, shown: List<MeetingConflict>)
 }
 
-// For previews, which have no core: the meetings and the board they are given, which nothing changes.
-class PreviewMeetings(shown: List<Meeting>, placed: ActionBoard? = null) : Meetings {
+// For previews, which have no core: the meetings, the board and the conflicts they are given, which nothing changes.
+class PreviewMeetings(
+    shown: List<Meeting>,
+    placed: ActionBoard? = null,
+    unread: UnreadConflicts = UnreadConflicts.None,
+) : Meetings {
     override val meetings: StateFlow<List<Meeting>?> = MutableStateFlow(shown)
     override val unsaved: StateFlow<Set<String>> = MutableStateFlow(emptySet())
     override val abilities: StateFlow<Abilities> = MutableStateFlow(Abilities(hear = true, write = true))
     override val board: StateFlow<ActionBoard?> = MutableStateFlow(placed)
     override val lingering: StateFlow<Set<ActionId>> = MutableStateFlow(emptySet())
+    override val conflicts: StateFlow<UnreadConflicts> = MutableStateFlow(unread)
 
     override fun showBoard(today: LocalDate) = Unit
 
@@ -79,6 +90,8 @@ class PreviewMeetings(shown: List<Meeting>, placed: ActionBoard? = null) : Meeti
     override fun setDue(id: ActionId, due: LocalDate?) = Unit
 
     override fun setReminder(id: ActionId, on: Boolean) = Unit
+
+    override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = Unit
 }
 
 // As the core tells it in its engines event: a kind of work no engine can do waits for a model, and nothing is marked.
