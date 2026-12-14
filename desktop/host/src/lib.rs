@@ -4,6 +4,7 @@
 
 mod desktop;
 mod durable;
+mod file;
 mod floating;
 mod import;
 mod keystore;
@@ -14,4 +15,5 @@ mod resample;
 mod seal;
 
 pub use desktop::{Desktop, Info, Refusal};
+pub use file::{dropped, received};
 pub use floating::Floating;

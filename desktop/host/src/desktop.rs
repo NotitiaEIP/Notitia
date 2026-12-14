@@ -10,6 +10,7 @@ use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Ses
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::file;
 use crate::import;
 use crate::keystore::{self, NoKey, SystemVault, Vault};
 use crate::link::{self, Link, Linking, Network, SystemNetwork};
@@ -57,6 +58,8 @@ pub enum Refusal {
     Busy,
     // No local network to link a device on.
     Offline,
+    // The place the user chose for a file takes none.
+    Unwritable,
     Failed,
 }
 
@@ -70,6 +73,7 @@ impl Refusal {
             Refusal::Absent => "absent",
             Refusal::Busy => "busy",
             Refusal::Offline => "offline",
+            Refusal::Unwritable => "unwritable",
             Refusal::Failed => "failed",
         }
     }
@@ -347,6 +351,18 @@ impl Desktop {
         self.link.stop();
     }
 
+    // A meeting sent to another device as a file, saved where the user chose (docs/adr/0020-lien-entre-appareils.md, rule
+    // 40): how it ended, and the code that opens it once written. A key and a file of the size of the audio: seconds,
+    // never on a thread that serves the window.
+    pub fn send_file(&self, meeting: &str, path: &Path) -> Result<String, Refusal> {
+        file::send(&self.session, meeting, path)
+    }
+
+    // A file received, which the user picked or the system opened with the app, read with the code typed: how it ended.
+    pub fn open_file(&self, path: &Path, code: &str) -> Result<String, Refusal> {
+        file::open(&self.session, path, code)
+    }
+
     pub fn meeting(&self, id: &str) -> Result<String, Refusal> {
         let id = MeetingId::new(id).map_err(|_| Refusal::Invalid)?;
         self.session.meeting(&id)?.json().ok_or(Refusal::Failed)
@@ -441,11 +457,13 @@ impl Desktop {
 mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::io;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
+    use notitia::BROKEN;
     use tempfile::TempDir;
 
     use super::*;
@@ -646,6 +664,79 @@ mod tests {
         assert!(types.contains(&"listed".to_owned()), "{types:?}");
         assert!(types.contains(&"engines".to_owned()), "{types:?}");
         assert_eq!(app.desktop.info().key, "ready");
+    }
+
+    // Two computers never linked: the meeting goes from one to the other by a file saved where the user chose, which a
+    // wrong code leaves closed. A meeting as the app stores it shares the extension, and is no file sent.
+    #[test]
+    fn a_meeting_goes_to_another_computer_by_a_file_and_its_code() {
+        let from = opened_in(&Memory::default(), Arc::default(), &[(ID, WRITTEN)]);
+        let to = opened();
+        let place = TempDir::new().unwrap();
+        let path = place.path().join("Réunion Notitia.notitia");
+        let sent: Value = serde_json::from_str(&from.desktop.send_file(ID, &path).unwrap()).unwrap();
+        assert_eq!(sent["end"], json!({"type": "written", "meetings": 1, "audios": 0}));
+        let code = sent["code"].as_str().unwrap();
+        let wrong = format!("{}{}", if code.starts_with('A') { 'B' } else { 'A' }, &code[1..]);
+        let read = |path: &Path, code: &str| -> Value {
+            serde_json::from_str(&to.desktop.open_file(path, code).unwrap()).unwrap()
+        };
+        assert_eq!(read(&path, &wrong), json!({"type": "refused", "why": "code"}));
+        assert!(to.meetings().is_empty(), "a wrong code writes nothing");
+        assert_eq!(read(&path, code)["meetings"], json!([ID]));
+        assert_eq!(to.meetings().len(), 1);
+        let stored = from._folder.path().join("meetings").join(format!("{ID}.notitia"));
+        assert_eq!(read(&stored, code), json!({"type": "refused", "why": "foreign"}));
+        // A meeting that cannot leave leaves no file behind.
+        let gone = place.path().join("gone.notitia");
+        let sent: Value = serde_json::from_str(&from.desktop.send_file("recorded-9", &gone).unwrap()).unwrap();
+        assert_eq!(sent, json!({"end": {"type": "refused", "why": "absent"}}));
+        assert!(!gone.exists());
+        assert_eq!(from.desktop.send_file("../x", &gone), Err(Refusal::Invalid));
+        assert_eq!(from.desktop.send_file(ID, &place.path().join("no/such/folder.notitia")), Err(Refusal::Unwritable));
+        assert_eq!(to.desktop.open_file(&path, "K7Q2M"), Err(Refusal::Invalid));
+        assert_eq!(to.desktop.open_file(&gone, code), Err(Refusal::NotFound));
+    }
+
+    // A disk full under the last piece of a file: the turn that fails carries the end already, so the core has nothing
+    // more to say. The file ends broken, where the loop of the link once read a file it could not read, for ever.
+    #[test]
+    fn a_file_whose_last_bytes_do_not_land_ends_broken_at_once() {
+        struct Disk {
+            room: usize,
+            written: usize,
+        }
+        impl io::Write for Disk {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.written + bytes.len() > self.room {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                self.written += bytes.len();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl io::Read for Disk {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+        let app = opened_in(&Memory::default(), Arc::default(), &[(ID, WRITTEN)]);
+        let session = app.desktop.session.clone();
+        let write = move |room: usize| {
+            let code = Session::draw_code().unwrap();
+            let mut disk = Disk { room, written: 0 };
+            let end = link::carry(session.export_file(ID, &code).unwrap(), &mut disk);
+            (serde_json::from_str::<Value>(&end).unwrap(), disk.written)
+        };
+        let (end, whole) = write(usize::MAX);
+        assert_eq!(end["type"], "written");
+        let (done, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || done.send(write(whole - 1)));
+        let (end, _) = ended.recv_timeout(Duration::from_secs(60)).expect("the loop spins on a file it cannot finish");
+        assert_eq!(end, serde_json::from_str::<Value>(BROKEN).unwrap());
     }
 
     #[test]
@@ -1299,6 +1390,8 @@ mod tests {
         link(&phone, &computer);
         computer.desktop.stop_inviting();
         let door = computer.opened_door();
+        // The computer ends the link a little after the phone: the connection live below must be the stranger's.
+        eventually("the link was never over", || !computer.desktop.link_live());
         // A connection that says nothing: it lives its 30 seconds of quiet, whatever the door does.
         let _stranger = connect_to(door);
         eventually("the connection was never served", || computer.desktop.link_live());

@@ -4,7 +4,7 @@ import { Player } from "./player";
 import { type Prefs, apply, load, save } from "./prefs";
 import { type Nav, type State, Store, initial, isRecording } from "./state";
 import { t } from "./strings";
-import type { Change, Info, LinkedDevice, OrganisationChange } from "./wire";
+import type { Change, FileEnd, FileSent, Info, LinkedDevice, OrganisationChange } from "./wire";
 
 const HOUR = 3_600_000;
 
@@ -211,6 +211,34 @@ export class App {
   }
 
   // For good, here and on every linked device after the next synchronisation: a forgotten device is refused everywhere.
+  // A meeting sent to another device as a file: undefined when the user closed the dialog. Rejects with a code.
+  sendFile(meeting: string): Promise<FileSent | undefined> {
+    return this.backend.sendFile(meeting, t.file.name, t.file.saveTitle);
+  }
+
+  pickFile(): Promise<boolean> {
+    return this.backend.pickFile(t.file.pickTitle);
+  }
+
+  receiveFiles(waiting: () => void): void {
+    void this.backend.receiveFiles(waiting).catch(() => undefined);
+  }
+
+  openFile(code: string): Promise<FileEnd> {
+    return this.backend.openFile(code);
+  }
+
+  forgetFile(): void {
+    void this.backend.forgetFile().catch(() => undefined);
+  }
+
+  // A meeting a file brought, shown among all the meetings.
+  show(id: string): void {
+    this.setNav({ kind: "all" });
+    this.setSearch("");
+    this.select(id);
+  }
+
   async forgetDevice(device: LinkedDevice): Promise<void> {
     const sure = await confirmation({ title: t.devices.forgetTitle(device.name), body: t.devices.forgetBody, confirm: t.devices.forget, danger: true });
     if (sure) await this.change({ type: "forgetDevice", key: device.key });

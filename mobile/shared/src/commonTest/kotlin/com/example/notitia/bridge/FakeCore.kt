@@ -151,6 +151,13 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
 
     override fun answer(): CoreConnection? = null
 
+    // Nor sent as a file: tested in Rust, and on two real cores (RustFileTest).
+    override fun drawCode(): String? = null
+
+    override fun exportFile(meeting: String, code: String): CoreConnection? = null
+
+    override fun importFile(code: String): CoreConnection? = null
+
     // The engines lent last, run as the core would, from its own side of the bridge.
     fun run(engine: String, request: String, sound: ByteArray = ByteArray(0)): String =
         offers.last().second.run(engine, request, sound)

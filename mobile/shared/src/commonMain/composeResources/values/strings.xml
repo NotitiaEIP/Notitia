@@ -48,7 +48,7 @@
     <string name="devices_never_synced">Pas encore synchronisé</string>
     <string name="devices_network_off">Notitia n’a plus accès aux appareils à proximité&#160;: vos appareils ne se synchronisent plus.</string>
     <string name="devices_network_allow">Autoriser</string>
-    <string name="devices_problem_unreachable">«&#160;%1$s&#160;» ne répond pas. Il doit être allumé, avec Notitia ouvert, sur le même Wi-Fi que ce téléphone. Certains Wi-Fi, d’invités ou d’entreprise, empêchent les appareils de se parler.</string>
+    <string name="devices_problem_unreachable">«&#160;%1$s&#160;» ne répond pas. Il doit être allumé, avec Notitia ouvert, sur le même Wi-Fi que ce téléphone. Certains Wi-Fi, d’invités ou d’entreprise, empêchent les appareils de se parler. Vous pouvez aussi lui envoyer une réunion par fichier&#160;: ouvrez-la, puis «&#160;Envoyer vers un appareil&#160;».</string>
     <string name="devices_problem_this_app_outdated">«&#160;%1$s&#160;» a une version plus récente de Notitia&#160;: mettez à jour l’app de ce téléphone pour reprendre la synchronisation.</string>
     <string name="devices_problem_other_app_outdated">«&#160;%1$s&#160;» a une version plus ancienne de Notitia&#160;: mettez-la à jour pour reprendre la synchronisation.</string>
     <string name="devices_problem_removed">«&#160;%1$s&#160;» a retiré ce téléphone. Affichez son QR code et scannez-le pour les relier de nouveau.</string>
@@ -205,6 +205,33 @@
     <string name="minutes_no_summary">Rien à résumer.</string>
     <string name="action_no_owner">Sans responsable</string>
     <string name="minutes_share">Partager le compte rendu</string>
+    <!-- A meeting sent to another device as a file, and a file received (US-101). The name of the file shows in clear in
+         the app it goes through: never the meeting's title nor its date. -->
+    <string name="meeting_send">Envoyer vers un appareil</string>
+    <string name="meeting_file_name">Réunion Notitia.notitia</string>
+    <string name="send_file_detail">Le fichier contient la réunion et son audio. Pour l’ouvrir, il faudra ce code&#160;: donnez-le à part, de vive voix ou par message.</string>
+    <string name="send_file_detail_no_audio">Le fichier contient la réunion, sans son audio, déjà effacé. Pour l’ouvrir, il faudra ce code&#160;: donnez-le à part, de vive voix ou par message.</string>
+    <string name="send_file_preparing">Préparation du fichier…</string>
+    <string name="send_file_code_description">Code&#160;: %1$s</string>
+    <string name="send_file_copy">Copier</string>
+    <string name="send_file_copied">Copié</string>
+    <string name="send_file_unfinished">La transcription ou le compte rendu ne sont pas finis&#160;: le fichier part avec ce qui est déjà écrit.</string>
+    <string name="send_file_share">Envoyer le fichier</string>
+    <string name="send_file_unavailable">Cette réunion ne peut pas partir pour l’instant.</string>
+    <string name="send_file_failed">Le fichier n’a pas pu être préparé. Réessayez.</string>
+    <string name="send_file_retry">Réessayer</string>
+    <string name="open_file_title">Ouvrir une réunion reçue</string>
+    <string name="open_file_detail">Tapez le code que vous a donné la personne qui vous l’a envoyée.</string>
+    <string name="open_file_code">Code</string>
+    <string name="open_file_open">Ouvrir la réunion</string>
+    <string name="open_file_opening">Ouverture de la réunion…</string>
+    <string name="open_file_wrong_code">Ce code n’ouvre pas ce fichier. Vérifiez-le avec la personne qui vous l’a envoyé.</string>
+    <string name="open_file_not_a_meeting">Ce fichier n’est pas une réunion envoyée par Notitia.</string>
+    <string name="open_file_outdated">Ce fichier vient d’une version plus récente de Notitia. Mettez l’app à jour pour l’ouvrir.</string>
+    <string name="open_file_damaged">Ce fichier est abîmé ou incomplet. Demandez qu’on vous le renvoie.</string>
+    <string name="open_file_failed">La réunion n’a pas pu être ouverte. Réessayez.</string>
+    <string name="open_file_deleted">Cette réunion a été supprimée sur cet appareil.</string>
+    <string name="open_file_unreadable">Ce fichier n’a pas pu être lu.</string>
     <string name="minutes_share_date">%1$s&#160;%2$s %3$s</string>
     <string name="minutes_share_line">– %1$s</string>
     <string name="minutes_share_action_owner">– %1$s (%2$s)</string>

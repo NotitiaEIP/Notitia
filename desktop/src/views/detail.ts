@@ -8,6 +8,7 @@ import { type Owed, isRecording, owedMinutes, speechStatus, titleOf } from "../s
 import { t } from "../strings";
 import type { Edit, Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
+import { sendMeeting } from "./meetingFile";
 import { openSettings } from "./settings";
 
 // One colour per voice in a meeting, next to the name (the colour carries a meaning, never decoration).
@@ -316,6 +317,9 @@ export function detailPane(app: App): HTMLElement {
           icon("pencil", 15),
           retyping ? t.edit.finish : t.edit.edit,
         ),
+      !trashed &&
+        !live &&
+        h("button", { class: "icon-button", type: "button", "aria-label": t.file.send, title: t.file.send, onclick: () => sendMeeting(app, meeting) }, icon("share", 18)),
       !trashed &&
         h(
           "button",

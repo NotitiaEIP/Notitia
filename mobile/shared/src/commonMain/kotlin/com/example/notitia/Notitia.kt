@@ -4,19 +4,23 @@ import com.example.notitia.ai.Engine
 import com.example.notitia.ai.OfferedModel
 import com.example.notitia.bridge.CoreAudioKeeping
 import com.example.notitia.bridge.CoreDeviceLinks
+import com.example.notitia.bridge.CoreFiles
 import com.example.notitia.bridge.CoreMeetings
 import com.example.notitia.bridge.CoreRecording
 import com.example.notitia.bridge.CoreSession
 import com.example.notitia.bridge.CoreSyncs
 import com.example.notitia.bridge.ExitCause
+import com.example.notitia.bridge.FileShelf
 import com.example.notitia.bridge.LinkDialer
 import com.example.notitia.bridge.LinkFinder
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.AudioKeeping
 import com.example.notitia.meeting.DeviceLinks
+import com.example.notitia.meeting.MeetingFiles
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.PreviewAudioKeeping
 import com.example.notitia.meeting.PreviewDeviceLinks
+import com.example.notitia.meeting.PreviewMeetingFiles
 import com.example.notitia.meeting.PreviewMeetings
 import com.example.notitia.meeting.PreviewRecording
 import com.example.notitia.meeting.Recording
@@ -44,8 +48,10 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import notitia.shared.generated.resources.Res
+import notitia.shared.generated.resources.meeting_file_name
 import notitia.shared.generated.resources.reminder_message
 import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 
 // Built once per process, by the platform: screens come and go, the meetings and what works on them stay. microphone
 // is null on a platform that cannot record yet, core in a preview.
@@ -68,6 +74,8 @@ class Notitia(
     linkDialer: LinkDialer? = null,
     linkFinder: LinkFinder = LinkFinder { flowOf(emptySet()) },
     foreground: StateFlow<Boolean> = MutableStateFlow(false),
+    // Where this device keeps the files of meetings it sends and receives: null where it cannot share one yet.
+    fileShelf: FileShelf? = null,
     val answerEngine: AnswerEngine = SampleAnswerEngine,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
     val clock: Clock = Clock.System,
@@ -96,6 +104,11 @@ class Notitia(
         val syncs = linkDialer?.let { CoreSyncs(session, it, linkFinder, foreground, scope) }
         CoreDeviceLinks(session, linkDialer, scope, syncs = syncs)
     } ?: PreviewDeviceLinks()
+
+    // A meeting sent to another device as a file, and a file received.
+    val meetingFiles: MeetingFiles = session?.let {
+        CoreFiles(it, fileShelf, name = { getString(Res.string.meeting_file_name) }, scope = scope)
+    } ?: PreviewMeetingFiles
 
     // The reminders follow the meetings: ticking, moving or removing an action moves its notification too. A new line
     // of a transcription changes no reminder, so it schedules nothing.

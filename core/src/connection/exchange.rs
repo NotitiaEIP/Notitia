@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use super::Over;
+use super::file::{FileEnd, Imported};
 use super::message::{MOST_DOCUMENT_BYTES, Message, Opened, Outgoing};
 use crate::audio::FRAMES_PER_SECOND;
 use crate::audio::opus::{PACKET_BYTES, Packet};
@@ -27,6 +29,9 @@ use crate::session::Session;
 //
 // Each side asks for what it lacks, by its own rules, and serves what it reads from its disk when it serves: R serves
 // after it merged what O sent.
+//
+// A file is the same exchange one way (rule 40): the device that writes it offers its meetings and serves all of them,
+// as if asked, and the one that reads it asks by its own rules what the file offers, then takes it as from a device.
 
 // What a sender holds back for a turn of the app: the audio is read a window at a time, a frame or so.
 const AUDIO_BYTES: usize = CLEAR_BYTES;
@@ -46,6 +51,7 @@ pub struct Report {
 
 // A value of a meeting, or of the settings or the devices, that two devices wrote and one of them lost.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(Debug))]
 pub(super) struct Told {
     // None for what is not a meeting's.
     pub meeting: Option<MeetingId>,
@@ -53,10 +59,23 @@ pub(super) struct Told {
     pub conflict: Conflict,
 }
 
+// Whom this device exchanges with.
+pub(super) enum Peer {
+    // A linked device, by the key it is linked under.
+    Linked { key: PublicKey, pairing: bool },
+    // A file this device writes, of these meetings.
+    Writing(Vec<MeetingId>),
+    // A file this device reads: the meetings it carries, once its inventory is read.
+    Reading(Vec<MeetingId>),
+}
+
 // What a device asked for and has not got yet.
 struct Taking {
     documents: BTreeSet<Name>,
     audio: BTreeMap<MeetingId, Pending>,
+    // What a file carries that this device did not ask for: read and left. A device sends nothing it was not asked.
+    passed: BTreeSet<Name>,
+    passed_audio: BTreeSet<MeetingId>,
     // The audio the other is sending now.
     incoming: Option<Incoming>,
     owed: Owed,
@@ -68,11 +87,14 @@ struct Pending {
 }
 
 struct Incoming {
-    claim: Claim,
+    // None for an audio a file carries that this device did not ask for.
+    claim: Option<Claim>,
     tracks: u8,
     frames: u64,
     // The second the next message is.
     next: u64,
+    // The first second written: a file always carries an audio from its start, and the part here may hold more.
+    from: u64,
     // False once this device gave up this audio: what comes of it is read and left.
     live: bool,
 }
@@ -126,13 +148,37 @@ enum State {
 pub(super) struct Exchange {
     session: Arc<Session>,
     state: State,
-    report: Report,
+    peer: Peer,
+    // The documents received, or written in a file.
+    documents: usize,
+    // The audio received whole, or written whole in a file.
+    audios: usize,
+    conflicts: Vec<Told>,
+    // The meetings of a file a deletion here kept out.
+    deleted: Vec<MeetingId>,
 }
 
 impl Exchange {
-    pub fn new(session: Arc<Session>, peer: PublicKey, opens: bool, pairing: bool) -> Self {
+    pub fn linked(session: Arc<Session>, key: PublicKey, opens: bool, pairing: bool) -> Self {
         let state = if opens { State::Offering } else { State::Listening };
-        Self { session, state, report: Report { peer, documents: 0, audios: 0, conflicts: Vec::new(), pairing } }
+        Self::with(session, state, Peer::Linked { key, pairing })
+    }
+
+    // The file of these meetings: what it offers, then all of it.
+    pub fn writing(session: Arc<Session>, meetings: Vec<MeetingId>) -> Self {
+        Self::with(session, State::Offering, Peer::Writing(meetings))
+    }
+
+    pub fn reading(session: Arc<Session>) -> Self {
+        Self::with(session, State::Listening, Peer::Reading(Vec::new()))
+    }
+
+    fn with(session: Arc<Session>, state: State, peer: Peer) -> Self {
+        Self { session, state, peer, documents: 0, audios: 0, conflicts: Vec::new(), deleted: Vec::new() }
+    }
+
+    fn is_file(&self) -> bool {
+        !matches!(self.peer, Peer::Linked { .. })
     }
 
     // Whether this device has something more to say, now.
@@ -144,10 +190,22 @@ impl Exchange {
         matches!(self.state, State::Done)
     }
 
-    // The synchronisation is over: this device notes when, for the user to be told, and gives its report.
-    pub fn finish(self) -> Report {
-        self.session.library().note_synced(self.report.peer);
-        self.report
+    // The synchronisation is over: this device notes when, for the user to be told, and says how it went. A file
+    // written with no meeting in it, deleted or begun since it was asked for, is no file to send.
+    pub fn finish(self) -> Over {
+        let Self { session, peer, documents, audios, conflicts, deleted, .. } = self;
+        match peer {
+            Peer::Linked { key, pairing } => {
+                session.library().note_synced(key);
+                Over::Synced(Report { peer: key, documents, audios, conflicts, pairing })
+            }
+            Peer::Writing(_) if documents == 0 => Over::Filed(FileEnd::absent()),
+            Peer::Writing(_) => Over::Filed(FileEnd::Written { meetings: documents, audios }),
+            Peer::Reading(carried) => {
+                let meetings = carried.into_iter().filter(|id| session.library().keeps(id)).collect();
+                Over::Filed(FileEnd::Imported(Imported { meetings, audios, conflicts, deleted }))
+            }
+        }
     }
 
     // What this device says, until `room` bytes are waiting or it has nothing more to say: a window of an audio at a
@@ -174,6 +232,7 @@ impl Exchange {
                 out.say(&Message::Want(want))?;
                 State::Serving(Serving::of(owed, Then::Take(Box::new(taking))))
             }
+            (State::Listening, Message::Inventory(offered)) if self.is_file() => self.open_file(&offered)?,
             (State::Listening, Message::Inventory(offered)) => {
                 let mine = self.inventory();
                 let (want, mut taking) = self.ask(&offered, &mine);
@@ -194,9 +253,50 @@ impl Exchange {
     }
 
     fn offer(&mut self, out: &mut Outgoing) -> Result<State, Refused> {
+        if let Peer::Writing(meetings) = &self.peer {
+            let carried = self.carried(meetings);
+            out.say(&Message::Inventory(carried.clone()))?;
+            let all = Want { documents: carried.documents.into_keys().collect(), audio: zeroed(carried.audio) };
+            return Ok(State::Serving(Serving::of(all, Then::Done)));
+        }
         let mine = self.inventory();
         out.say(&Message::Inventory(mine.clone()))?;
         Ok(State::Asking { mine, theirs: None })
+    }
+
+    // What a file of these meetings offers: each as the link would offer it, with its audio when it may be lent.
+    fn carried(&self, meetings: &[MeetingId]) -> Inventory {
+        let holding = self.session.holding();
+        let library = self.session.library();
+        let names = meetings.iter().cloned().map(Name::Meeting);
+        let documents = library.listed(names, holding.as_ref(), MOST_DOCUMENT_BYTES);
+        let audio = library.lent(&documents, holding.as_ref());
+        Inventory { documents, audio }
+    }
+
+    // A file carries meetings and their audio, never the documents of a device: the settings, the devices, the filing
+    // and the deletions of the one who wrote it are not the reader's (T-125). What this device asks of it is asked as
+    // of a linked device, against what it holds of those meetings alone.
+    fn open_file(&mut self, offered: &Inventory) -> Result<State, Refused> {
+        let mut carried = Vec::new();
+        for name in offered.documents.keys() {
+            let Name::Meeting(id) = name else { return Err(Refused::Broken) };
+            carried.push(id.clone());
+        }
+        if offered.audio.keys().any(|id| !offered.documents.contains_key(&Name::Meeting(id.clone()))) {
+            return Err(Refused::Broken);
+        }
+        let holding = self.session.holding();
+        let names = offered.documents.keys().cloned();
+        let mine = Inventory {
+            documents: self.session.library().listed(names, holding.as_ref(), MOST_DOCUMENT_BYTES),
+            audio: BTreeMap::new(),
+        };
+        let (want, mut taking) = self.ask(offered, &mine);
+        taking.passed = offered.documents.keys().filter(|name| !want.documents.contains(*name)).cloned().collect();
+        taking.passed_audio = offered.audio.keys().filter(|id| !want.audio.contains_key(*id)).cloned().collect();
+        self.peer = Peer::Reading(carried);
+        Ok(State::Taking(taking))
     }
 
     // What this device asks of what the other offers, and what it then waits for.
@@ -206,15 +306,23 @@ impl Exchange {
         let audio = want.audio.iter().filter_map(|(meeting, from)| {
             Some((meeting.clone(), Pending { from: *from, claim: claims.remove(meeting)? }))
         });
-        let taking =
-            Taking { documents: want.documents.clone(), audio: audio.collect(), incoming: None, owed: Owed::Nothing };
+        let taking = Taking {
+            documents: want.documents.clone(),
+            audio: audio.collect(),
+            passed: BTreeSet::new(),
+            passed_audio: BTreeSet::new(),
+            incoming: None,
+            owed: Owed::Nothing,
+        };
         (want, taking)
     }
 
     // The other's status is read before each document is applied and each piece served: a device forgotten meanwhile,
-    // by the user or by what it sent, has nothing more from this one.
+    // by the user or by what it sent, has nothing more from this one. A file is trusted as far as its code: what it
+    // carries is merged as a linked device's would be, and nothing of this device goes into it unasked.
     fn trusted(&self) -> Result<(), Refused> {
-        match self.session.library().standing(&self.report.peer) {
+        let Peer::Linked { key, .. } = &self.peer else { return Ok(()) };
+        match self.session.library().standing(key) {
             Standing::Linked => Ok(()),
             Standing::Forgotten => Err(Refused::Forgotten),
             Standing::Unknown => Err(Refused::Unknown),
@@ -231,6 +339,8 @@ impl Exchange {
             Message::Audio(opened) => self.take_audio(&mut taking, opened)?,
             Message::Second(body) => self.take_second(&mut taking, &body)?,
             Message::AudioEnd => self.take_end(&mut taking)?,
+            // A file has no turn of its own: the one who wrote it merged nothing.
+            Message::Over(noted) if self.is_file() && !noted.is_empty() => return Err(Refused::Broken),
             Message::Over(noted) if taking.incoming.is_none() => {
                 self.take_noted(noted)?;
                 return match taking.owed {
@@ -245,22 +355,29 @@ impl Exchange {
     }
 
     // A document that was not asked for ends the connection; one that cannot be read, or that this device refuses, is
-    // left, and the others go on (rule 33): an app that is newer must not stop the sync of the older.
+    // left, and the others go on (rule 33): an app that is newer must not stop the sync of the older. What a file
+    // carries unasked is left as well.
     fn take_document(&mut self, taking: &mut Taking, name: &Name, bytes: &[u8]) -> Result<(), Refused> {
-        // The deletion of a meeting asked for is what was sent when it was deleted after the inventory.
+        // The deletion of a meeting asked for is what was sent when it was deleted after the inventory. A file never
+        // carries one.
         let asked = taking.documents.remove(name)
-            || matches!(name, Name::Deleted(id) if taking.documents.remove(&Name::Meeting(id.clone())));
+            || matches!(name, Name::Deleted(id) if !self.is_file() && taking.documents.remove(&Name::Meeting(id.clone())));
         if !asked {
-            return Err(Refused::Broken);
+            return if taking.passed.remove(name) { Ok(()) } else { Err(Refused::Broken) };
         }
         self.trusted()?;
         let Some(document) = Document::read(name, bytes) else { return Ok(()) };
         if let Ok(received) = self.session.receive(document) {
-            self.report.documents += 1;
+            self.documents += 1;
             let meeting = name.meeting();
+            if received.deleted
+                && let Some(id) = meeting.filter(|_| self.is_file())
+            {
+                self.deleted.push(id.clone());
+            }
             let told = received.conflicts.into_iter().map(|conflict| Told { meeting: meeting.cloned(), conflict });
             let filed = received.filed.into_iter().map(|(meeting, conflict)| Told { meeting: Some(meeting), conflict });
-            self.report.conflicts.extend(told.chain(filed));
+            self.conflicts.extend(told.chain(filed));
         }
         Ok(())
     }
@@ -274,7 +391,7 @@ impl Exchange {
         self.trusted()?;
         for Noted { meeting, conflict } in noted.into_iter().filter(Noted::is_sound) {
             self.session.library().note_told_conflicts(&meeting, std::slice::from_ref(&conflict));
-            self.report.conflicts.push(Told { meeting: Some(meeting), conflict });
+            self.conflicts.push(Told { meeting: Some(meeting), conflict });
         }
         Ok(())
     }
@@ -283,36 +400,44 @@ impl Exchange {
     // merges after this one and would not see them. Those of the settings and the devices are no meeting's to show.
     fn noted(&self) -> Vec<Noted> {
         let noted = self
-            .report
             .conflicts
             .iter()
             .filter_map(|told| Some(Noted { meeting: told.meeting.clone()?, conflict: told.conflict.clone() }));
         noted.collect()
     }
 
+    // A device goes on from where the part here stops; a file always carries an audio from its start, and the seconds
+    // the part already holds are passed over.
     fn take_audio(&mut self, taking: &mut Taking, opened: Opened) -> Result<(), Refused> {
-        let pending = taking.audio.remove(&opened.meeting).filter(|pending| pending.from == opened.from);
-        let Some(pending) = pending.filter(|_| taking.incoming.is_none() && opened.tracks > 0) else {
+        if taking.incoming.is_some() || opened.tracks == 0 {
             return Err(Refused::Broken);
+        }
+        let file = self.is_file();
+        let (tracks, frames, next) = (opened.tracks, opened.frames, opened.from);
+        let incoming = match taking.audio.remove(&opened.meeting) {
+            Some(pending) if opened.from == if file { 0 } else { pending.from } => {
+                self.trusted()?;
+                let holding = self.session.holding();
+                let live = self.session.library().intake(&pending.claim, holding.as_ref());
+                Incoming { claim: Some(pending.claim), tracks, frames, next, from: pending.from, live }
+            }
+            None if file && opened.from == 0 && taking.passed_audio.remove(&opened.meeting) => {
+                Incoming { claim: None, tracks, frames, next, from: 0, live: false }
+            }
+            _ => return Err(Refused::Broken),
         };
-        self.trusted()?;
-        let holding = self.session.holding();
-        let live = self.session.library().intake(&pending.claim, holding.as_ref());
-        taking.incoming = Some(Incoming {
-            claim: pending.claim,
-            tracks: opened.tracks,
-            frames: opened.frames,
-            next: opened.from,
-            live,
-        });
+        taking.incoming = Some(incoming);
         Ok(())
     }
 
     fn take_second(&self, taking: &mut Taking, body: &[u8]) -> Result<(), Refused> {
         let incoming = taking.incoming.as_mut().ok_or(Refused::Broken)?;
         let packets = packets_of(body, incoming.tracks)?;
-        if incoming.live {
-            let (claim, tracks, next, frames) = (&incoming.claim, incoming.tracks, incoming.next, incoming.frames);
+        if incoming.live
+            && incoming.next >= incoming.from
+            && let Some(claim) = &incoming.claim
+        {
+            let (tracks, next, frames) = (incoming.tracks, incoming.next, incoming.frames);
             incoming.live = self.session.library().take_second(claim, tracks, next, &packets, frames).is_ok();
         }
         incoming.next += 1;
@@ -321,11 +446,12 @@ impl Exchange {
 
     fn take_end(&mut self, taking: &mut Taking) -> Result<(), Refused> {
         let incoming = taking.incoming.take().ok_or(Refused::Broken)?;
-        if incoming.live {
+        if incoming.live
+            && let Some(claim) = &incoming.claim
+        {
             let holding = self.session.holding();
-            let settled =
-                self.session.library().settle_part(&incoming.claim, incoming.tracks, incoming.frames, holding.as_ref());
-            self.report.audios += usize::from(settled == Settled::Whole);
+            let settled = self.session.library().settle_part(claim, incoming.tracks, incoming.frames, holding.as_ref());
+            self.audios += usize::from(settled == Settled::Whole);
         }
         Ok(())
     }
@@ -351,9 +477,9 @@ impl Exchange {
     }
 
     // Read again from the disk as it is now: one that cannot be read, that is too long for a message, or that is being
-    // recorded since the inventory is left is not sent. A meeting deleted since is sent as its deletion, which the other
-    // takes for the copy it asked for.
-    fn serve_document(&self, name: Name, out: &mut Outgoing) -> Result<(), Refused> {
+    // recorded since the inventory is left is not sent. A meeting deleted since is sent to a device as its deletion,
+    // which the other takes for the copy it asked for, and left out of a file.
+    fn serve_document(&mut self, name: Name, out: &mut Outgoing) -> Result<(), Refused> {
         self.trusted()?;
         let recording = matches!(&name, Name::Meeting(id) if self.session.holding().as_ref() == Some(id));
         if recording {
@@ -361,12 +487,14 @@ impl Exchange {
         }
         let library = self.session.library();
         let document = library.document(&name).or_else(|| match &name {
-            Name::Meeting(id) => library.document(&Name::Deleted(id.clone())),
+            Name::Meeting(id) if !self.is_file() => library.document(&Name::Deleted(id.clone())),
             _ => None,
         });
         match document.and_then(|document| Some((document.name(), document.bytes()?))) {
             Some((name, bytes)) if bytes.len() <= MOST_DOCUMENT_BYTES => {
-                Ok(out.say(&Message::Document { name, bytes })?)
+                out.say(&Message::Document { name, bytes })?;
+                self.documents += usize::from(self.is_file());
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -383,8 +511,8 @@ impl Exchange {
     }
 
     // A window of seconds. An audio that cannot be read on is ended where it is: what was sent is kept for the next
-    // connection to go on from.
-    fn stream(&self, mut audio: Streaming, out: &mut Outgoing) -> Result<Option<Streaming>, Refused> {
+    // connection to go on from. A file counts the audio it holds whole.
+    fn stream(&mut self, mut audio: Streaming, out: &mut Outgoing) -> Result<Option<Streaming>, Refused> {
         let count = window(audio.tracks).min(audio.until.saturating_sub(audio.next));
         let library = self.session.library();
         let seconds = library.window(&audio.meeting, audio.tracks, audio.next, count).unwrap_or_default();
@@ -394,6 +522,7 @@ impl Exchange {
         audio.next += seconds.len() as u64;
         if seconds.is_empty() || audio.next >= audio.until {
             out.say(&Message::AudioEnd)?;
+            self.audios += usize::from(self.is_file() && audio.next >= audio.until);
             return Ok(None);
         }
         Ok(Some(audio))
@@ -417,6 +546,11 @@ impl Serving {
         let queue = documents.into_iter().map(Piece::Document).chain(audio).collect();
         Self { queue, audio: None, then }
     }
+}
+
+// Every audio from its start: what a file asks of itself.
+fn zeroed(audio: BTreeMap<MeetingId, crate::library::link::Audio>) -> BTreeMap<MeetingId, u64> {
+    audio.into_keys().map(|meeting| (meeting, 0)).collect()
 }
 
 // The seconds a window holds: what a frame of the channel carries of them, one at least.

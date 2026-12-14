@@ -11,6 +11,7 @@ import { actionsPane } from "./views/actions";
 import { askBeforeRecording } from "./views/consent";
 import { detailPane } from "./views/detail";
 import { focusSearch, meetingList } from "./views/list";
+import { openReceived } from "./views/meetingFile";
 import { openQuick } from "./views/quickOpen";
 import { recorderBar } from "./views/recorderBar";
 import { openSettings } from "./views/settings";
@@ -90,6 +91,8 @@ if (root) {
       } else if (state.ready && !state.openError && !built) {
         built = true;
         replace(root, shell());
+        // Once the meetings are open: a file received before has nowhere to go.
+        app.receiveFiles(() => openReceived(app));
       }
     },
     { permanent: true },

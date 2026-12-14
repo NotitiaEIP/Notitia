@@ -19,6 +19,11 @@
     "allow-microphones",
     "allow-model-retry",
     "allow-link-invite",
-    "allow-link-stop"
+    "allow-link-stop",
+    "allow-file-send",
+    "allow-file-pick",
+    "allow-file-waiting",
+    "allow-file-open",
+    "allow-file-forget"
   ]
 }

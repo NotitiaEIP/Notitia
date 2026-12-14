@@ -224,6 +224,18 @@ internal class CoreSession(
     // The same, to a device linked already, by its key.
     suspend fun sync(key: String, socket: LinkSocket): String? = carried(dial(key), socket)
 
+    // A meeting sent as a file: the code drawn here, then the file written into a socket that only writes, or read from
+    // one that only reads (docs/adr/0020-lien-entre-appareils.md, rule 40). How it ended
+    // (core/tests/fixtures/bridge/file.json), or null for a text that is no code or no meeting, or while the core is not
+    // open, the file closed either way.
+    suspend fun drawCode(): String? = linking { it.drawCode() }
+
+    suspend fun exportFile(meeting: String, code: String, file: LinkSocket): String? =
+        carried(linking { it.exportFile(meeting, code) }, file)
+
+    suspend fun importFile(code: String, file: LinkSocket): String? = carried(linking { it.importFile(code) }, file)
+
+    // On the connections' threads: the first turn of a file draws its key, a few tenths of a second.
     private suspend fun carried(connection: CoreConnection?, socket: LinkSocket): String? {
         if (connection == null) {
             socket.close()

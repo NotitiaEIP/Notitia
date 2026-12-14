@@ -1680,3 +1680,26 @@ body.floating {
 .quick-none {
   padding: var(--space-m);
 }
+
+/* ---- A meeting sent as a file */
+
+.file-code-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
+}
+
+.file-code {
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.file-code-input {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

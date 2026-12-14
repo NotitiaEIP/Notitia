@@ -44,6 +44,22 @@ interface NotitiaCore {
 
     // For a device that connects: it says nothing until it is spoken to. null: the core is not open.
     fun answer(): CoreConnection?
+
+    // A meeting sent as a file is a connection to a file (docs/adr/0020-lien-entre-appareils.md, rule 40): the same
+    // CoreConnection and the same loop, a file in place of the socket. Its end is told in its own words
+    // (core/tests/fixtures/bridge/file.json).
+    //
+    // The code to seal a file with, as the user reads it out. null: the system gave no randomness, or the core is not
+    // open.
+    fun drawCode(): String?
+
+    // The file of a meeting under the code: its bytes come out turn after turn, and the first turn pays for the key, a
+    // few tenths of a second. null: the text is no code or no meeting, or the core is not open.
+    fun exportFile(meeting: String, code: String): CoreConnection?
+
+    // A file to read, which the code is to open: the bytes of the file go in as a socket's. null: the text is no code,
+    // or the core is not open.
+    fun importFile(code: String): CoreConnection?
 }
 
 // One connection to another device, which lives on a thread of its own, one call at a time (docs/adr/0020-lien-entre-

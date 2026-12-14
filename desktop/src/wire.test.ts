@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { initial, reduce } from "./state";
-import { type Change, type ConnectionEnd, type CoreEvent, type Edit, type OrganisationChange, parseEvent } from "./wire";
+import { initial, opening, reduce } from "./state";
+import { type Change, type ConnectionEnd, type CoreEvent, type Edit, type FileEnd, type OrganisationChange, parseEvent } from "./wire";
 
 // The examples of the bridge, which the tests of the core and of the phones read as well: a field renamed on one side
 // only breaks a test here (docs/adr/0004-pont-json.md).
@@ -111,6 +111,22 @@ describe("the examples of the core", () => {
     expect(state.connection).toEqual({ end: ends.broken, count: 14 });
     expect(ends.pairing.every((end) => end.pairing === true) && [ends.synced, ...ends.refused, ...ends.cut].every((end) => end.pairing === undefined)).toBe(true);
     expect(ends.synced.type === "synced" && ends.synced.conflicts[1]?.meeting).toBeNull();
+  });
+
+  // What the window does with each end of a file the core writes: a field renamed on one side only breaks it here.
+  it("end a file as the window reads it", () => {
+    const ends = fixture<{ written: FileEnd; imported: FileEnd; refused: FileEnd[]; cut: FileEnd }>("file");
+    expect(ends.written).toEqual({ type: "written", meetings: 1, audios: 1 });
+    expect(opening(ends.imported)).toEqual({ kind: "opened", meeting: "recorded-1" });
+    expect(ends.refused.map((end) => opening(end))).toEqual([
+      { kind: "wrongCode" },
+      { kind: "told", why: "foreign" },
+      { kind: "told", why: "newer" },
+      { kind: "told", why: "damaged" },
+      { kind: "told", why: "failed" },
+      { kind: "told", why: "failed" },
+    ]);
+    expect(opening(ends.cut)).toEqual({ kind: "told", why: "failed" });
   });
 
   it("are not taken for an event when they are not", () => {

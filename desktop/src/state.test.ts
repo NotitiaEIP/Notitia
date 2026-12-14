@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, owedMinutes, reduce, speechStatus } from "./state";
+import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owedMinutes, reduce, speechStatus, unfinished } from "./state";
 import type { ConnectionEnd, CoreEvent, Engines, Meeting, Refusal } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
@@ -167,6 +167,21 @@ describe("the small window of a recording", () => {
   it("shows nothing once the recording is over or failed", () => {
     expect(floatingFace({ state: "idle" })).toBeUndefined();
     expect(floatingFace({ state: "failed", problem: "busy" })).toBeUndefined();
+  });
+});
+
+describe("a meeting sent as a file", () => {
+  it("warns that it leaves unfinished while its transcript or its minutes are owed", () => {
+    expect(unfinished(meeting("a", { transcribedMs: 30_000 }))).toBe(true);
+    expect(unfinished(meeting("a"))).toBe(true);
+    expect(unfinished(meeting("a", { minutes: { type: "failed" } }))).toBe(false);
+    expect(unfinished(meeting("a", { minutes: { type: "written", minutes: { summary: "", decisions: [], actions: [] } } }))).toBe(false);
+  });
+
+  it("says a meeting deleted here rather than nothing, and a file of nothing is damaged", () => {
+    expect(opening({ type: "imported", meetings: [], audios: 0, conflicts: [], deleted: ["a"] })).toEqual({ kind: "deleted" });
+    expect(opening({ type: "imported", meetings: [], audios: 0, conflicts: [], deleted: [] })).toEqual({ kind: "told", why: "damaged" });
+    expect(opening({ type: "imported", meetings: ["b"], audios: 1, conflicts: [], deleted: ["a"] })).toEqual({ kind: "opened", meeting: "b" });
   });
 });
 

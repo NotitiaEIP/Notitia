@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, Info, KeepAudio, LinkedDevice, Meeting, Organisation, Recorder, Refusal, Verdict } from "./wire";
+import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, Recorder, Refusal, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -189,6 +189,36 @@ export function openActions(listed: Listed[]): Listed[] {
 }
 
 // What minutes still owed wait for: the transcript whole first, then an engine that writes them.
+// A meeting that would leave in a file with its transcript or its minutes still owed: only the device that recorded it
+// writes them (docs/adr/0020-lien-entre-appareils.md, rule 15), so the file carries what is written so far.
+export function unfinished(meeting: Meeting): boolean {
+  return meeting.transcribedMs !== undefined || meeting.minutes.type === "writing";
+}
+
+// What the window does with the end of a file it opened: show the meeting, say it was deleted here, ask the code
+// again, or tell why the file does not open.
+export type Opening =
+  | { kind: "opened"; meeting: string }
+  | { kind: "deleted" }
+  | { kind: "wrongCode" }
+  | { kind: "told"; why: "foreign" | "newer" | "damaged" | "failed" };
+
+export function opening(end: FileEnd): Opening {
+  switch (end.type) {
+    case "imported": {
+      const [meeting] = end.meetings;
+      if (meeting) return { kind: "opened", meeting };
+      return end.deleted.length > 0 ? { kind: "deleted" } : { kind: "told", why: "damaged" };
+    }
+    case "refused":
+      if (end.why === "code") return { kind: "wrongCode" };
+      if (end.why === "foreign" || end.why === "newer") return { kind: "told", why: end.why };
+      return { kind: "told", why: end.why === "broken" ? "damaged" : "failed" };
+    default:
+      return { kind: "told", why: "failed" };
+  }
+}
+
 export type Owed = "transcript" | "writer" | "writing";
 
 export function owedMinutes(meeting: Meeting, engines: Engines): Owed {
