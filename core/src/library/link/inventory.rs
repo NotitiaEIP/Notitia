@@ -177,7 +177,7 @@ impl Library {
     fn welcomes(&self, name: &Name, holding: Option<&MeetingId>) -> bool {
         match name {
             Name::Meeting(id) => holding != Some(id) && self.held(id).is_ok(),
-            Name::Deleted(_) | Name::Settings | Name::Devices => true,
+            Name::Deleted(_) | Name::Settings | Name::Devices | Name::Organisation => true,
         }
     }
 }

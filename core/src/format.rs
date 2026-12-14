@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     use crate::meeting::stamps::{mark, marks, stamp};
     use crate::meeting::{
-        Action, ActionId, ActionSource, Extra, Marks, MeetingId, Minutes, MinutesState, TranscriptLine, key,
+        Action, ActionId, ActionSource, Edited, Extra, Marks, MeetingId, Minutes, MinutesState, TranscriptLine, key,
     };
     use crate::testing::each_damaged;
 
@@ -99,6 +99,8 @@ mod tests {
     const LINKED: &str = include_str!("../tests/fixtures/meeting-v2-linked.notitia");
     // The same once it says which device recorded it: what a device sends, the linked meeting always with it.
     const RECORDED: &str = include_str!("../tests/fixtures/meeting-v2-recorded.notitia");
+    // The same once a computer retyped its summary and a line, and put its decisions back to what the core wrote.
+    const EDITED: &str = include_str!("../tests/fixtures/meeting-v2-edited.notitia");
 
     fn line(at_ms: u64, text: Option<&str>) -> TranscriptLine {
         TranscriptLine { at_ms, text: text.map(String::from), speaker: None, extra: Extra::new() }
@@ -118,6 +120,7 @@ mod tests {
             marks: Marks::default(),
             title: Some("Revue de sprint".into()),
             speakers: vec!["Lucas".into(), "Nathan".into()],
+            edited: Edited::default(),
             minutes: MinutesState::Written {
                 minutes: Minutes {
                     summary: "Point sur la démo.".into(),
@@ -254,6 +257,28 @@ mod tests {
         assert!(!LINKED.contains("recordedOn") && !VERSION_2.contains("recordedOn"));
     }
 
+    #[test]
+    fn a_meeting_retyped_by_the_user_is_read_and_written_back_to_the_byte() {
+        let computer = |at| stamp(at, 0, "computer-1");
+        let mut edited = Meeting { recorded_on: Some("phone-1".into()), ..linked() };
+        edited.modified_at = utc_datetime!(2026-11-10 10:17);
+        edited.device = "computer-1".into();
+        edited.edited = Edited {
+            summary: Some("Point sur la démo, corrigé à la main.".into()),
+            decisions: None,
+            lines: [(0, "Bonjour à toutes et à tous.".to_owned())].into(),
+            extra: Extra::new(),
+        };
+        edited.marks.put("edited/decisions", Some(mark(computer(utc_datetime!(2026-11-10 10:16)), &[])));
+        edited.marks.put("edited/lines/0", Some(mark(computer(utc_datetime!(2026-11-10 10:16:30)), &[])));
+        edited.marks.put("edited/summary", Some(mark(computer(utc_datetime!(2026-11-10 10:17)), &[])));
+        assert_eq!(read(EDITED), edited);
+        assert_eq!(written(&edited), EDITED);
+        // After the speakers, before the minutes: the older witnesses, which retyped nothing, keep their bytes.
+        assert!(EDITED.contains("\"speakers\":[\"Lucas\",\"Nathan\"],\"edited\":{\"summary\":"));
+        assert!([VERSION_2, LINKED, RECORDED].iter().all(|witness| !witness.contains("edited")));
+    }
+
     // Added to version 2 without raising it: an older app keeps them among the fields it does not know, and an app
     // that never marked a value writes the same bytes as before.
     #[test]
@@ -380,7 +405,8 @@ mod tests {
     // change to it would last.
     #[test]
     fn a_damaged_file_is_refused_or_read_then_written_back_alike() {
-        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2, LINKED, RECORDED].map(str::as_bytes);
+        let good = [BY_KOTLIN, BY_KOTLIN_RECORDING, BY_KOTLIN_REMINDER, VERSION_2, LINKED, RECORDED, EDITED]
+            .map(str::as_bytes);
         each_damaged(&good, 3_000, |file| {
             if let Ok(meeting) = decode(file) {
                 let written = encode(&meeting).expect("a meeting read is written back");

@@ -16,8 +16,8 @@ const meeting = (id: string, extra: Partial<Meeting> = {}): Meeting => ({
 
 const org = (meetings: Organisation["meetings"], folders: Organisation["folders"] = []): Organisation => ({ folders, meetings, writable: true });
 
-function shown(organisation: Organisation, nav = initial.nav, search = "") {
-  const listed = reduce(initial, { type: "listed", meetings: [meeting("a", { title: "Zèbre" }), meeting("b", { title: "Abeille" }), meeting("c", { title: "Mulet" })] });
+function shown(organisation: Organisation, nav = initial.nav, search = "", a: Partial<Meeting> = {}) {
+  const listed = reduce(initial, { type: "listed", meetings: [meeting("a", { title: "Zèbre", ...a }), meeting("b", { title: "Abeille" }), meeting("c", { title: "Mulet" })] });
   const { type: _t, ...rest } = { type: "organisation" as const, ...organisation };
   const state = reduce(listed, { type: "organisation", ...rest });
   return visibleMeetings({ ...state, nav, search }).map((found) => found.id);
@@ -25,7 +25,7 @@ function shown(organisation: Organisation, nav = initial.nav, search = "") {
 
 describe("the views of the list", () => {
   const organisation = org(
-    { a: { pinned: true, tags: ["Budget"] }, b: { folder: "f1" }, c: { trashedAt: 1_800_000_000 } },
+    { a: { pinned: true, tags: ["Budget"] }, b: { folder: "f1" }, c: { trashedAt: "2027-01-15T08:00:00Z" } },
     [{ id: "f1", name: "Clients" }],
   );
 
@@ -46,7 +46,7 @@ describe("the views of the list", () => {
   });
 
   it("lists the tags of the meetings that are not in the trash, once each", () => {
-    expect(allTags(org({ a: { tags: ["Budget", "rh"] }, b: { tags: ["budget"] }, c: { tags: ["secret"], trashedAt: 1 } }))).toEqual(["Budget", "rh"]);
+    expect(allTags(org({ a: { tags: ["Budget", "rh"] }, b: { tags: ["budget"] }, c: { tags: ["secret"], trashedAt: "2027-01-15T08:00:00Z" } }))).toEqual(["Budget", "rh"]);
   });
 
   it("forgets a folder that was deleted while it was shown", () => {
@@ -57,33 +57,33 @@ describe("the views of the list", () => {
 });
 
 describe("what the user retyped", () => {
-  const organisation = org({ a: { edits: { summary: "À moi", lines: { "1000": "Corrigé" } } } });
+  const retyped = meeting("a", { edited: { summary: "À moi", lines: { "1000": "Corrigé" } } });
 
   it("is laid over the minutes of the core, the rest left as it was", () => {
-    const minutes = minutesShown(meeting("a"), organisation);
+    const minutes = minutesShown(retyped);
     expect(minutes?.summary).toBe("À moi");
     expect(minutes?.decisions).toEqual(["D1"]);
-    expect(minutesShown(meeting("b"), organisation)?.summary).toBe("Du core.");
+    expect(minutesShown(meeting("b"))?.summary).toBe("Du core.");
   });
 
   it("is told apart from the original", () => {
-    expect(hasEdits(organisation, "a")).toBe(true);
-    expect(hasEdits(organisation, "b")).toBe(false);
-    expect(editedLine(organisation, "a", 1000)).toBe("Corrigé");
-    expect(editedLine(organisation, "a", 2000)).toBeUndefined();
+    expect(hasEdits(retyped)).toBe(true);
+    expect(hasEdits(meeting("b"))).toBe(false);
+    expect(hasEdits(meeting("b", { edited: { lines: {} } }))).toBe(false);
+    expect(editedLine(retyped, 1000)).toBe("Corrigé");
+    expect(editedLine(retyped, 2000)).toBeUndefined();
   });
 
   it("is found by the search", () => {
-    expect(shown(organisation, { kind: "all" }, "à moi")).toEqual(["a"]);
+    expect(shown(org({}), { kind: "all" }, "à moi", { edited: retyped.edited })).toEqual(["a"]);
   });
 });
 
 describe("the trash", () => {
   it("counts the days left of thirty, never below zero", () => {
-    const now = new Date(2026, 10, 26, 12, 0);
-    const at = Math.floor(now.getTime() / 1000);
-    expect(daysLeft(at, now)).toBe(30);
-    expect(daysLeft(at - 3 * 86_400, now)).toBe(27);
-    expect(daysLeft(at - 40 * 86_400, now)).toBe(0);
+    const now = new Date("2026-11-26T12:00:00Z");
+    expect(daysLeft("2026-11-26T12:00:00Z", now)).toBe(30);
+    expect(daysLeft("2026-11-23T12:00:00Z", now)).toBe(27);
+    expect(daysLeft("2026-10-17T12:00:00Z", now)).toBe(0);
   });
 });

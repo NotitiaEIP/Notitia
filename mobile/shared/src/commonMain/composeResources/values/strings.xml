@@ -169,6 +169,11 @@
     <string name="conflict_minutes">Compte rendu</string>
     <string name="conflict_transcript">Transcription</string>
     <string name="conflict_speakers">Participants</string>
+    <string name="conflict_edited">Texte retapé</string>
+    <string name="conflict_pinned">Épingle</string>
+    <string name="conflict_folder">Dossier</string>
+    <string name="conflict_tags">Étiquettes</string>
+    <string name="conflict_trashed">Corbeille</string>
     <string name="conflict_action_done">État de l’action «&#160;%1$s&#160;»</string>
     <string name="conflict_action_owner">Responsable de l’action «&#160;%1$s&#160;»</string>
     <string name="conflict_action_due">Échéance de l’action «&#160;%1$s&#160;»</string>

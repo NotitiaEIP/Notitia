@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use notitia::meeting::{Action, ActionId, Change, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
+use notitia::meeting::{Action, ActionId, Change, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
 use notitia::{Event, Listener, Request, Session};
 use time::macros::{date, utc_datetime};
 
@@ -88,6 +88,7 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                 marks: Marks::default(),
                 title: None,
                 speakers: Vec::new(),
+                edited: Edited::default(),
                 minutes: MinutesState::Written {
                     minutes: Minutes { summary: String::new(), decisions: Vec::new(), actions, extra: Extra::new() },
                 },

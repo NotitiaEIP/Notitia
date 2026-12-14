@@ -300,6 +300,7 @@ pub(super) fn recorded(meeting: &str, by: u8) -> Meeting {
 // their sockets cut and delivered at random, until they are left alone: what is then the same everywhere is what the
 // protocol promises (ADR 0020, rule 35). A seed gives the same run, so that a failure comes back as it was.
 mod simulation {
+    use serde_json::json;
     use time::Duration;
 
     use super::*;
@@ -374,11 +375,46 @@ mod simulation {
             }
         }
 
+        // Filed, trashed or retyped as a user does: a folder that is gone or a trash a device never empties included.
+        fn organise(&mut self, device: usize) {
+            let Some(meeting) = self.meeting_of(device) else { return };
+            let folder = ["Clients", "RH"][self.some(2)];
+            let organise = |change: serde_json::Value| Request::Organise(serde_json::from_value(change).unwrap());
+            let request = match self.some(7) {
+                0 => organise(json!({"type": "pin", "meeting": meeting, "on": self.some(2) == 0})),
+                1 => {
+                    let tag = ["RH", "Budget"][self.some(2)];
+                    organise(json!({"type": "tags", "meeting": meeting, "tags": [tag]}))
+                }
+                2 => organise(json!({"type": "trash", "meetings": [meeting]})),
+                3 => organise(json!({"type": "restore", "meetings": [meeting]})),
+                4 => organise(json!({"type": "createFolder", "name": folder})),
+                5 => {
+                    let filing = self.peers[device].told.last("organisation").unwrap();
+                    let Some(folder) = filing["folders"].as_array().unwrap().first().map(|shelf| shelf["id"].clone())
+                    else {
+                        return;
+                    };
+                    match self.some(3) {
+                        0 => organise(json!({"type": "deleteFolder", "folder": folder})),
+                        _ => organise(json!({"type": "moveToFolder", "meeting": meeting, "folder": folder})),
+                    }
+                }
+                _ => {
+                    let text = [None, Some("Bonjour")][self.some(2)].map(str::to_owned);
+                    let edit = Edit::RetypeLine { at_ms: 0, text };
+                    Request::Meetings(Change::Edit { meeting, edit })
+                }
+            };
+            self.peers[device].session.apply(request);
+        }
+
         fn step(&mut self) {
             let device = self.some(self.peers.len());
-            match self.some(12) {
+            match self.some(13) {
                 0 => self.rename(device),
                 1 => self.delete(device),
+                12 => self.organise(device),
                 2 => {
                     let keep = [KeepAudio::UntilHeard, KeepAudio::Day, KeepAudio::Week, KeepAudio::Month];
                     let choice = Choice { keep_audio: Some(keep[self.some(keep.len())]) };
@@ -555,13 +591,17 @@ mod simulation {
         }
     }
 
-    // Two devices that were equal, then renamed and deleted meetings each on its own, hold the same documents after one
+    // Two devices that were equal, then renamed, filed and deleted meetings each on its own, hold the same documents after one
     // connection, whichever opens: a deletion met by a copy included (ADR 0020, rule 28).
     fn edited_apart(seed: u64) {
         let mut world = World::of(2, Draw(seed));
         for _ in 0..1 + world.some(8) {
             let device = world.some(2);
-            if world.some(3) == 0 { world.delete(device) } else { world.rename(device) }
+            match world.some(4) {
+                0 => world.delete(device),
+                1 => world.organise(device),
+                _ => world.rename(device),
+            }
         }
         let opener = world.some(2);
         assert!(world.sync(opener, 1 - opener));

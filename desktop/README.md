@@ -71,7 +71,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Les droits des fenêtres, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json` et `floating.json` (les commandes de chaque fenêtre), `src-tauri/build.rs` (la liste des commandes), `src-tauri/tauri.conf.json` |
 | Les types du JSON du cœur | `src/wire.ts` (lus contre `core/tests/fixtures/bridge/` par `src/wire.test.ts`) |
 | L'état et la façon d'appliquer un événement | `src/state.ts` |
-| Le classement : dossiers, tags, épingles, corbeille, retouches | `host/src/organisation.rs` (le fichier et ses règles), `src/organisation.ts` (ce que voit la fenêtre) |
+| Le classement : dossiers, tags, épingles, corbeille, retouches | `core/src/library/organisation.rs` (le document et ses règles), `host/src/import.rs` (l'ancien fichier repris), `src/organisation.ts` (ce que voit la fenêtre) |
 | Le chiffrement de ce fichier | `host/src/seal.rs`, mêmes algorithmes que `core/src/secret.rs` |
 | Les écrans | `src/views/` (barre latérale, liste, détail, actions, barre d'enregistrement, rappel RGPD, réglages, ouverture rapide, lien d'appareil) |
 | Les choix de l'utilisateur (langue, apparence, accent, tri) | `src/prefs.ts` |
@@ -86,8 +86,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur le modèle de transcription. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
 | `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`, `forgetDevice` (retirer un appareil relié) ou `dismissConflicts` (les conflits d'une réunion lus). Les demandes de l'enregistreur sont **refusées** ici |
 | `core_meeting(id)` | Une réunion entière, avec ses lignes de transcription |
-| `org_apply(change)` | Une modification du classement : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `deleteForever`, `emptyTrash`, `createFolder`, `renameFolder`, `deleteFolder`, `summary`, `decisions`, `line`. Les types sont dans `src/wire.ts` |
-| `org_maintain` | Supprime ce qui est à la corbeille depuis 30 jours, et demande au cœur d'effacer l'audio arrivé au bout de sa durée (`tidy`). Appelé au lancement, puis toutes les heures |
+| `org_apply(change)` | Une modification du classement, rendue au cœur (`organise`) : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `purge`, `createFolder`, `renameFolder`, `deleteFolder`. Un texte retapé passe par `core_apply` (`retypeSummary`, `retypeDecisions`, `retypeLine`). Les types sont dans `src/wire.ts` |
+| `org_maintain` | Demande au cœur son ménage (`tidy`) : ce que cet ordinateur a mis à la corbeille il y a 30 jours, et l'audio arrivé au bout de sa durée. Appelé au lancement, puis toutes les heures |
 | `core_sound(id, fromMs, lengthMs)` | Le son, en octets (16 bits, 16 kHz, une piste), une minute au plus par appel |
 | `recording_start(offsetMinutes, device)` | Démarre : le fuseau est donné par l'app, le cœur ne le demande jamais au système |
 | `recording_command(command)` | `pause`, `resume`, `stop` ou `dismiss` |
@@ -99,7 +99,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
-`engines`, `settings`, `devices`, `conflicts`) et ceux de l'app : `organisation`, tout le classement après chaque changement, et
+`engines`, `settings`, `devices`, `conflicts`, `organisation`, tout le classement après chaque changement) et celui de l'app :
 `connection`, la fin de chaque connexion d'un téléphone (`{"type":"connection","end":…}`, la fin telle que
 `core/tests/fixtures/bridge/connection.json` la donne). Un type que la
 fenêtre ne connaît pas encore est ignoré : un cœur plus récent ne la casse pas. Les erreurs sont des codes (`invalid`, `not_found`, `locked`, `absent`…), **jamais un texte de réunion**.
@@ -201,22 +201,19 @@ plantage.
 
 ## L'organisation : dossiers, tags, épingles, corbeille, retouches
 
-Le cœur ne connaît ni dossier, ni tag, ni corbeille, ni retouche : il lit et écrit des réunions, et sa seule suppression
-est définitive. Plutôt que de changer le format `.notitia` (que le téléphone et le Mac lisent aussi, ADR 0003), l'app
-tient **son propre fichier**, `organisation.seal`, à côté du dossier `meetings/` :
+Le cœur tient le classement et le synchronise avec les appareils reliés ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md), règle 39) :
 
-- **Il est chiffré** avec la clé de l'app (XChaCha20-Poly1305, une clé dérivée par HKDF pour ce seul fichier, comme le
-  cœur scelle les siens). Un nom de dossier, un tag ou un résumé retapé est du contenu de réunion : rien n'est en clair sur le disque.
-- **Il est écrit avant d'être gardé** (fichier temporaire synchronisé, puis renommé) : un disque qui refuse laisse le classement comme il était.
-- **Il n'est jamais écrasé** s'il ne s'ouvre pas avec la clé présente, et sans clé il est vide et ses changements sont refusés, comme l'enregistrement.
-- **Retoucher ne remplace rien dans le cœur.** Le texte retapé est posé *par-dessus* le texte du cœur à l'affichage et se
-  rétablit d'un clic. Si le cœur réécrit le compte rendu, la retouche reste, signalée « Modifié à la main ».
-- **La corbeille garde la réunion et son audio 30 jours** (règle 5), puis `org_maintain` demande au cœur de la
-  supprimer pour de bon. « Supprimer définitivement » ne s'applique qu'à ce qui est à la corbeille, et c'est le cœur qui
-  efface. Quand le cœur dit qu'une réunion a disparu, l'app l'oublie aussi.
-- Cela devrait un jour **rentrer dans le cœur** (la logique métier nouvelle y va, `AGENTS.md`) : ce serait alors une
-  fiche et un changement du contrat avec le téléphone et le Mac. D'ici là, `organisation.rs` est isolé et testé pour
-  s'y déplacer tel quel, et le classement ne suit pas la réunion d'un appareil à l'autre.
+- **Le rangement est un document à part** (`core/src/library/organisation.rs`) : dossiers, épingles, tags, corbeille.
+  Scellé comme les réunions, il n'est jamais envoyé avec une réunion partagée par fichier. Sans clé, il est vide et
+  ses changements sont refusés (`locked`), comme l'enregistrement.
+- **Retoucher ne remplace rien.** Le texte retapé vit dans la réunion, dans son champ `edited`, posé *par-dessus* le
+  texte du cœur à l'affichage, et se rétablit d'un clic. Si le cœur réécrit le compte rendu, la retouche reste, signalée
+  « Modifié à la main ».
+- **La corbeille garde la réunion et son audio 30 jours** (règle 5), puis `org_maintain` demande au cœur de faire le
+  ménage (`tidy`) : seul l'appareil qui l'a jetée la supprime alors, partout. « Supprimer définitivement » et « Vider la
+  corbeille » (`purge`) ne touchent que ce qui est à la corbeille.
+- **L'ancien fichier** `organisation.seal`, où l'app rangeait avant T-125, est repris une fois au lancement
+  (`host/src/import.rs`) puis renommé `organisation.seal.v1`, jamais supprimé.
 
 ### La langue
 
@@ -305,7 +302,7 @@ Ce que l'app tient par construction, en plus des règles du cœur :
   mesure (`sentry`…) : `cargo deny check bans licenses sources` échoue si l'un d'eux entre dans l'arbre.
 - **Données en local, hors du profil itinérant.** Les réunions vivent dans le dossier de données *locales* de
   l'utilisateur : `~/.local/share/com.notitia.desktop/meetings` sous Linux, `%LOCALAPPDATA%\com.notitia.desktop\meetings`
-  sous Windows, `organisation.seal` à côté de ce dossier (jamais `%APPDATA%`, que certaines organisations synchronisent). Aucune sauvegarde cloud (règle 3).
+  sous Windows (jamais `%APPDATA%`, que certaines organisations synchronisent). Aucune sauvegarde cloud (règle 3).
 - **La clé n'est pas à côté des réunions.** 32 octets tirés au hasard à la première ouverture, gardés par le trousseau
   du système sous `com.notitia.desktop` ([ADR 0007](../docs/adr/0007-cle-de-l-app.md)), relus avant d'être utilisés.
   Sous Windows, l'identifiant est rangé **sur cette machine seulement** (persistance `Local`) : il ne suit pas un profil

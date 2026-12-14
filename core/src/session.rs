@@ -10,7 +10,7 @@ use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
 use crate::library::link::{Document, Received};
-use crate::library::{self, Address, Choice, Library, LibraryError, Shown};
+use crate::library::{self, Address, Choice, Library, LibraryError, Organise, OrganiseError, Shown};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
@@ -42,6 +42,8 @@ pub enum Request {
     // The app reached a linked device at this address, by a connection that ended synced: kept on this device only,
     // for the next time it dials (docs/adr/0020-lien-entre-appareils.md, rule 37).
     Reached(PublicKey, Address),
+    // How the user files the meetings (rule 39). An app that needs to know a refusal calls Session::organise.
+    Organise(Organise),
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -56,6 +58,7 @@ enum Asked {
     // Without the conflicts shown, all of them.
     DismissConflicts { meeting: MeetingId, conflicts: Option<Vec<Shown>> },
     Reached { key: PublicKey, address: Address },
+    Organise { change: Organise },
 }
 
 impl Request {
@@ -72,6 +75,7 @@ impl Request {
                 Asked::ForgetDevice { key } => Request::ForgetDevice(key),
                 Asked::DismissConflicts { meeting, conflicts } => Request::DismissConflicts(meeting, conflicts),
                 Asked::Reached { key, address } => Request::Reached(key, address),
+                Asked::Organise { change } => Request::Organise(change),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -228,16 +232,13 @@ impl Session {
     pub fn apply(&self, request: Request) {
         match request {
             Request::Recorder(command) => self.recorder.apply(command),
-            Request::Meetings(Change::Delete { meetings }) => {
-                // The recorder and the pipeline let go of the audio first: Windows refuses to delete an open file.
-                // The engine call under way on one of them is stopped, and what it heard is not kept.
-                self.recorder.forget(&meetings);
-                self.pipeline.forget(&meetings);
-                self.library.apply(Change::Delete { meetings });
-            }
+            Request::Meetings(Change::Delete { meetings }) => self.delete(meetings),
+            // What has been thirty days in the trash of this device goes first: its audio is not erased for nothing.
             Request::Meetings(Change::Tidy) => {
                 self.library.keep_settings();
                 self.library.keep_devices();
+                self.library.keep_organisation();
+                self.delete(self.library.due_in_trash());
                 self.tidy();
             }
             Request::Meetings(change) => {
@@ -259,12 +260,43 @@ impl Session {
             }
             Request::DismissConflicts(meeting, shown) => self.library.dismiss_conflicts(&meeting, shown.as_deref()),
             Request::Reached(key, address) => self.library.note_reached(key, address),
+            Request::Organise(change) => {
+                let _told_as_events = self.organise(change);
+            }
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
+            // Without the meetings in the trash, as the computer shows them: their actions remind no one.
             Request::Board(ask) => {
-                let board = self.library.view(|meetings| Board::of(meetings, &ask));
+                let trashed = self.library.trashed();
+                let board = self.library.view(|meetings| {
+                    let kept: Vec<&Meeting> =
+                        meetings.iter().copied().filter(|held| !trashed.contains(&held.id)).collect();
+                    Board::of(&kept, &ask)
+                });
                 self.listener.on_event(&Event::Board(&board));
             }
         }
+    }
+
+    /// A change to how the user files the meetings: a refusal says what to tell the user, and what changed comes as the
+    /// `organisation` event. Deleting from the trash deletes as any deletion.
+    pub fn organise(&self, change: Organise) -> Result<(), OrganiseError> {
+        let purged = self.library.organise(change)?;
+        self.delete(purged);
+        Ok(())
+    }
+
+    /// The file the computer kept of the organisation before the core held it, opened by its host (rule 39).
+    pub fn take_organisation(&self, json: &[u8]) -> Result<(), OrganiseError> {
+        self.library.take_organisation(json)
+    }
+
+    // The recorder and the pipeline let go of the audio first: Windows refuses to delete an open file. The engine call
+    // under way on one of them is stopped, and what it heard is not kept. Empty, it still waits for the recorder to
+    // tell what it was asked before, which the computer counts on before it reads the recorder's state.
+    fn delete(&self, meetings: Vec<MeetingId>) {
+        self.recorder.forget(&meetings);
+        self.pipeline.forget(&meetings);
+        self.library.apply(Change::Delete { meetings });
     }
 
     // What a linked device sent, once the link has read it: merged with what this device holds, then written, the app
@@ -344,7 +376,7 @@ mod tests {
     use crate::meeting::Trace;
     use crate::meeting::merge::Conflict;
     use crate::meeting::stamps::{mark, marks, stamp};
-    use crate::meeting::testing::id;
+    use crate::meeting::testing::{id, meeting};
     use crate::meeting::{ActionId, KeepAudio, MinutesState, key};
     use crate::recorder::testing::sound;
     use crate::recorder::{Problem, Progress};
@@ -360,6 +392,7 @@ mod tests {
     const CONFLICTS: &str = include_str!("../tests/fixtures/bridge/conflicts.json");
     const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
+    const ORGANISATION: &str = include_str!("../tests/fixtures/bridge/organisation.json");
     const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
 
     // The side of an app: each event as it crossed.
@@ -511,13 +544,74 @@ mod tests {
     }
 
     #[test]
+    fn each_request_of_the_organisation_is_one_the_core_reads() {
+        let fixture: Value = serde_json::from_str(ORGANISATION).unwrap();
+        for request in fixture["requests"].as_array().unwrap() {
+            let read = Request::read(&request.to_string());
+            match request["type"].as_str() {
+                Some("organise") => assert!(matches!(read, Some(Request::Organise(_))), "{request}"),
+                _ => assert!(matches!(read, Some(Request::Meetings(Change::Edit { .. }))), "{request}"),
+            }
+        }
+        let unsound = r#"{"type":"organise","change":{"type":"pin","meeting":"../recorded-1","on":true}}"#;
+        assert_eq!(Request::read(unsound), None);
+    }
+
+    // The meetings of the folder, written as a device leaves them: kept, so that they can be filed.
+    fn kept(folder: &TempDir, meetings: &[Meeting]) {
+        crate::library::testing::write(folder.path(), 1, "phone-1", meetings);
+    }
+
+    fn organise(session: &Session, change: Value) -> Result<(), OrganiseError> {
+        session.organise(serde_json::from_value(change).unwrap())
+    }
+
+    #[test]
+    fn a_meeting_in_the_trash_has_no_action_on_the_board_and_goes_thirty_days_on() {
+        let folder = tempfile::tempdir().unwrap();
+        kept(&folder, &[meeting("recorded-1"), meeting("recorded-2")]);
+        let (app, session, today) = dated(&folder);
+        let board = |session: &Session| {
+            ask(session, r#"{"type":"board","today":"2026-11-27"}"#);
+            app.told().into_iter().rev().find(|event| event["type"] == "board").unwrap().to_string()
+        };
+        assert!(board(&session).contains("recorded-1") && board(&session).contains("recorded-2"));
+        ask(&session, r#"{"type":"organise","change":{"type":"trash","meetings":["recorded-1"]}}"#);
+        assert!(!board(&session).contains("recorded-1") && board(&session).contains("recorded-2"));
+
+        days_later(&today, 29);
+        ask(&session, r#"{"type":"tidy"}"#);
+        assert!(session.meeting(&id("recorded-1")).is_ok());
+        days_later(&today, 1);
+        ask(&session, r#"{"type":"tidy"}"#);
+        assert_eq!(session.meeting(&id("recorded-1")).err(), Some(LibraryError::NotFound));
+        assert!(folder.path().join("recorded-1.deleted").exists(), "deleted on every device");
+        let filed = app.told().into_iter().rev().find(|event| event["type"] == "organisation").unwrap();
+        assert_eq!(filed["meetings"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn deleting_for_good_deletes_only_what_is_in_the_trash_and_a_refusal_is_said_back() {
+        let folder = tempfile::tempdir().unwrap();
+        kept(&folder, &[meeting("recorded-1"), meeting("recorded-2")]);
+        let (_app, session, _today) = dated(&folder);
+        organise(&session, serde_json::json!({"type": "trash", "meetings": ["recorded-1"]})).unwrap();
+        organise(&session, serde_json::json!({"type": "purge", "meetings": ["recorded-1", "recorded-2"]})).unwrap();
+        assert_eq!(session.meeting(&id("recorded-1")).err(), Some(LibraryError::NotFound));
+        assert!(session.meeting(&id("recorded-2")).is_ok());
+        let invalid =
+            organise(&session, serde_json::json!({"type": "moveToFolder", "meeting": "recorded-2", "folder": "x"}));
+        assert_eq!(invalid, Err(OrganiseError::Invalid));
+    }
+
+    #[test]
     fn the_engines_are_told_once_the_meetings_are_listed_then_at_each_offer() {
         let fixture: Value = serde_json::from_str(ENGINES).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["listed", "settings", "devices", "conflicts", "engines"]);
-        assert_eq!(app.told()[4], fixture["events"][0]);
+        assert_eq!(kinds, ["listed", "settings", "devices", "conflicts", "organisation", "engines"]);
+        assert_eq!(app.told()[5], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();

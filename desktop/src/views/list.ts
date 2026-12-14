@@ -26,7 +26,7 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
   const state = app.store.state;
   const entry = entryOf(state.organisation, meeting.id);
   const started = new Date(meeting.startedAt);
-  const summary = minutesShown(meeting, state.organisation)?.summary;
+  const summary = minutesShown(meeting)?.summary;
   const note = status(meeting, recordingId);
   const live = meeting.id === recordingId;
   const tags = entry.tags ?? [];

@@ -4,13 +4,19 @@ import type { LinkedDevice, Meeting, Unread } from "./wire";
 
 // The value names the core gives `field`: those of its `key` (core/src/meeting/stamp.rs). One this app does not know,
 // a newer app's, is told as another change.
-type MeetingValue = "title" | "minutes" | "transcript" | "speakers";
+type MeetingValue = "title" | "minutes" | "transcript" | "speakers" | "edited" | "pinned" | "folder" | "tags" | "trashed";
 type ActionValue = "done" | "owner" | "due";
 const meetingValues = new Map<string, MeetingValue>([
   ["title", "title"],
   ["minutes", "minutes"],
   ["recording", "transcript"],
   ["speakers", "speakers"],
+  ["edited", "edited"],
+  // How the user filed it, which the core keeps apart and tells on the meeting (ADR 0020, rule 39).
+  ["pinned", "pinned"],
+  ["folder", "folder"],
+  ["tags", "tags"],
+  ["trashed", "trashed"],
 ]);
 const actionValues = new Set<string>(["done", "owner", "due"] satisfies ActionValue[]);
 
@@ -69,6 +75,16 @@ function subjectText(subject: Subject): string {
       return words.transcript;
     case "speakers":
       return words.speakers;
+    case "edited":
+      return words.edited;
+    case "pinned":
+      return words.pinned;
+    case "folder":
+      return words.folder;
+    case "tags":
+      return words.tags;
+    case "trashed":
+      return words.trashed;
     case "other":
       return words.other;
     case "done":

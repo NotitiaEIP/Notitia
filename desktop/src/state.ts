@@ -125,7 +125,7 @@ export function plain(text: string): string {
 export function matches(meeting: Meeting, query: string, organisation: Organisation = empty): boolean {
   const words = plain(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const minutes = minutesShown(meeting, organisation);
+  const minutes = minutesShown(meeting);
   const haystack = plain(
     [
       titleOf(meeting),
@@ -179,7 +179,7 @@ export interface Listed {
 export function allActions(meetings: Meeting[], organisation: Organisation = empty): Listed[] {
   return meetings
     .filter((meeting) => !isTrashed(organisation, meeting.id))
-    .flatMap((meeting) => (minutesShown(meeting, organisation)?.actions ?? []).map((action) => ({ meeting, action })));
+    .flatMap((meeting) => (minutesShown(meeting)?.actions ?? []).map((action) => ({ meeting, action })));
 }
 
 // The ones still to do, the earliest due first, those with no due day last.

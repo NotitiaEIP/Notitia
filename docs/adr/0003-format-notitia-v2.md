@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 16 novembre 2026, acceptée à la fusion de sa PR. Règle 6 remplacée par l'[ADR 0008](0008-identifiants.md) le 20 novembre 2026 |
-| Modifiée | Le 26 novembre 2026 par T-96 (#265) : sur le disque, le fichier est scellé ([ADR 0014](0014-reunions-scellees.md)). Le 2 décembre 2026 par T-131 (#335) : chaque valeur porte sa marque, pour la fusion ([ADR 0020](0020-lien-entre-appareils.md)) |
+| Modifiée | Le 26 novembre 2026 par T-96 (#265) : sur le disque, le fichier est scellé ([ADR 0014](0014-reunions-scellees.md)). Le 2 décembre 2026 par T-131 (#335) : chaque valeur porte sa marque, pour la fusion ([ADR 0020](0020-lien-entre-appareils.md)). Le 14 décembre 2026 par T-125 (#329) : le champ facultatif `edited`, ce que l'utilisateur a retapé |
 | Proposée par | Clément |
 | Relue par | Alexandre |
 | Tâche d'origine | T-73 (#225), première étape de T-57 (#188) |
@@ -69,6 +69,7 @@ Les règles du format :
 6. **Un identifiant ne contient que des lettres sans accent, des chiffres, `-` et `_`**, 64 caractères au plus. Celui de la réunion donne son nom au fichier : un fichier reçu d'un autre appareil ne peut donc pas écrire hors du dossier.
 7. **Chaque action porte un identifiant**, tiré au hasard (UUID) à sa création. Les rappels et les écrans la suivent par lui.
 8. **Une ligne de transcription peut porter un locuteur** (`speaker`). Personne ne le remplit avant la séparation des voix (E2).
+9. **Ce que l'utilisateur retape se pose sur le texte du cœur, sans le remplacer.** Le champ facultatif `edited`, après `speakers`, porte le résumé (`summary`), les décisions (`decisions`) et les lignes (`lines`, par leur `atMs`) retapés. Le compte rendu et la transcription restent ceux du cœur : retirer une valeur de `edited` les montre de nouveau. Absent quand rien n'est retapé, il ne change pas la version, et `core/tests/fixtures/meeting-v2-edited.notitia` en est le témoin ([ADR 0020](0020-lien-entre-appareils.md), règle 39).
 
 Lire la version 1 : la réunion garde son identifiant, et chaque action prend son rang comme identifiant (`"0"`, `"1"`). Un rappel déjà programmé sur un téléphone, dont la clé est `recorded-123/0`, reste donc valable sans migration. Le fichier n'est pas réécrit au lancement : il passe en version 2 à sa prochaine modification.
 

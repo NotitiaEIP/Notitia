@@ -115,6 +115,7 @@ impl From<Meeting> for meeting::Meeting {
             marks: Marks::default(),
             title: file.title,
             speakers: file.speakers,
+            edited: crate::meeting::Edited::default(),
             minutes: file.minutes.into(),
             transcript: file.transcript.into_iter().map(meeting::TranscriptLine::from).collect(),
             extra: Extra::new(),

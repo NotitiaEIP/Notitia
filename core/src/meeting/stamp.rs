@@ -24,19 +24,41 @@ pub(crate) mod key {
     pub(crate) const DUE: &str = "due";
     // Of the settings.
     pub(crate) const KEEP_AUDIO: &str = "keepAudio";
-    // Of a linked device: the name its owner gave it.
+    // Of a linked device: the name its owner gave it. Of a folder too.
     pub(crate) const NAME: &str = "name";
+    // Of how the user files a meeting, on their own devices only (src/library/organisation.rs).
+    pub(crate) const PINNED: &str = "pinned";
+    pub(crate) const FOLDER: &str = "folder";
+    pub(crate) const TAGS: &str = "tags";
+    pub(crate) const TRASHED: &str = "trashed";
 
     // Where the values of the actions are named, in a conflict or a trace: `actions/<id>/done`.
     pub(crate) const ACTIONS: &str = "actions/";
+    // What the user retyped over the minutes and the lines: `edited/summary`, `edited/decisions`, `edited/lines/<ms>`.
+    pub(crate) const EDITED: &str = "edited/";
+    pub(crate) const SUMMARY: &str = "summary";
+    pub(crate) const DECISIONS: &str = "decisions";
+    pub(crate) const LINES: &str = "lines/";
+
+    pub(crate) fn edited(value: &str) -> String {
+        format!("{EDITED}{value}")
+    }
+
+    pub(crate) fn edited_line(at_ms: u64) -> String {
+        format!("{EDITED}{LINES}{at_ms}")
+    }
 
     pub(crate) fn action(id: &str) -> String {
         format!("{ACTIONS}{id}/")
     }
 
-    // The action a value is of, and the value's own name: `actions/<id>/done` is the `done` of the action `<id>`. Any
-    // other name, a value of the meeting or one a newer app wrote, is kept whole.
+    // The action a value is of, and the value's own name: `actions/<id>/done` is the `done` of the action `<id>`, and
+    // every value under `edited/` is `edited`, what the user retyped. Any other name, a value of the meeting or one a
+    // newer app wrote, is kept whole.
     pub(crate) fn split(what: &str) -> (Option<ActionId>, &str) {
+        if what.starts_with(EDITED) {
+            return (None, &what[..EDITED.len() - 1]);
+        }
         let of_action = what
             .strip_prefix(ACTIONS)
             .and_then(|rest| rest.split_once('/'))
@@ -295,6 +317,17 @@ pub(crate) mod register {
 
         pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
             self.0.retain(|key, _| keep(key));
+        }
+
+        // The marks named under `prefix`, taken out and named without it: the values of a part, merged on their own.
+        pub(crate) fn take_within(&mut self, prefix: &str) -> Marks {
+            let within = self.0.extract_if(.., |key, _| key.starts_with(prefix));
+            Marks(within.map(|(key, mark)| (key[prefix.len()..].to_owned(), mark)).collect())
+        }
+
+        // Back under `prefix`, once merged.
+        pub(crate) fn put_within(&mut self, prefix: &str, marks: Marks) {
+            self.0.extend(marks.0.into_iter().map(|(key, mark)| (format!("{prefix}{key}"), mark)));
         }
     }
 

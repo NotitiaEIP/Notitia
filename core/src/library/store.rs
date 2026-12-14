@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use super::devices::{self, Devices};
 use super::identity;
 use super::index::{Index, Stat};
+use super::organisation::{self, Organisation};
 use super::sealed::{self, Kind};
 use super::settings::{self, Settings};
 use super::synced::{self, Synced};
@@ -34,6 +35,7 @@ const SETTINGS: &str = "settings";
 const LINK: &str = "link";
 const DEVICES: &str = "devices";
 const SYNCED: &str = "synced";
+const ORGANISATION: &str = "organisation";
 // The call of a model of the core under way, and those that took the app down (pipeline/guard.rs).
 const CALL: &str = "call";
 // Locked by the one session that keeps the meetings of the folder (Library::open_at), tried for half a second.
@@ -186,6 +188,15 @@ impl Store {
 
     pub fn keep_synced(&self, synced: &Synced) -> io::Result<()> {
         self.write_sealed(SYNCED, Kind::Synced, &synced::encode(synced).ok_or(io::ErrorKind::InvalidData)?)
+    }
+
+    pub fn organisation(&self) -> io::Result<Found<Organisation>> {
+        self.found(ORGANISATION, Kind::Organisation, organisation::decode)
+    }
+
+    pub fn keep_organisation(&self, organisation: &Organisation) -> io::Result<()> {
+        let json = organisation::encode(organisation).ok_or(io::ErrorKind::InvalidData)?;
+        self.write_sealed(ORGANISATION, Kind::Organisation, &json)
     }
 
     // None when there is no file, or it cannot be read: the guard then starts afresh.

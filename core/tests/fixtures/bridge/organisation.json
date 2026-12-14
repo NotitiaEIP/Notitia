@@ -1,0 +1,22 @@
+{
+  "requests": [
+    {"type":"organise","change":{"type":"pin","meeting":"recorded-1","on":true}},
+    {"type":"organise","change":{"type":"moveToFolder","meeting":"recorded-1","folder":"3f9a1c2b4d5e6f70"}},
+    {"type":"organise","change":{"type":"moveToFolder","meeting":"recorded-1"}},
+    {"type":"organise","change":{"type":"tags","meeting":"recorded-1","tags":["budget","RH"]}},
+    {"type":"organise","change":{"type":"trash","meetings":["recorded-1","recorded-2"]}},
+    {"type":"organise","change":{"type":"restore","meetings":["recorded-2"]}},
+    {"type":"organise","change":{"type":"purge","meetings":["recorded-1"]}},
+    {"type":"organise","change":{"type":"purge"}},
+    {"type":"organise","change":{"type":"createFolder","name":"Clients"}},
+    {"type":"organise","change":{"type":"renameFolder","folder":"3f9a1c2b4d5e6f70","name":"Clients 2027"}},
+    {"type":"organise","change":{"type":"deleteFolder","folder":"3f9a1c2b4d5e6f70"}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeSummary","text":"Mon résumé"}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeSummary"}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeDecisions","decisions":["Une","Deux"]}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeDecisions"}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeLine","atMs":724000,"text":"Bonjour"}},
+    {"type":"edit","meeting":"recorded-1","edit":{"type":"retypeLine","atMs":724000}}
+  ],
+  "event": {"type":"organisation","folders":[{"id":"3f9a1c2b4d5e6f70","name":"Clients"},{"id":"8b7c6d5e4f3a2b1c","name":"Confidentiel RH"}],"meetings":{"recorded-1":{"pinned":true,"folder":"3f9a1c2b4d5e6f70","tags":["budget","RH"]},"recorded-2":{"trashedAt":"2026-12-14T10:00:00Z"}},"writable":true}
+}

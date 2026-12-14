@@ -66,6 +66,13 @@ fn values(meeting: &Meeting) -> BTreeMap<String, (Value, Option<Stamp>)> {
     // What a newer app added: one field it marks, one it never does.
     values.insert("pinned".into(), (field(&json, "pinned"), stamp(&marks, "pinned")));
     values.insert("color".into(), (field(&json, "color"), None));
+    // What the user retyped, each value on its own: the summary, and the two lines a test retypes.
+    let edited = field(&json, "edited");
+    values.insert("edited/summary".into(), (field(&edited, "summary"), stamp(&marks, "edited/summary")));
+    for at_ms in ["0", "30000"] {
+        let key = format!("edited/lines/{at_ms}");
+        values.insert(key.clone(), (field(&field(&edited, "lines"), at_ms), stamp(&marks, &key)));
+    }
     let mut minutes = field(&json, "minutes");
     if let Some(actions) = minutes.pointer_mut("/minutes/actions").and_then(Value::as_array_mut) {
         for action in actions {
@@ -144,7 +151,7 @@ impl Device {
         };
         let action = if actions.is_empty() { ActionId::of_rank(0) } else { actions[draw.below(actions.len())].clone() };
         let owes = meeting.minutes == MinutesState::Writing && meeting.transcribed_ms.is_none();
-        match draw.below(if records { 13 } else { 9 }) {
+        match draw.below(if records { 15 } else { 11 }) {
             0 => {
                 let title = ["Point produit", "Revue", "Sprint", "Démo"][draw.below(4)];
                 Edit::Rename { title: title.into() }.apply(meeting, &here);
@@ -184,10 +191,18 @@ impl Device {
                 here.changed(meeting);
             }
             9 => {
+                let text = [None, Some("Résumé retapé"), Some("Autre résumé")][draw.below(3)].map(str::to_owned);
+                Edit::RetypeSummary { text }.apply(meeting, &here);
+            }
+            10 => {
+                let text = [None, Some("Bonjour"), Some("Salut")][draw.below(3)].map(str::to_owned);
+                Edit::RetypeLine { at_ms: [0, 30_000][draw.below(2)], text }.apply(meeting, &here);
+            }
+            11 => {
                 // Longer as it records, shorter as a cut end would make it.
                 meeting.lasted(draw.below(90) as u64 * 60_000, &here);
             }
-            10 => {
+            12 => {
                 if let Some(from_ms) = meeting.transcribed_ms {
                     let until_ms = (draw.below(3) != 0).then_some(from_ms + 30_000);
                     let mut held = mem::take(&mut meeting.transcript);
@@ -196,7 +211,7 @@ impl Device {
                     meeting.transcript = held;
                 }
             }
-            11 if owes => {
+            13 if owes => {
                 let action = |text: &str| ActionDraft { text: text.into(), owner: None, due: None, source: None };
                 let minutes = match draw.below(3) {
                     0 => MinutesDraft::Failed,
@@ -209,7 +224,7 @@ impl Device {
                 };
                 meeting.drafted(minutes, &here);
             }
-            12 if owes => {
+            14 if owes => {
                 meeting.rehear(&here);
             }
             _ => {}

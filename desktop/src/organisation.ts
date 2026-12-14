@@ -15,26 +15,27 @@ export function isTrashed(organisation: Organisation, id: string): boolean {
 }
 
 // The minutes as shown: the core's, with what the user retyped by hand laid over them.
-export function minutesShown(meeting: Meeting, organisation: Organisation): Minutes | undefined {
+export function minutesShown(meeting: Meeting): Minutes | undefined {
   const minutes = minutesOf(meeting);
-  const edits = entryOf(organisation, meeting.id).edits;
+  const edited = meeting.edited;
   if (!minutes) return undefined;
-  if (!edits) return minutes;
-  return { ...minutes, summary: edits.summary ?? minutes.summary, decisions: edits.decisions ?? minutes.decisions };
+  if (!edited) return minutes;
+  return { ...minutes, summary: edited.summary ?? minutes.summary, decisions: edited.decisions ?? minutes.decisions };
 }
 
-export function editedLine(organisation: Organisation, id: string, atMs: number): string | undefined {
-  return entryOf(organisation, id).edits?.lines?.[String(atMs)];
+export function editedLine(meeting: Meeting, atMs: number): string | undefined {
+  return meeting.edited?.lines?.[String(atMs)];
 }
 
-export function hasEdits(organisation: Organisation, id: string): boolean {
-  const edits = entryOf(organisation, id).edits;
-  return Boolean(edits && (edits.summary !== undefined || edits.decisions !== undefined || Object.keys(edits.lines ?? {}).length > 0));
+export function hasEdits(meeting: Meeting): boolean {
+  const edited = meeting.edited;
+  return Boolean(edited && (edited.summary !== undefined || edited.decisions !== undefined || Object.keys(edited.lines ?? {}).length > 0));
 }
 
-// Days before the trash deletes it for good, at least 0.
-export function daysLeft(trashedAt: number, now: Date = new Date()): number {
-  const left = trashedAt + TRASH_DAYS * DAY - now.getTime() / 1000;
+// Days before the trash deletes it for good, at least 0. Only the device that trashed it deletes it then: elsewhere it
+// stays in the trash until that one does.
+export function daysLeft(trashedAt: string, now: Date = new Date()): number {
+  const left = Date.parse(trashedAt) / 1000 + TRASH_DAYS * DAY - now.getTime() / 1000;
   return Math.max(0, Math.ceil(left / DAY));
 }
 

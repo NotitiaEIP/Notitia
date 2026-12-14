@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { initial, reduce } from "./state";
-import { type Change, type ConnectionEnd, type CoreEvent, parseEvent } from "./wire";
+import { type Change, type ConnectionEnd, type CoreEvent, type Edit, type OrganisationChange, parseEvent } from "./wire";
 
 // The examples of the bridge, which the tests of the core and of the phones read as well: a field renamed on one side
 // only breaks a test here (docs/adr/0004-pont-json.md).
@@ -56,6 +56,20 @@ describe("the examples of the core", () => {
     const asked = fixture<Array<{ type: string }>>("changes").map((change) => change.type);
     const written: Change["type"][] = ["edit", "delete", "rewrite"];
     for (const type of written) expect(asked).toContain(type);
+  });
+
+  it("file the meetings as the window reads and asks it", () => {
+    const { requests, event } = fixture<{ requests: Array<{ type: string; change?: { type: string }; edit?: { type: string } }>; event: CoreEvent }>("organisation");
+    const changes: OrganisationChange["type"][] = ["pin", "moveToFolder", "tags", "trash", "restore", "purge", "createFolder", "renameFolder", "deleteFolder"];
+    const edits: Edit["type"][] = ["retypeSummary", "retypeDecisions", "retypeLine"];
+    for (const request of requests) {
+      if (request.type === "organise") expect(changes).toContain(request.change?.type);
+      else expect(edits).toContain(request.edit?.type);
+    }
+    expect(parseEvent(JSON.stringify(event))).toEqual(event);
+    const state = reduce(initial, event);
+    expect(state.organisation.folders.map((folder) => folder.name)).toEqual(["Clients", "Confidentiel RH"]);
+    expect(state.organisation.meetings["recorded-2"]?.trashedAt).toBe("2026-12-14T10:00:00Z");
   });
 
   it("tell the linked devices, and forget one as the window asks it", () => {

@@ -90,8 +90,8 @@ impl fmt::Display for NoKey {
     }
 }
 
-// The key of the app, wiped from memory when it is dropped. It is given to the core, and it seals the file of the
-// organisation (organisation.rs) under a key of its own. No `Debug`: no log can print it.
+// The key of the app, wiped from memory when it is dropped. It is given to the core, and opens the file in which this
+// computer kept the organisation before the core held it (import.rs). No `Debug`: no log can print it.
 pub struct Material(Zeroizing<[u8; BYTES]>);
 
 impl Material {

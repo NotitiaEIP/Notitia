@@ -21,6 +21,8 @@ pub(super) enum Kind<'a> {
     Devices,
     // What the synchronisations left on this device (src/library/synced.rs): it names meetings and devices.
     Synced,
+    // How the user files the meetings (src/library/organisation.rs): it holds the names of folders and tags.
+    Organisation,
 }
 
 impl Kind<'_> {
@@ -33,6 +35,7 @@ impl Kind<'_> {
             Kind::Link => b"NTTLINK1",
             Kind::Devices => b"NTTDEVS1",
             Kind::Synced => b"NTTSYNC1",
+            Kind::Organisation => b"NTTORGA1",
         }
     }
 
@@ -45,6 +48,7 @@ impl Kind<'_> {
             Kind::Link => "notitia link 1",
             Kind::Devices => "notitia devices 1",
             Kind::Synced => "notitia synced 1",
+            Kind::Organisation => "notitia organisation 1",
         }
     }
 
@@ -53,7 +57,7 @@ impl Kind<'_> {
     fn about(self, header: &[u8]) -> Vec<u8> {
         match self {
             Kind::Meeting(id) | Kind::Deleted(id) => [header, id.as_str().as_bytes()].concat(),
-            Kind::Index | Kind::Link | Kind::Devices | Kind::Synced => header.to_vec(),
+            Kind::Index | Kind::Link | Kind::Devices | Kind::Synced | Kind::Organisation => header.to_vec(),
         }
     }
 }
@@ -119,6 +123,10 @@ mod tests {
     // the conflicts the user has not read yet would be lost.
     const SYNCED: &[u8] = include_bytes!("../../tests/fixtures/synced-sealed-v1");
     const SYNCED_V1: &[u8] = include_bytes!("../../tests/fixtures/synced-v1.json");
+    // organisation-v1.json, sealed once by key(1): how the user filed the meetings, opened by any later app, or every
+    // folder and every pin would be lost.
+    const ORGANISATION: &[u8] = include_bytes!("../../tests/fixtures/organisation-sealed-v1");
+    const ORGANISATION_V1: &[u8] = include_bytes!("../../tests/fixtures/organisation-v1.json");
     const CLEAR: &[u8] = b"{\"made up\":\"for the tests\"}";
 
     fn meeting(named: &MeetingId) -> Kind<'_> {
@@ -227,6 +235,15 @@ mod tests {
         assert_eq!(open(&key(1), Kind::Devices, SYNCED), Err(SecretError::Forged));
         assert_eq!(open(&key(1), Kind::Synced, DEVICES), Err(SecretError::Forged));
         assert_eq!(open(&key(2), Kind::Synced, SYNCED), Err(SecretError::Forged));
+    }
+
+    #[test]
+    fn the_witness_of_the_organisation_opens_as_it_was_sealed() {
+        assert_eq!(open(&key(1), Kind::Organisation, ORGANISATION).unwrap(), ORGANISATION_V1);
+        assert_eq!(&ORGANISATION[..MARK_BYTES], b"NTTORGA1");
+        assert_eq!(open(&key(1), Kind::Devices, ORGANISATION), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Organisation, DEVICES), Err(SecretError::Forged));
+        assert_eq!(open(&key(2), Kind::Organisation, ORGANISATION), Err(SecretError::Forged));
     }
 
     #[test]

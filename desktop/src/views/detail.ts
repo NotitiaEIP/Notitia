@@ -6,7 +6,7 @@ import { icon } from "../icons";
 import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
 import { type Owed, isRecording, owedMinutes, speechStatus, titleOf } from "../state";
 import { t } from "../strings";
-import type { Line, Meeting } from "../wire";
+import type { Edit, Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
 import { openSettings } from "./settings";
 
@@ -88,6 +88,7 @@ export function detailPane(app: App): HTMLElement {
       void app.player.play(atMs);
     };
     const ask = (change: Parameters<typeof app.organise>[0]) => void app.organise(change);
+    const retype = (edit: Edit) => void app.change({ type: "edit", meeting: meeting.id, edit });
 
     const title = h("input", {
       class: "title-input",
@@ -168,16 +169,16 @@ export function detailPane(app: App): HTMLElement {
       tagInput,
     );
 
-    const edited = hasEdits(organisation, meeting.id);
+    const edited = hasEdits(meeting);
     const badge = (shown: boolean) => shown && h("span", { class: "chip edited" }, t.edit.byHand);
 
     const sections: HTMLElement[] = [];
     const minutes = meeting.minutes;
-    const shown = minutesShown(meeting, organisation);
+    const shown = minutesShown(meeting);
     if (minutes.type === "written" && shown) {
       const { summary: text, decisions, actions } = shown;
-      const summaryEdited = entry.edits?.summary !== undefined;
-      const decisionsEdited = entry.edits?.decisions !== undefined;
+      const summaryEdited = meeting.edited?.summary !== undefined;
+      const decisionsEdited = meeting.edited?.decisions !== undefined;
       sections.push(
         h(
           "section",
@@ -187,9 +188,9 @@ export function detailPane(app: App): HTMLElement {
             ? h(
                 "div",
                 { class: "edit-block" },
-                field(text, t.detail.summary, (value) => ask({ type: "summary", meeting: meeting.id, text: value }), 6),
+                field(text, t.detail.summary, (value) => retype({ type: "retypeSummary", text: value }), 6),
                 h("p", { class: "muted small-text" }, t.edit.summaryHelp),
-                summaryEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "summary", meeting: meeting.id, text: null }) }, t.edit.revert),
+                summaryEdited && h("button", { class: "link", type: "button", onclick: () => retype({ type: "retypeSummary" }) }, t.edit.revert),
               )
             : h("p", { class: "summary" }, text || t.detail.noSummary),
         ),
@@ -201,9 +202,9 @@ export function detailPane(app: App): HTMLElement {
             ? h(
                 "div",
                 { class: "edit-block" },
-                field(decisions.join("\n"), t.detail.decisions, (value) => ask({ type: "decisions", meeting: meeting.id, decisions: value.split("\n").map((line) => line.trim()).filter(Boolean) }), 4),
+                field(decisions.join("\n"), t.detail.decisions, (value) => retype({ type: "retypeDecisions", decisions: value.split("\n").map((line) => line.trim()).filter(Boolean) }), 4),
                 h("p", { class: "muted small-text" }, t.edit.decisionsHelp),
-                decisionsEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "decisions", meeting: meeting.id, decisions: null }) }, t.edit.revert),
+                decisionsEdited && h("button", { class: "link", type: "button", onclick: () => retype({ type: "retypeDecisions" }) }, t.edit.revert),
               )
             : decisions.length > 0
               ? h("ul", { class: "decisions" }, ...decisions.map((decision) => h("li", {}, decision)))
@@ -250,7 +251,7 @@ export function detailPane(app: App): HTMLElement {
         "ol",
         { class: "transcript" },
         ...all.map((line) => {
-          const retyped = editedLine(organisation, meeting.id, line.atMs);
+          const retyped = editedLine(meeting, line.atMs);
           const said = (retyped ?? line.text)?.trim();
           const color = line.speaker ? voices[order.indexOf(line.speaker) % voices.length] : undefined;
           return h(
@@ -265,8 +266,8 @@ export function detailPane(app: App): HTMLElement {
                 ? h(
                     "div",
                     { class: "edit-block" },
-                    field(retyped ?? line.text ?? "", t.edit.editLine, (value) => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: value === (line.text ?? "") ? null : value }), 2),
-                    retyped !== undefined && h("button", { class: "link", type: "button", title: line.text ?? "", onclick: () => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: null }) }, t.edit.revert),
+                    field(retyped ?? line.text ?? "", t.edit.editLine, (value) => retype(value === (line.text ?? "") ? { type: "retypeLine", atMs: line.atMs } : { type: "retypeLine", atMs: line.atMs, text: value }), 2),
+                    retyped !== undefined && h("button", { class: "link", type: "button", title: line.text ?? "", onclick: () => retype({ type: "retypeLine", atMs: line.atMs }) }, t.edit.revert),
                   )
                 : h("p", { class: retyped !== undefined ? "retyped" : "", title: retyped !== undefined ? `${t.edit.original} : ${line.text ?? ""}` : "" }, said || t.detail.silent),
             ),
