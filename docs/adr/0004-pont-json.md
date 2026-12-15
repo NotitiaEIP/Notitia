@@ -11,6 +11,7 @@
 | Modifiée | Le 14 décembre 2026 par T-125 (#329) : le rangement, les textes retapés et l'événement `organisation` (ADR 0020, règle 39) |
 | Modifiée | Le 14 décembre 2026 par US-101 (#54) : l'envoi par fichier, trois fonctions qui rendent une connexion, et `file.json` (ADR 0020, règle 40) |
 | Modifiée | Le 15 décembre 2026 par US-104 (#403) : la demande `syncByHand` et son champ sur chaque appareil de `devices` (ADR 0020, règle 41) |
+| Modifiée | Le 15 décembre 2026 par T-158 (#406) : les demandes `search` et `stopSearch`, les événements `found` et `answer`, et `search.json` (ADR 0023, décision 22) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |

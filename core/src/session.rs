@@ -16,6 +16,7 @@ use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
 use crate::pipeline::guard::Cause;
 use crate::recorder::{Command, Recorder, State};
+use crate::search::{Answer, Answering, Found, Kind, Question, SearchId, Searched};
 use crate::secret::Key;
 use crate::secret::code::{Code, Cost};
 use crate::secret::noise::PublicKey;
@@ -47,6 +48,11 @@ pub enum Request {
     Organise(Organise),
     // The user turns the automatic sync with a linked device off, or on again: on this device only (rule 41).
     SyncByHand(PublicKey, bool),
+    // What the user typed in the search, in place of the search before: words are found at once, a question answered
+    // step by step (docs/adr/0023-recherche.md). Told as events that name the search.
+    Search(SearchId, Searched),
+    // The search shown is left: nothing more is told of its question.
+    StopSearch,
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -63,6 +69,8 @@ enum Asked {
     Reached { key: PublicKey, address: Address },
     Organise { change: Organise },
     SyncByHand { key: PublicKey, on: bool },
+    Search { search: SearchId, text: Searched },
+    StopSearch,
 }
 
 impl Request {
@@ -81,14 +89,16 @@ impl Request {
                 Asked::Reached { key, address } => Request::Reached(key, address),
                 Asked::Organise { change } => Request::Organise(change),
                 Asked::SyncByHand { key, on } => Request::SyncByHand(key, on),
+                Asked::Search { search, text } => Request::Search(search, text),
+                Asked::StopSearch => Request::StopSearch,
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
     }
 }
 
-// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json, recorder.json, board.json
-// and devices.json hold one of each kind, which every app reads in its own tests.
+// Crosses the bridge as text, written here as it stands: tests/fixtures/bridge/events.json, recorder.json, board.json,
+// devices.json and search.json hold one of each kind, which every app reads in its own tests.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event<'a> {
@@ -97,6 +107,10 @@ pub enum Event<'a> {
     Engines(&'a Catalogue),
     // The board of the day an app asked for, told to the one who asked.
     Board(&'a Board),
+    // The lines a search of words found.
+    Found(&'a Found),
+    // Where a question is, at each step.
+    Answer(&'a Answer),
     // Already tagged with its own kind.
     #[serde(untagged)]
     Library(&'a library::Event),
@@ -174,7 +188,9 @@ impl Session {
         let told = listener.clone();
         let engines = Arc::new(Engines::new(runtimes, move |catalogue| told.on_event(&Event::Engines(catalogue))));
         // A system that cannot give a thread cannot keep a meeting either.
-        let pipeline = Pipeline::spawn(library.clone(), engines.clone()).map_err(|_| LibraryError::Unreadable)?;
+        let answers = listener.clone();
+        let tell = move |answer: &Answer| answers.on_event(&Event::Answer(answer));
+        let pipeline = Pipeline::spawn(library.clone(), engines.clone(), tell).map_err(|_| LibraryError::Unreadable)?;
         let (waker, told) = (pipeline.waker(), listener.clone());
         let tell = move |state: &State| {
             waker.recorded(state);
@@ -288,6 +304,8 @@ impl Session {
             Request::Organise(change) => {
                 let _told_as_events = self.organise(change);
             }
+            Request::Search(search, text) => self.search(search, text.text()),
+            Request::StopSearch => self.pipeline.stop_search(),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             // Without the meetings in the trash, as the computer shows them: their actions remind no one.
             Request::Board(ask) => {
@@ -299,6 +317,27 @@ impl Session {
                 });
                 self.listener.on_event(&Event::Board(&board));
             }
+        }
+    }
+
+    // The question before is no longer awaited, whatever this one is. Words are found on the caller's thread, from the
+    // lines of every meeting. A question is answered by the pipeline, unless this device has nothing to answer it with.
+    fn search(&self, search: SearchId, text: &str) {
+        let question = match Kind::of(text) {
+            Kind::Words => {
+                self.pipeline.stop_search();
+                let found = self.library.find(search, text);
+                return self.listener.on_event(&Event::Found(&found));
+            }
+            Kind::Question => Question { search, text: text.trim().to_owned() },
+        };
+        let catalogue = self.engines.current();
+        if self.library.has_key() && catalogue.embedding().is_some() && catalogue.text().is_some() {
+            self.listener.on_event(&Event::Answer(&Answer::of(&question, Answering::Looking)));
+            self.pipeline.ask(question);
+        } else {
+            self.pipeline.stop_search();
+            self.listener.on_event(&Event::Answer(&Answer::of(&question, Answering::Unavailable)));
         }
     }
 
@@ -405,6 +444,7 @@ mod tests {
     use crate::meeting::{ActionId, KeepAudio, MinutesState, key};
     use crate::recorder::testing::sound;
     use crate::recorder::{Problem, Progress};
+    use crate::search::{SearchId, Searched};
     use crate::secret::testing::key;
     use crate::speech::testing::{quiet, talk};
     use crate::testing::each_damaged;
@@ -419,6 +459,7 @@ mod tests {
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
     const ORGANISATION: &str = include_str!("../tests/fixtures/bridge/organisation.json");
     const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
+    const SEARCH: &str = include_str!("../tests/fixtures/bridge/search.json");
 
     // The side of an app: each event as it crossed.
     #[derive(Default)]
@@ -1369,6 +1410,115 @@ mod tests {
         assert_eq!(chosen(&session).as_deref(), Some("gateway-transcribe"));
     }
 
+    fn line(at_ms: u64, speaker: Option<&str>, text: &str) -> crate::meeting::TranscriptLine {
+        let line = crate::meeting::testing::line(at_ms, text);
+        crate::meeting::TranscriptLine { speaker: speaker.map(str::to_owned), ..line }
+    }
+
+    // Begun `hour` o'clock on the day of the example, the later the higher in the list, saying `lines`.
+    fn saying(name: &str, hour: u8, lines: Vec<crate::meeting::TranscriptLine>) -> Meeting {
+        let started_at = utc_datetime!(2026-12-15 0:00) + time::Duration::hours(i64::from(hour));
+        Meeting { started_at, offset_minutes: Some(60), transcript: lines, ..meeting(name) }
+    }
+
+    fn searched(search: &str, text: &str) -> Request {
+        Request::Search(SearchId::try_from(search.to_owned()).unwrap(), Searched::try_from(text.to_owned()).unwrap())
+    }
+
+    fn answers(app: &App) -> Vec<Value> {
+        app.told().into_iter().filter(|event| event["type"] == "answer").collect()
+    }
+
+    #[test]
+    fn the_search_crosses_as_the_apps_write_and_read_it() {
+        let fixture: Value = serde_json::from_str(SEARCH).unwrap();
+        let requests: Vec<Option<Request>> =
+            fixture["requests"].as_array().unwrap().iter().map(|request| Request::read(&request.to_string())).collect();
+        let question = "Où en est le budget ?";
+        assert_eq!(
+            requests,
+            [Some(searched("s-1", "budget")), Some(searched("s-2", question)), Some(Request::StopSearch)]
+        );
+
+        let folder = tempfile::tempdir().unwrap();
+        let lines = vec![
+            line(0, Some("1"), "On garde le budget pour le domaine."),
+            line(4_000, Some("2"), "Le budget reste à zéro."),
+        ];
+        kept(&folder, &[saying("recorded-1", 9, lines)]);
+        let (app, session) = opened(&folder);
+        let sample = saying("sample-1", 8, vec![line(60_000, None, "Budget du serveur : 40 euros par mois.")]);
+        session.apply(Request::Meetings(Change::Lend { meetings: vec![sample] }));
+        ask(&session, &fixture["requests"][0].to_string());
+        assert_eq!(app.told().last(), Some(&fixture["found"]));
+        ask(&session, r#"{"type":"search","search":"s-3","text":"zèbre"}"#);
+        assert_eq!(app.told().last(), Some(&fixture["nothingFound"]));
+
+        let asking = |search: &str| session.apply(searched(search, question));
+        // No engine to answer with yet.
+        asking("s-4");
+        let engines = r#"[{"kind":"embedding","name":"gateway-embed","remote":true},
+            {"kind":"text","name":"gateway-answer","remote":true,"contextTokens":8192,"replyTokens":1024}]"#;
+        let lender = Lending::answering(&[
+            // The passages of the meeting kept, then the question: the closer to the second passage.
+            r#"{"type":"embedded","vectors":[[1.0,0.0],[0.0,1.0]]}"#,
+            r#"{"type":"embedded","vectors":[[0.6,0.8]]}"#,
+            r#"{"type":"written","text":"Le budget reste à zéro [1].\nFOLLOW-UP: Et la démo ?"}"#,
+            r#"{"type":"embedded","vectors":[[0.6,0.8]]}"#,
+            r#"{"type":"written","text":"NOTHING"}"#,
+        ]);
+        session.offer(Offer::read(engines).unwrap(), lender.clone());
+        session.settled();
+        ask(&session, &fixture["requests"][1].to_string());
+        session.settled();
+        asking("s-5");
+        session.settled();
+        // The gateway answers no more.
+        asking("s-6");
+        session.settled();
+        assert_eq!(Value::Array(answers(&app)), fixture["answers"]);
+        let asked: Value = serde_json::from_str(&lender.asked()[1].1).unwrap();
+        assert_eq!(asked, serde_json::json!({"type": "embed", "texts": [question]}), "the question alone (#180)");
+    }
+
+    #[test]
+    fn a_search_of_words_reads_every_meeting_but_those_in_the_trash() {
+        let folder = tempfile::tempdir().unwrap();
+        let budget = || vec![line(0, None, "Le budget.")];
+        let being_heard = Meeting { transcribed_ms: Some(30_000), ..saying("recorded-2", 10, budget()) };
+        let mut retyped = saying("recorded-3", 11, vec![line(0, None, "Le budjet.")]);
+        retyped.edited.lines.insert(0, "Le budget.".into());
+        kept(&folder, &[saying("recorded-1", 9, budget()), being_heard, retyped, saying("recorded-4", 12, budget())]);
+        let (app, session) = opened(&folder);
+        session.apply(Request::Meetings(Change::Lend { meetings: vec![saying("sample-1", 8, budget())] }));
+        ask(&session, r#"{"type":"organise","change":{"type":"trash","meetings":["recorded-4"]}}"#);
+        session.apply(searched("s-1", "BUDGET"));
+        let found = app.told().pop().unwrap();
+        let meetings: Vec<&Value> =
+            found["meetings"].as_array().unwrap().iter().map(|found| &found["meeting"]).collect();
+        assert_eq!(meetings, ["recorded-3", "recorded-2", "recorded-1", "sample-1"]);
+        assert_eq!(found["count"], 4);
+    }
+
+    #[test]
+    fn a_search_is_named_and_bounded_or_refused() {
+        let search = |search: &str, text: &str| {
+            serde_json::json!({"type": "search", "search": search, "text": text}).to_string()
+        };
+        assert!(Request::read(&search(&"s".repeat(64), &"é".repeat(1_000))).is_some());
+        for unsound in [
+            search("", "budget"),
+            search(&"s".repeat(65), "budget"),
+            search("s\n1", "budget"),
+            search("s-1", &"é".repeat(1_001)),
+            r#"{"type":"search","search":"s-1"}"#.into(),
+            r#"{"type":"search","text":"budget"}"#.into(),
+            r#"{"type":"search","search":7,"text":"budget"}"#.into(),
+        ] {
+            assert_eq!(Request::read(&unsound), None, "{unsound}");
+        }
+    }
+
     #[test]
     fn every_change_the_apps_write_is_still_a_request() {
         let changes: Vec<Value> = serde_json::from_str(CHANGES).unwrap();
@@ -1389,6 +1539,8 @@ mod tests {
         let requests = requests.chain(board["requests"].as_array().unwrap());
         let models: Value = serde_json::from_str(MODELS).unwrap();
         let requests = requests.chain(models["requests"].as_array().unwrap());
+        let search: Value = serde_json::from_str(SEARCH).unwrap();
+        let requests = requests.chain(search["requests"].as_array().unwrap());
         let texts: Vec<String> = requests.map(Value::to_string).collect();
         let good: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
         each_damaged(&good, 2_000, |text| {

@@ -7,6 +7,7 @@ mod prompt;
 mod reply;
 
 pub use draft::{Draft, Step};
+pub(crate) use reply::without_reasoning;
 
 // The minutes of a meeting, written by a text engine from its transcript: what it is asked, how its answer is read,
 // and how an hour no model reads at once is cut into slices, then merged. No thread and no disk: the pipeline calls

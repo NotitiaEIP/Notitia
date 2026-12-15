@@ -8,6 +8,7 @@
 | Modifiée | Le 27 novembre 2026 par T-97 (#266) : l'audio effacé ferme la transcription, et un `heard` refusé d'une réunion passée à autre chose n'est pas mis de côté ([ADR 0015](0015-audio-30-jours.md)) |
 | Modifiée | Le 28 novembre 2026 par T-83 (#248) : un appel d'un modèle du cœur est gardé contre la boucle de plantages, et son modèle rendu au repos ([ADR 0018](0018-modeles-du-coeur.md)) |
 | Modifiée | Le 15 décembre 2026 par T-157 (#405) : l'index de recherche, dernier travail de `next`, seulement quand rien n'est enregistré ([ADR 0023](0023-recherche.md)) |
+| Modifiée | Le 15 décembre 2026 par T-158 (#406) : une question passe avant tout travail, enregistrement compris, et arrête l'appel en cours, refait après ([ADR 0023](0023-recherche.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-94 (#260), moitié cœur de T-38 (#141) |

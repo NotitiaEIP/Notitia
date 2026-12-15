@@ -2,11 +2,22 @@ use std::io;
 
 use super::{Library, lock};
 use crate::meeting::MeetingId;
-use crate::search::Index;
+use crate::search::{self, Found, Index, SearchId};
 
 // The search files of the meetings (src/search/index.rs): a cache of this device beside each meeting kept, which the
 // link never sends. The store deletes them with their meeting, and at launch those whose meeting is gone.
 impl Library {
+    // The lines that say every word of `text`, in the meetings out of the trash, samples included, as the list orders
+    // them. Each meeting is read whole, one at a time, on the caller's thread: a meeting still heard is found too, and a
+    // meeting gone meanwhile, or whose file cannot be read, is not.
+    pub(crate) fn find(&self, search: SearchId, text: &str) -> Found {
+        let trashed = self.trashed();
+        let listed: Vec<MeetingId> = self.view(|meetings| {
+            meetings.iter().filter(|meeting| !trashed.contains(&meeting.id)).map(|meeting| meeting.id.clone()).collect()
+        });
+        search::find(search, text, listed.iter().filter_map(|id| self.meeting(id).ok()))
+    }
+
     // Their meeting and tag, from their names: nothing is opened.
     pub(crate) fn searches(&self) -> io::Result<Vec<(MeetingId, String)>> {
         self.store.search_files()

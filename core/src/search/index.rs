@@ -65,6 +65,14 @@ impl Index {
         &self.head.passages
     }
 
+    // Each passage with how close it is to `question`, a vector held as those of the passages are: none for a vector of
+    // another size, which another model made. At most 4,096 products of 127 by 127: far from what an i32 holds.
+    pub(crate) fn scores<'a>(&'a self, question: &'a [i8]) -> impl Iterator<Item = (&'a Passage, i32)> + 'a {
+        let fits = question.len() == self.head.dimensions;
+        let score = move |vector: &[i8]| vector.iter().zip(question).map(|(a, b)| i32::from(*a) * i32::from(*b)).sum();
+        self.vectors().filter(move |_| fits).map(move |(passage, vector)| (passage, score(vector)))
+    }
+
     // Each passage with its vector.
     fn vectors(&self) -> impl Iterator<Item = (&Passage, &[i8])> {
         self.head.passages.iter().zip(self.vectors.chunks_exact(self.head.dimensions.max(1)))
@@ -141,7 +149,7 @@ impl Building {
 
 // Of a length of 1, so that the score of two vectors is the sum of their products. None for a vector of nothing, or
 // one that holds what is not a number.
-fn quantized(vector: &[f32]) -> Option<Vec<i8>> {
+pub(crate) fn quantized(vector: &[f32]) -> Option<Vec<i8>> {
     let length = vector.iter().map(|value| f64::from(*value).powi(2)).sum::<f64>().sqrt();
     let usable = length.is_finite() && length > 0.0;
     usable.then(|| vector.iter().map(|value| (f64::from(*value) / length * SCALE).round() as i8).collect())
@@ -304,6 +312,16 @@ mod tests {
         assert_eq!(building.next(16), ["a"]);
         assert!(building.add(&[vec![0.0, 0.0, 1.0]], 16));
         assert_eq!(vectors(&building.built().unwrap()), [("a", vec![0, 0, 127]), ("c", vec![127, 0, 0])]);
+    }
+
+    #[test]
+    fn a_passage_scores_how_close_its_vector_is_to_the_question() {
+        let index = witness();
+        let question = quantized(&[0.6, -0.8, 0.0, 0.0]).unwrap();
+        let scores: Vec<(&str, i32)> =
+            index.scores(&question).map(|(passage, score)| (passage.text.as_str(), score)).collect();
+        assert_eq!(scores, [("On garde le 15 novembre pour la démo.", 9_652), ("Le budget reste à zéro.", 16_180)]);
+        assert_eq!(index.scores(&[1, 2]).count(), 0, "a vector of another size says nothing of these");
     }
 
     #[test]
