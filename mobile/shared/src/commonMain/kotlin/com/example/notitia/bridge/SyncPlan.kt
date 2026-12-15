@@ -32,6 +32,10 @@ internal class SyncPlan(private val settle: Duration = SETTLE, private val every
     val wake: Duration?
         get() = listOfNotNull(settleAt, tickAt).minOrNull()
 
+    // No synchronisation runs and none is owed: one the user asked for has said all it will.
+    val idle: Boolean
+        get() = running == null && !owed
+
     fun opened(now: Duration): Run? {
         open = true
         return moment(now)

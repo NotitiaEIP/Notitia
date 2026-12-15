@@ -6,6 +6,7 @@ import com.example.notitia.meeting.SyncProblem
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -32,9 +33,15 @@ private val REMEMBERED = 10.minutes
 // The announcements this app has seen, so that one seen again is no moment: a few hundred bytes at most.
 private const val MOST_SEEN = 64
 
+// How long a synchronisation the user asked for may wait for its devices (rule 41): the search finds a computer that
+// moved within seconds, and a last address that stays silent costs 10 s. Never closed while a synchronisation runs.
+internal val ASKED = 30.seconds
+
 // This phone synchronises on its own with the devices it is linked to, in the foreground (docs/adr/0020, rule 37):
 // SyncPlan says when, this carries each synchronisation, one at a time. Every input goes through one coroutine, the
-// only one that touches the plan and what is remembered between two synchronisations, so neither needs a lock.
+// only one that touches the plan and what is remembered between two synchronisations, so neither needs a lock. The user
+// may sync by hand with a device instead (rule 41): a synchronisation then takes it only while they asked for it, and
+// the plan stops while every device is synced by hand and none is asked for.
 internal class CoreSyncs(
     private val session: CoreSession,
     private val dialer: LinkDialer,
@@ -49,6 +56,9 @@ internal class CoreSyncs(
 ) {
     private sealed interface Input {
         data class Foreground(val now: Boolean) : Input
+
+        // The user asked to sync with a device synced by hand.
+        data class Asked(val key: String) : Input
 
         // The change counter of the session, as it was told.
         data class Changes(val count: Long) : Input
@@ -69,6 +79,12 @@ internal class CoreSyncs(
     private val carrying = MutableStateFlow<String?>(null)
     private val troubled = MutableStateFlow(emptyMap<String, SyncProblem>())
 
+    // What the plan and the search follow: the foreground, unless every device is synced by hand and none asked for.
+    private val acting = MutableStateFlow(false)
+
+    // The devices synced by hand the user asked for, while the window is open: read by a synchronisation as it goes.
+    private val askedFor = MutableStateFlow(emptySet<String>())
+
     // Each live announcement, read by every synchronisation as it goes.
     private val announced = MutableStateFlow(emptySet<Announcement>())
 
@@ -82,6 +98,11 @@ internal class CoreSyncs(
     private var accounted = 0L
     private var timer: Job? = null
     private var timerAt: Duration? = null
+    private var shown = false
+    private var byHand = emptySet<String>()
+
+    // When the window of the devices asked for stops waiting, while it is open.
+    private var askedUntil: Duration? = null
 
     // The key of the device a connection is carried with, while it is.
     val syncing: StateFlow<String?> = carrying.asStateFlow()
@@ -90,14 +111,23 @@ internal class CoreSyncs(
     // forgets the silence.
     val problems: StateFlow<Map<String, SyncProblem>> = troubled.asStateFlow()
 
+    // The devices the user asked to sync with, while the window is open: what was found is not told yet.
+    val asking: StateFlow<Set<String>> = askedFor.asStateFlow()
+
     init {
         scope.launch {
-            // Once the meetings are listed, the devices are: the core tells them as it opens.
+            // Once the meetings are listed, the devices are, with the choice to sync by hand with each: the core tells
+            // them as it opens.
             session.meetings.first { it != null }
             accounted = session.changes.value
             follow()
             for (input in inputs) take(input)
         }
+    }
+
+    // Taken only in the foreground, for a device synced by hand: anything else is a touch the screen no longer shows.
+    fun syncNow(key: String) {
+        inputs.trySend(Input.Asked(key))
     }
 
     private fun follow() {
@@ -112,9 +142,9 @@ internal class CoreSyncs(
                 was = now
             }
         }
-        // The search runs while it can find anything: in the foreground, linked to a device, and let reach the network.
+        // The search runs while it can find anything: while the plan runs, linked to a device, and let reach the network.
         scope.launch {
-            combine(foreground, session.linkedDevices) { open, devices -> open && devices.isNotEmpty() }
+            combine(acting, session.linkedDevices) { open, devices -> open && devices.isNotEmpty() }
                 .distinctUntilChanged()
                 .collectLatest { searching ->
                     try {
@@ -137,13 +167,27 @@ internal class CoreSyncs(
     private fun take(input: Input) {
         val now = clock()
         val run = when (input) {
-            is Input.Foreground -> if (input.now) {
-                troubles.opened()
-                troubled.value = troubles.now
-                plan.opened(now)
-            } else {
-                plan.closed()
+            // A return forgets the silence even with the sync by hand: the note would speak of another network.
+            is Input.Foreground -> {
+                if (input.now && !shown) {
+                    troubles.opened()
+                    troubled.value = troubles.now
+                }
+                shown = input.now
                 null
+            }
+            // Never taken where turn would drop it at once: the button would flash « Synchronisation… ». A device asked
+            // for while a synchronisation runs goes in the one after it, and the window waits for it from the touch.
+            is Input.Asked -> {
+                val byHand = session.linkedDevices.value.any { it.key == input.key && it.syncByHand }
+                if (shown && byHand && input.key !in askedFor.value) {
+                    askedFor.value += input.key
+                    askedUntil = now + ASKED
+                    troubles.asked(input.key)
+                    if (acting.value) plan.moment(now) else null
+                } else {
+                    null
+                }
             }
             // A change counted by a synchronisation, or told while one runs, is the synchronisation's.
             is Input.Changes -> {
@@ -160,15 +204,58 @@ internal class CoreSyncs(
                 plan.due(now)
             }
             is Input.Ended -> end(input.pass, now)
+            // A device turned back to automatic is synchronised at once, as the switch says; the plan opened by turn
+            // does when no other kept it running.
             is Input.Listed -> {
                 troubles.listed(input.devices)
                 troubled.value = troubles.now
-                null
+                val freed = input.devices.any { !it.syncByHand && it.key in byHand }
+                byHand = input.devices.filter { it.syncByHand }.map { it.key }.toSet()
+                if (freed && acting.value) plan.moment(now) else null
             }
         }
         run?.let { start(now) }
-        rearm()
+        turn(now)?.let { start(now) }
+        rearm(now)
     }
+
+    // The plan opens and closes as the foreground, the switches and the window say. The window closes only once no
+    // synchronisation runs or is owed, so that none is said silent while it still carries, and none owed is lost.
+    private fun turn(now: Duration): SyncPlan.Run? {
+        val devices = session.linkedDevices.value
+        // Out of the window without a word: the app left, or the device went back to automatic, or was forgotten.
+        drop(askedFor.value.filter { key -> !shown || devices.none { it.key == key && it.syncByHand } })
+        askedUntil?.let { until ->
+            if (plan.idle && (now >= until || troubles.askedAnswered)) {
+                troubles.askedEnded(devices)
+                troubled.value = troubles.now
+                drop(askedFor.value)
+            }
+        }
+        val wanted = shown && (devices.isEmpty() || devices.any { !it.syncByHand } || askedFor.value.isNotEmpty())
+        if (wanted == acting.value) return null
+        acting.value = wanted
+        return if (wanted) {
+            troubles.opened()
+            troubled.value = troubles.now
+            plan.opened(now)
+        } else {
+            plan.closed()
+            null
+        }
+    }
+
+    private fun drop(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        troubles.dropAsked(keys)
+        askedFor.value -= keys.toSet()
+        if (askedFor.value.isEmpty()) askedUntil = null
+    }
+
+    // A device a synchronisation takes, read at its sources as it goes, so that a switch turned off holds at once: the
+    // coroutine of the inputs may not have taken it yet.
+    private fun takes(key: String) =
+        session.linkedDevices.value.any { it.key == key && (!it.syncByHand || key in askedFor.value) }
 
     // A door seen for the first time is a moment, unless the synchronisation under way, or the last one, reached its
     // address: the search finds the computer a second after the opening's synchronisation has.
@@ -220,9 +307,10 @@ internal class CoreSyncs(
         }
     }
 
-    // One timer, for the time the plan says: early or late, due reads the time again.
-    private fun rearm() {
-        val at = plan.wake
+    // One timer, for the time the plan says or the window asked for ends: early or late, due reads the time again. A
+    // window past its time waits for the end of its synchronisation, with no timer.
+    private fun rearm(now: Duration) {
+        val at = listOfNotNull(plan.wake, askedUntil?.takeIf { it > now }).minOrNull()
         if (at == timerAt) return
         timer?.cancel()
         timerAt = at
@@ -234,14 +322,16 @@ internal class CoreSyncs(
         }
     }
 
-    // Each linked device in turn, the ones reached before first, while the app stays in the foreground: a connection
-    // under way ends on its own, bounded by the quiet of its socket, and no other starts.
+    // Each linked device it takes in turn, the ones reached before first, while the app stays in the foreground: a
+    // connection under way ends on its own, bounded by the quiet of its socket, and no other starts. A device turned to
+    // sync by hand meanwhile is left, and nothing is said of it.
     private suspend fun carry(pass: Pass) {
         if (!dialer.allowed) return
         val subnets = withContext(io) { dialer.subnets() }
-        for (device in session.linkedDevices.value.sortedBy { it.address == null }) {
+        devices@ for (device in session.linkedDevices.value.filter { takes(it.key) }.sortedBy { it.address == null }) {
             for (address in pass.candidates(device, announced.value, subnets)) {
                 if (!foreground.value) return
+                if (!takes(device.key)) continue@devices
                 val tried = attempt(device, address) ?: return
                 pass.tried(device, address, tried, announced.value)
                 if (tried !is Attempt.Elsewhere && tried != Attempt.Silent) break

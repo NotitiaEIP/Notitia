@@ -10,6 +10,7 @@
 | Modifiée | Le 4 décembre 2026 par T-124 (#328) : les trames du lien passent en octets, un second objet `BridgeConnection`, la règle 5 change, deux fixtures de plus (ADR 0020) |
 | Modifiée | Le 14 décembre 2026 par T-125 (#329) : le rangement, les textes retapés et l'événement `organisation` (ADR 0020, règle 39) |
 | Modifiée | Le 14 décembre 2026 par US-101 (#54) : l'envoi par fichier, trois fonctions qui rendent une connexion, et `file.json` (ADR 0020, règle 40) |
+| Modifiée | Le 15 décembre 2026 par US-104 (#403) : la demande `syncByHand` et son champ sur chaque appareil de `devices` (ADR 0020, règle 41) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |
@@ -66,6 +67,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `forgetDevice` | `key` : l'appareil relié qu'on oublie, refusé ensuite partout (ADR 0020) |
 | `dismissConflicts` | `meeting`, et `conflicts` facultatif (`what`, `kept`, `lost` de chacun) : l'utilisateur a lu les conflits affichés de cette réunion, retirés à l'identique sur cet appareil seulement. Un conflit noté depuis reste ; sans `conflicts`, tous partent (ADR 0020, règle 34) |
 | `reached` | `key`, `address` : où l'app a joint cet appareil relié par une synchro, `ip:port`, retenu sur cet appareil seulement et redit par `devices` (ADR 0020, règles 34 et 37) |
+| `syncByHand` | `key`, `on` : l'utilisateur coupe la synchro automatique avec cet appareil relié, ou la réactive. Retenu sur cet appareil-ci seulement et redit avec lui par `devices`. Une clé qui n'est pas reliée ne change rien (ADR 0020, règle 41) |
 
 | Réglage (`type`) | Champs |
 | --- | --- |
@@ -95,7 +97,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `engines` | `speech`, `text`, `embedding` : les moteurs que le cœur connaît, le choisi d'abord (ADR 0010) |
 | `settings` | `keepAudio` : tous les réglages, dits juste après `listed`, puis à chaque changement (ADR 0016) |
 | `board` | `today`, `toComplete`, `groups`, `done`, `open`, `late`, `people`, `lateByMeeting` : le tableau des actions de ce jour, par référence. Dit à celui qui a demandé, jamais de lui-même (ADR 0017) |
-| `devices` | `devices` : les appareils reliés (`key`, `device`, `name`, `syncedAt` dès leur première synchro avec celui-ci, et `address` dès que l'app l'a dit par `reached`), sans celui-ci. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
+| `devices` | `devices` : les appareils reliés (`key`, `device`, `name`, `syncedAt` dès leur première synchro avec celui-ci, et `address` dès que l'app l'a dit par `reached`), sans celui-ci, avec `syncByHand: true` pour ceux que l'utilisateur synchronise à la main. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
 | `conflicts` | `device`, `conflicts` : cet appareil, et les valeurs de réunions qu'un autre appareil a écrites aussi (`meeting`, `what`, `kept`, `lost`), jusqu'à ce que l'utilisateur les lise. Le cœur y lit le nom de chaque valeur : `field`, son nom propre (`title`, `done`…), et `action`, l'action dont elle est, absente sinon. Dit après `devices` au lancement puis à chaque changement (ADR 0020, règles 34 et 38) |
 | `organisation` | `folders` (`id`, `name`, par nom), `meetings` (par identifiant : `pinned`, `folder` s'il existe encore, `tags`, `trashedAt`, les réunions sans rangement omises), `writable` : faux sans clé ou sur un fichier illisible. Dit au lancement puis à chaque changement ; le téléphone l'ignore (ADR 0020, règle 39) |
 

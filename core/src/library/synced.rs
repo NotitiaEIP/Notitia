@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use time::UtcDateTime;
@@ -13,7 +13,8 @@ use crate::secret::noise::PublicKey;
 
 // What the synchronisations left on this device alone (docs/adr/0020-lien-entre-appareils.md, rule 34): when each
 // linked device last synced with it, and the values of a meeting two devices wrote of which it kept one, until the user
-// has read them. Never sent: each device says what happened to it. Sealed, as it names meetings and devices.
+// has read them; and the linked devices the user syncs with by hand (rule 41). Never sent: each device says what
+// happened to it, and chooses for itself. Sealed, as it names meetings and devices.
 const VERSION: u32 = 1;
 // The longest name of a value: `actions/`, an identifier of an action and the name of its value.
 const MOST_WHAT: usize = 128;
@@ -30,6 +31,11 @@ pub(crate) struct Synced {
     // The last word on each value: a value lost again replaces what was told of it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conflicts: BTreeMap<MeetingId, Vec<Conflict>>,
+    // The linked devices this one syncs with only when the user asks (rule 41): absent while it syncs with each on its
+    // own, as before it could be chosen. A choice of this device alone: shared, it could only travel by a sync, which
+    // it may stop.
+    #[serde(default, rename = "syncByHand", skip_serializing_if = "BTreeSet::is_empty")]
+    pub by_hand: BTreeSet<PublicKey>,
     // What a newer app keeps here and this one does not know: written back as it was.
     #[serde(flatten)]
     pub extra: Extra,
@@ -165,9 +171,10 @@ impl Synced {
     }
 
     fn keep_devices(&mut self, linked: impl Fn(&PublicKey) -> bool) -> bool {
-        let before = self.devices.len();
+        let before = (self.devices.len(), self.by_hand.len());
         self.devices.retain(|key, _| linked(key));
-        self.devices.len() != before
+        self.by_hand.retain(|key| linked(key));
+        (self.devices.len(), self.by_hand.len()) != before
     }
 
     fn noted(&self) -> Vec<Noted> {
@@ -226,6 +233,22 @@ impl Library {
         self.tell_devices();
     }
 
+    // The user turned the automatic sync with `key` off, or on again: for a linked device only, so that a key forgotten
+    // meanwhile leaves nothing. Told with the devices when it changed.
+    pub(crate) fn choose_sync_by_hand(&self, key: PublicKey, on: bool) {
+        if self.standing(&key) != Standing::Linked {
+            return;
+        }
+        let mut notes = lock(&self.notes);
+        let changed = if on { notes.synced.by_hand.insert(key) } else { notes.synced.by_hand.remove(&key) };
+        if !changed {
+            return;
+        }
+        self.keep_notes(&notes);
+        drop(notes);
+        self.tell_devices();
+    }
+
     // What a meeting received lost, under `behind`, as the meeting it was merged into: a meeting deleted meanwhile is
     // not noted.
     pub(super) fn note_conflicts(&self, meeting: &MeetingId, conflicts: &[Conflict]) {
@@ -275,16 +298,17 @@ impl Library {
         self.tell_conflicts(&notes);
     }
 
-    // When each linked device last synced, and where it was reached, for the devices event: a device no longer linked
-    // is dropped from the notes. `linked` is None while the devices cannot be read, which drops nothing.
-    pub(super) fn lasts(&self, linked: Option<&[PublicKey]>) -> BTreeMap<PublicKey, Last> {
+    // When each linked device last synced, where it was reached, and those the user syncs with by hand, for the devices
+    // event: a device no longer linked is dropped from the notes. `linked` is None while the devices cannot be read,
+    // which drops nothing.
+    pub(super) fn lasts(&self, linked: Option<&[PublicKey]>) -> (BTreeMap<PublicKey, Last>, BTreeSet<PublicKey>) {
         let mut notes = lock(&self.notes);
         if let Some(linked) = linked
             && notes.synced.keep_devices(|key| linked.contains(key))
         {
             self.keep_notes(&notes);
         }
-        notes.synced.devices.clone()
+        (notes.synced.devices.clone(), notes.synced.by_hand.clone())
     }
 
     fn tell_conflicts(&self, notes: &Notes) {
@@ -322,8 +346,31 @@ mod tests {
         let key = PublicKey::parse(KEY).unwrap();
         assert_eq!(read.devices[&key].synced_at, time::macros::utc_datetime!(2026-12-12 14:32));
         assert_eq!(read.conflicts[&id("recorded-1")], [lost("title", "device-2", "device-1")]);
+        assert!(read.by_hand.is_empty(), "written before it could be chosen: each device syncs on its own");
         let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
         assert_eq!(written, serde_json::from_slice::<serde_json::Value>(V1).unwrap());
+    }
+
+    // Added to version 1 without raising it: an older app keeps it, as anything it does not know.
+    #[test]
+    fn the_devices_synced_by_hand_are_written_only_once_chosen_and_read_back() {
+        let chosen = Synced { by_hand: BTreeSet::from([PublicKey::parse(KEY).unwrap()]), ..Synced::default() };
+        let written = encode(&chosen).unwrap();
+        assert_eq!(written, format!(r#"{{"version":1,"syncByHand":["{KEY}"]}}"#).as_bytes());
+        assert!(matches!(decode(&written), Decoded::Read(read) if read == chosen));
+        assert_eq!(encode(&Synced::default()).unwrap(), br#"{"version":1}"#);
+        for damaged in [br#"{"version":1,"syncByHand":true}"#.as_slice(), br#"{"version":1,"syncByHand":["abc"]}"#] {
+            assert!(matches!(decode(damaged), Decoded::Damaged), "{damaged:?}");
+        }
+    }
+
+    #[test]
+    fn a_device_forgotten_leaves_the_devices_synced_by_hand() {
+        let (kept, gone) = (PublicKey::parse(KEY).unwrap(), PublicKey::parse(&"ab".repeat(32)).unwrap());
+        let mut synced = Synced { by_hand: BTreeSet::from([kept, gone]), ..Synced::default() };
+        assert!(synced.keep_devices(|key| *key == kept));
+        assert_eq!(synced.by_hand, BTreeSet::from([kept]));
+        assert!(!synced.keep_devices(|key| *key == kept));
     }
 
     #[test]

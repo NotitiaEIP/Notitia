@@ -27,6 +27,9 @@ internal class SyncTroubles {
     private val missed = mutableMapOf<String, Int>()
     private val lastSynced = mutableMapOf<String, Instant?>()
 
+    // The devices the user asked to sync with (rule 41), while the window is open: whether each answered a pass of it.
+    private val asked = mutableMapOf<String, Boolean>()
+
     val now: Map<String, SyncProblem>
         get() = problems.toMap()
 
@@ -55,8 +58,33 @@ internal class SyncTroubles {
         }
     }
 
+    // The user asked to sync with this device: what it says until the window closes is told at its end.
+    fun asked(key: String) {
+        asked.getOrPut(key) { false }
+    }
+
+    // Each device asked for answered a pass of the window, or refused it: nothing is left to wait for.
+    val askedAnswered: Boolean
+        get() = asked.isNotEmpty() && asked.values.all { it }
+
+    // Out of the window, judged on nothing: turned back to automatic, forgotten, or the app left the foreground.
+    fun dropAsked(keys: Collection<String>) {
+        asked.keys.removeAll(keys.toSet())
+    }
+
+    // The window closed with its passes over: a device asked for, synced with before, that answered none is silent now,
+    // without two missed synchronisations, for the user asked.
+    fun askedEnded(devices: List<LinkedDevice>) {
+        val linked = devices.associateBy { it.key }
+        for ((key, answered) in asked) {
+            if (!answered && linked[key]?.syncedAt != null) problems.getOrPut(key) { SyncProblem.Unreachable }
+        }
+        asked.clear()
+    }
+
     // devices: those linked as the synchronisation ended. One forgotten meanwhile leaves the table.
     fun heard(heard: Map<String, Heard>, devices: List<LinkedDevice>) {
+        for ((key, said) in heard) asked[key]?.let { answered -> asked[key] = answered || said != Heard.Nothing }
         val linked = devices.associateBy { it.key }
         problems.keys.retainAll(linked.keys)
         missed.keys.retainAll(linked.keys)

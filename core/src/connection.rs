@@ -575,6 +575,38 @@ mod tests {
         assert_eq!(file.get("devices"), None, "forgotten, nothing is kept of it");
     }
 
+    // Whether the user syncs with a linked device by hand (rule 41): told with that device, sealed and kept on this one
+    // alone, through a sync and a launch, never sent to the other, and gone with the device.
+    #[test]
+    fn syncing_by_hand_is_a_choice_of_this_device_alone_for_each_linked_device() {
+        let by_hand = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["syncByHand"].clone();
+        let choose = |peer: &Peer, key: &str, on: bool| {
+            peer.session.apply(Request::read(&format!(r#"{{"type":"syncByHand","key":"{key}","on":{on}}}"#)).unwrap());
+        };
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        assert_eq!(by_hand(&phone), Value::Null, "on its own until the user chooses");
+        choose(&phone, &key, true);
+        assert_eq!(by_hand(&phone), true);
+        let told = phone.told.count("devices");
+        choose(&phone, &key, true);
+        choose(&phone, &"ab".repeat(32), true);
+        assert_eq!(phone.told.count("devices"), told, "the same choice, or a key never linked, tells nothing");
+        connect(&phone, &computer);
+        assert_eq!(by_hand(&phone), true, "a sync keeps it");
+        assert_eq!(by_hand(&computer), Value::Null, "the other is never told");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"syncByHand".len()).any(|bytes| bytes == b"syncByHand"), "sealed");
+        let phone = phone.relaunched();
+        assert_eq!(by_hand(&phone), true);
+        choose(&phone, &key, false);
+        assert_eq!(by_hand(&phone), Value::Null);
+        choose(&phone, &key, true);
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        let file = crate::library::testing::synced_file(phone.relaunched().folder.path(), 1);
+        assert_eq!(file.get("syncByHand"), None, "forgotten, nothing is kept of it");
+    }
+
     // A newer app keeps more of a device than this one knows: a sync here keeps it, with the address.
     #[test]
     fn a_sync_keeps_what_a_newer_app_kept_of_the_device() {

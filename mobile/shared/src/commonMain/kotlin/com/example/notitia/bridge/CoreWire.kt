@@ -86,6 +86,12 @@ internal data class ForgetDevice(val key: String) : CoreRequest
 @SerialName("reached")
 internal data class Reached(val key: String, val address: String) : CoreRequest
 
+// The user turned the automatic sync with a linked device off, or on again: kept by the core on this phone only, and
+// told back with that device in the devices event (docs/adr/0020, rule 41).
+@Serializable
+@SerialName("syncByHand")
+internal data class SyncByHand(val key: String, val on: Boolean) : CoreRequest
+
 // The user read the conflicts of a meeting, on this device only: the ones shown, so that one noted since stays unread,
 // or all of them when none is named.
 @Serializable

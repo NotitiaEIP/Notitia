@@ -7,8 +7,8 @@ import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
 // A device the user linked to this one, as the core names it in its devices event: key says which to call or forget,
-// device is its id in the marks of a meeting, name what the user reads, syncedAt when it last synced with this one, and
-// address where this app reached it then, ip:port.
+// device is its id in the marks of a meeting, name what the user reads, syncedAt when it last synced with this one,
+// address where this app reached it then, ip:port, and syncByHand whether this phone syncs with it only when asked.
 @Serializable
 data class LinkedDevice(
     val key: String,
@@ -16,6 +16,7 @@ data class LinkedDevice(
     val name: String,
     val syncedAt: Instant? = null,
     val address: String? = null,
+    val syncByHand: Boolean = false,
 )
 
 // Where the linking of this phone to a computer stands, from the QR scanned to how it ended.
@@ -100,6 +101,16 @@ interface DeviceLinks {
     // false where this app cannot link yet: the iPhone (T-128), a preview.
     val canLink: Boolean
 
+    // The keys of the devices the user asked to sync with, while it runs: what it finds shows once it ends, 30 s at most
+    // after the touch unless a synchronisation still carries.
+    val asking: StateFlow<Set<String>>
+
+    // On this phone only, kept by the core and told back with the device.
+    fun chooseSyncByHand(device: LinkedDevice, on: Boolean)
+
+    // One synchronisation now with a device synced by hand.
+    fun syncNow(device: LinkedDevice)
+
     // The text of a QR the camera read. false for one that is no QR of Notitia: nothing starts, and the camera goes on
     // looking. true once the linking runs, on its own: leaving the screen does not stop it. A second QR while one
     // runs is taken and changes nothing.
@@ -131,6 +142,14 @@ class PreviewDeviceLinks(
     override val problems: StateFlow<Map<String, SyncProblem>> = MutableStateFlow(troubles).asStateFlow()
 
     override val canLink = true
+
+    override val asking: StateFlow<Set<String>> = MutableStateFlow(emptySet<String>()).asStateFlow()
+
+    override fun chooseSyncByHand(device: LinkedDevice, on: Boolean) {
+        held.value = held.value.map { if (it.key == device.key) it.copy(syncByHand = on) else it }
+    }
+
+    override fun syncNow(device: LinkedDevice) = Unit
 
     override suspend fun link(text: String) = false
 

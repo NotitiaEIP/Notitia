@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -103,6 +104,7 @@ fun SettingsRoute(
     val keepAudio by audioKeeping.keepAudio.collectAsStateWithLifecycle()
     val devices by deviceLinks.devices.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(SettingsPage.Settings) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
     // The settings find their scroll and their switches again when the deeper page goes, as under a stack.
     val pages = rememberSaveableStateHolder()
     when (page) {
@@ -123,7 +125,10 @@ fun SettingsRoute(
                 problems = problems,
                 canLink = deviceLinks.canLink,
                 onScan = { page = SettingsPage.Scan },
-                onForget = deviceLinks::forget,
+                onOpen = {
+                    opened = it.key
+                    page = SettingsPage.Device
+                },
                 onBack = {
                     // A linking that ended was read; one under way shows again when the page comes back.
                     deviceLinks.dismiss()
@@ -131,6 +136,30 @@ fun SettingsRoute(
                 },
                 modifier = modifier,
             )
+        }
+        // Forgotten from the computer meanwhile, or not listed yet after the app was restored: back to the list.
+        SettingsPage.Device -> when (val device = devices.find { it.key == opened }) {
+            null -> LaunchedEffect(Unit) { page = SettingsPage.Devices }
+            else -> {
+                val syncing by deviceLinks.syncing.collectAsStateWithLifecycle()
+                val problems by deviceLinks.problems.collectAsStateWithLifecycle()
+                val asking by deviceLinks.asking.collectAsStateWithLifecycle()
+                DeviceScreen(
+                    device = device,
+                    canSync = deviceLinks.canLink,
+                    syncing = syncing == device.key,
+                    asking = device.key in asking,
+                    problem = problems[device.key],
+                    onSyncByHand = { deviceLinks.chooseSyncByHand(device, it) },
+                    onSyncNow = { deviceLinks.syncNow(device) },
+                    onForget = {
+                        deviceLinks.forget(device)
+                        page = SettingsPage.Devices
+                    },
+                    onBack = { page = SettingsPage.Devices },
+                    modifier = modifier,
+                )
+            }
         }
         SettingsPage.Scan -> ScanScreen(
             onRead = deviceLinks::link,
@@ -153,8 +182,8 @@ fun SettingsRoute(
     }
 }
 
-// Two levels under the settings at most: a page, and the camera of « Mes appareils ».
-private enum class SettingsPage { Settings, KeepAudio, Devices, Scan }
+// Two levels under the settings at most: a page, and the camera or a device of « Mes appareils ».
+private enum class SettingsPage { Settings, KeepAudio, Devices, Device, Scan }
 
 private const val SETTINGS_PAGE = "settings"
 
@@ -360,7 +389,7 @@ private fun LinkRow(label: String, value: String? = null, onClick: () -> Unit = 
 
 // The whole row flips the switch, so the target is large and screen readers read it in one go.
 @Composable
-private fun SwitchRow(label: String, detail: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, detail: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     SettingRow(
         label = label,
         detail = detail,

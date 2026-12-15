@@ -163,6 +163,19 @@ class RustLinkTest {
         assertEquals(KeepAudio.Week, computer.keepAudio.get())
     }
 
+    // Unlike the settings, the sync by hand is the phone's alone (docs/adr/0020, rule 41): a sync never carries it.
+    @Test
+    fun syncingByHandIsToldBackWithTheDeviceAndStaysOnThePhoneThroughASync() {
+        val (computer, phone) = linked()
+        val key = phone.devices.get().single().key
+        assertEquals(null, phone.core.apply(CoreJson.encodeToString(CoreRequest.serializer(), SyncByHand(key, true))))
+        assertEquals(true, phone.devices.get().single().syncByHand)
+        val ends = between(assertNotNull(phone.core.dial(key)), assertNotNull(computer.core.answer()))
+        assertTrue(ends.all { it is ConnectionEnd.Synced }, "$ends")
+        assertEquals(true, phone.devices.get().single().syncByHand)
+        assertEquals(false, computer.devices.get().single().syncByHand)
+    }
+
     @Test
     fun aDeviceForgottenIsRefusedAtTheFirstTurnWhenItCallsAgain() {
         val (computer, phone) = linked()
