@@ -68,17 +68,23 @@ import kotlinx.coroutines.delay
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.history
 import notitia.shared.generated.resources.search_answer_note
+import notitia.shared.generated.resources.search_ask_decisions
+import notitia.shared.generated.resources.search_ask_owners
 import notitia.shared.generated.resources.search_count
+import notitia.shared.generated.resources.search_failed
 import notitia.shared.generated.resources.search_history
 import notitia.shared.generated.resources.search_meetings
 import notitia.shared.generated.resources.search_no_answer
 import notitia.shared.generated.resources.search_no_word
 import notitia.shared.generated.resources.search_off
 import notitia.shared.generated.resources.search_passages
+import notitia.shared.generated.resources.search_retry
 import notitia.shared.generated.resources.search_source
 import notitia.shared.generated.resources.search_sources
 import notitia.shared.generated.resources.search_title
 import notitia.shared.generated.resources.search_try
+import notitia.shared.generated.resources.search_unavailable
+import notitia.shared.generated.resources.search_waiting
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -90,6 +96,8 @@ private const val CITATION_GLUE = ' '
 fun SearchScreen(
     meetings: List<MeetingListItem>,
     state: SearchState,
+    // This device can answer a question: the suggestions offer one.
+    canAsk: Boolean,
     historyOpen: Boolean,
     onOpenHistory: () -> Unit,
     onOpenMeeting: (String) -> Unit,
@@ -101,9 +109,6 @@ fun SearchScreen(
     val now = remember(meetings) { Clock.System.now() }
 
     FocusFollowsKeyboard()
-    // Keyed on the question, not on the step, which changes between the two phases.
-    val asking = (state.step as? SearchStep.Asking)?.question
-    LaunchedEffect(asking) { if (asking != null) state.answer(asking) }
     LaunchedEffect(state.fieldRequested) {
         if (state.fieldRequested) {
             fieldFocus.requestFocus()
@@ -122,6 +127,7 @@ fun SearchScreen(
         step = state.step,
         input = state.input,
         meetings = meetings,
+        canAsk = canAsk,
         now = now,
         fieldFocus = fieldFocus,
         revealing = state.revealing,
@@ -131,6 +137,7 @@ fun SearchScreen(
             state.submit(text)
         },
         onClear = state::startNewSearch,
+        onRetry = state::retry,
         onOpenHistory = {
             focusManager.clearFocus()
             onOpenHistory()
@@ -147,12 +154,14 @@ private fun SearchLayout(
     step: SearchStep,
     input: TextFieldState,
     meetings: List<MeetingListItem>,
+    canAsk: Boolean,
     now: Instant,
     fieldFocus: FocusRequester,
     revealing: Boolean,
     onRevealed: () -> Unit,
     onLaunch: (String) -> Unit,
     onClear: () -> Unit,
+    onRetry: () -> Unit,
     onOpenHistory: () -> Unit,
     onDismissKeyboard: () -> Unit,
     onOpenMeeting: (String) -> Unit,
@@ -177,13 +186,17 @@ private fun SearchLayout(
             label = "search",
         ) { shown ->
             when {
-                shown == SearchStep.Home -> Suggestions(onLaunch)
+                shown == SearchStep.Home -> Suggestions(canAsk, onLaunch)
+                // Words come within a second: the loader waits before it shows, and mostly never does.
+                shown is SearchStep.Searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    SearchLoader(meetings.size, found = null, Modifier.padding(spacing.l))
+                }
                 shown is SearchStep.Words -> WordsFound(shown, meetings, now, onOpenMeeting)
                 shown is SearchStep.NothingFound && shown.kind == QueryKind.Words -> NothingFound(
                     sentence = stringResource(Res.string.search_no_word, shown.query),
                     modifier = Modifier.fillMaxSize().padding(spacing.l),
                 )
-                else -> QuestionFound(shown, meetings, now, revealing, onRevealed, onLaunch, onOpenMeeting)
+                else -> QuestionFound(shown, meetings, now, revealing, onRevealed, onLaunch, onRetry, onOpenMeeting)
             }
         }
         SearchField(
@@ -210,9 +223,11 @@ private fun Results(content: @Composable () -> Unit) {
     }
 }
 
-// Right above the field, where the thumb already is.
+// Right above the field, where the thumb already is. A question only where this device can answer it.
 @Composable
-private fun Suggestions(onLaunch: (String) -> Unit) {
+private fun Suggestions(canAsk: Boolean, onLaunch: (String) -> Unit) {
+    val questions = listOf(stringResource(Res.string.search_ask_decisions), stringResource(Res.string.search_ask_owners))
+    val suggestions = if (canAsk) questions + sampleWords.first() else sampleWords
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
         Column(
             Modifier
@@ -221,7 +236,7 @@ private fun Suggestions(onLaunch: (String) -> Unit) {
                 .padding(bottom = NotitiaTheme.spacing.s),
         ) {
             GroupTitle(stringResource(Res.string.search_try))
-            Chips(sampleSuggestions, onLaunch, Modifier.padding(top = NotitiaTheme.spacing.s))
+            Chips(suggestions, onLaunch, Modifier.padding(top = NotitiaTheme.spacing.s))
         }
     }
 }
@@ -233,14 +248,16 @@ private fun WordsFound(
     now: Instant,
     onOpenMeeting: (String) -> Unit,
 ) {
-    val groups = remember(step, meetings) { groupByMeeting(step.passages, meetings) }
-    val passages = groups.sumOf { it.second.size }
+    // In the core's order, the most recent first. A meeting the list no longer shows, deleted meanwhile, is left out.
+    val found = remember(step, meetings) {
+        step.meetings.mapNotNull { found -> meetings.firstOrNull { it.id == found.meetingId }?.let { it to found } }
+    }
     Results {
         Text(
             text = stringResource(
                 Res.string.search_count,
-                pluralStringResource(Res.plurals.search_passages, passages, passages),
-                pluralStringResource(Res.plurals.search_meetings, groups.size, groups.size),
+                pluralStringResource(Res.plurals.search_passages, step.count, step.count),
+                pluralStringResource(Res.plurals.search_meetings, step.meetings.size, step.meetings.size),
             ),
             style = NotitiaTheme.typography.caption,
             color = NotitiaTheme.colors.textSecondary,
@@ -250,8 +267,8 @@ private fun WordsFound(
             modifier = Modifier.padding(top = NotitiaTheme.spacing.m),
             verticalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.s),
         ) {
-            groups.forEach { (meeting, found) ->
-                FoundMeetingCard(meeting, found, step.query, now, onClick = { onOpenMeeting(meeting.id) })
+            found.forEach { (meeting, lines) ->
+                FoundMeetingCard(meeting, lines.lines, now, onClick = { onOpenMeeting(meeting.id) })
             }
         }
     }
@@ -266,6 +283,7 @@ private fun QuestionFound(
     revealing: Boolean,
     onRevealed: () -> Unit,
     onLaunch: (String) -> Unit,
+    onRetry: () -> Unit,
     onOpenMeeting: (String) -> Unit,
 ) {
     val spacing = NotitiaTheme.spacing
@@ -296,8 +314,9 @@ private fun QuestionFound(
             // Read once: an answer plays as it arrives, and is already there when the screen comes back.
             val animate = remember { revealing }
             LaunchedEffect(Unit) { if (animate) onRevealed() }
-            if (shown is SearchStep.Answered) {
-                AnswerFound(
+            val message = Modifier.fillMaxWidth().padding(spacing.l).reveal(0, animate)
+            when (shown) {
+                is SearchStep.Answered -> AnswerFound(
                     answer = shown.answer,
                     meetings = meetings,
                     now = now,
@@ -306,11 +325,16 @@ private fun QuestionFound(
                     onOpenMeeting = onOpenMeeting,
                     modifier = Modifier.padding(start = spacing.l, top = spacing.m, end = spacing.l, bottom = spacing.l),
                 )
-            } else {
-                NothingFound(
-                    sentence = stringResource(Res.string.search_no_answer),
-                    modifier = Modifier.fillMaxWidth().padding(spacing.l).reveal(0, animate),
-                )
+                is SearchStep.Failed -> NothingFound(stringResource(Res.string.search_failed), message) {
+                    Chip(stringResource(Res.string.search_retry), onRetry, Modifier.padding(top = spacing.m))
+                }
+                is SearchStep.Unavailable -> NothingFound(stringResource(Res.string.search_unavailable), message)
+                else -> {
+                    val waiting = (shown as? SearchStep.NothingFound)?.waiting ?: 0
+                    NothingFound(stringResource(Res.string.search_no_answer), message) {
+                        if (waiting > 0) Detail(pluralStringResource(Res.plurals.search_waiting, waiting, waiting))
+                    }
+                }
             }
         }
     }
@@ -431,9 +455,9 @@ private fun AnswerText(answer: Answer, modifier: Modifier = Modifier) {
 
 private fun citationId(source: Int) = "source-$source"
 
-// No button: the field right under it is where to try again.
+// No button but to ask again after a failure: the field right under it is where to try again.
 @Composable
-private fun NothingFound(sentence: String, modifier: Modifier = Modifier) {
+private fun NothingFound(sentence: String, modifier: Modifier = Modifier, more: @Composable () -> Unit = {}) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.Center,
@@ -453,48 +477,65 @@ private fun NothingFound(sentence: String, modifier: Modifier = Modifier) {
                 .padding(top = NotitiaTheme.spacing.s)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
+        more()
     }
+}
+
+@Composable
+private fun Detail(text: String) {
+    Text(
+        text = text,
+        style = NotitiaTheme.typography.callout,
+        color = NotitiaTheme.colors.textSecondary,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = NotitiaTheme.spacing.xs),
+    )
 }
 
 // A touch launches the search written on the chip.
 @Composable
 private fun Chips(texts: List<String>, onLaunch: (String) -> Unit, modifier: Modifier = Modifier) {
     val spacing = NotitiaTheme.spacing
-    val shape = NotitiaTheme.shapes.full
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(spacing.s),
         verticalArrangement = Arrangement.spacedBy(spacing.s),
     ) {
-        texts.forEach { text ->
-            Box(
-                modifier = Modifier
-                    .heightIn(min = NotitiaTheme.sizes.touchTarget)
-                    .cardShadow(shape)
-                    .background(NotitiaTheme.colors.surface)
-                    .clickable(role = Role.Button, onClick = { onLaunch(text) })
-                    .padding(horizontal = spacing.l, vertical = spacing.s),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = text, style = NotitiaTheme.typography.callout)
-            }
-        }
+        texts.forEach { text -> Chip(text, onClick = { onLaunch(text) }) }
     }
 }
 
 @Composable
-private fun SearchLayoutPreview(step: SearchStep, input: String = "") = NotitiaTheme {
+private fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = NotitiaTheme.shapes.full
+    Box(
+        modifier = modifier
+            .heightIn(min = NotitiaTheme.sizes.touchTarget)
+            .cardShadow(shape)
+            .background(NotitiaTheme.colors.surface)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = NotitiaTheme.spacing.l, vertical = NotitiaTheme.spacing.s),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, style = NotitiaTheme.typography.callout)
+    }
+}
+
+@Composable
+private fun SearchLayoutPreview(step: SearchStep, input: String = "", canAsk: Boolean = true) = NotitiaTheme {
     val now = Clock.System.now()
     SearchLayout(
         step = step,
         input = remember { TextFieldState(input) },
         meetings = sampleItems(now),
+        canAsk = canAsk,
         now = now,
         fieldFocus = remember { FocusRequester() },
         revealing = false,
         onRevealed = {},
         onLaunch = {},
         onClear = {},
+        onRetry = {},
         onOpenHistory = {},
         onDismissKeyboard = {},
         onOpenMeeting = {},
@@ -502,29 +543,33 @@ private fun SearchLayoutPreview(step: SearchStep, input: String = "") = NotitiaT
     )
 }
 
-private val previewQuestion = sampleSuggestions[1]
-
 @NotitiaPreviews
 @Composable
 private fun SearchHomePreview() = SearchLayoutPreview(SearchStep.Home)
 
 @NotitiaPreviews
 @Composable
-private fun SearchWordsPreview() =
-    SearchLayoutPreview(SearchStep.Words("budget", findPassages("budget", samplePassages)), input = "budget")
+private fun SearchHomeWithoutQuestionsPreview() = SearchLayoutPreview(SearchStep.Home, canAsk = false)
 
 @NotitiaPreviews
 @Composable
-private fun SearchLookingPreview() = SearchLayoutPreview(SearchStep.Asking(previewQuestion, found = null))
+private fun SearchWordsPreview() {
+    val found = sampleFound("budget", Clock.System.now())
+    SearchLayoutPreview(SearchStep.Words("budget", found.sumOf { it.count }, found), input = "budget")
+}
 
 @NotitiaPreviews
 @Composable
-private fun SearchWritingPreview() = SearchLayoutPreview(SearchStep.Asking(previewQuestion, found = 2))
+private fun SearchLookingPreview() = SearchLayoutPreview(SearchStep.Asking(SAMPLE_QUESTION, found = null))
+
+@NotitiaPreviews
+@Composable
+private fun SearchWritingPreview() = SearchLayoutPreview(SearchStep.Asking(SAMPLE_QUESTION, found = 2))
 
 @NotitiaPreviews
 @Composable
 private fun SearchAnsweredPreview() =
-    SearchLayoutPreview(SearchStep.Answered(previewQuestion, checkNotNull(sampleAnswer(previewQuestion))))
+    SearchLayoutPreview(SearchStep.Answered(SAMPLE_QUESTION, sampleAnswer(Clock.System.now())))
 
 @NotitiaPreviews
 @Composable
@@ -534,4 +579,12 @@ private fun SearchNoWordPreview() =
 @NotitiaPreviews
 @Composable
 private fun SearchNoAnswerPreview() =
-    SearchLayoutPreview(SearchStep.NothingFound("Quand a lieu la soutenance ?", QueryKind.Question))
+    SearchLayoutPreview(SearchStep.NothingFound("Quand a lieu la soutenance ?", QueryKind.Question, waiting = 2))
+
+@NotitiaPreviews
+@Composable
+private fun SearchFailedPreview() = SearchLayoutPreview(SearchStep.Failed(SAMPLE_QUESTION))
+
+@NotitiaPreviews
+@Composable
+private fun SearchUnavailablePreview() = SearchLayoutPreview(SearchStep.Unavailable(SAMPLE_QUESTION))

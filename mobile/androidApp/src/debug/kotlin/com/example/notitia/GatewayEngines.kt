@@ -13,10 +13,12 @@ import kotlin.time.Duration.Companion.seconds
 import org.json.JSONException
 import org.json.JSONObject
 
-// The gateway lent to the core as an engine of each kind. Both are remote: what they are given leaves the phone, so
-// the core takes them last (ADR 0010), and only debug builds lend them. Out of reach, they say so, and the core loses
-// nothing: the app offers them again a little later.
-fun gatewayEngines(gateway: Gateway): List<Engine> = listOf(GatewayEar(gateway), GatewayPen(gateway))
+// The gateway lent to the core as an engine of each kind. All are remote: what they are given leaves the phone, so
+// the core takes them last (ADR 0010), and only debug builds lend them. The one that makes vectors is given the text of
+// every meeting kept, to index it, and each question asked (docs/adr/0023-recherche.md). Out of reach, they say so, and
+// the core loses nothing: the app offers them again a little later.
+fun gatewayEngines(gateway: Gateway): List<Engine> =
+    listOf(GatewayEar(gateway), GatewayPen(gateway), GatewayEmbedder(gateway))
 
 private class GatewayEar(private val gateway: Gateway) : Engine {
     // What Whisper hears in one call.
@@ -40,6 +42,19 @@ private class GatewayPen(private val gateway: Gateway) : Engine {
         val asked = request as? EngineRequest.Complete ?: return EngineReply.Failed
         return when (val outcome = gateway.complete(asked.system, asked.prompt, asked.replyTokens)) {
             is Outcome.Done -> EngineReply.Written(outcome.value)
+            Outcome.Unreachable -> EngineReply.Unavailable
+            Outcome.Refused -> EngineReply.Failed
+        }
+    }
+}
+
+private class GatewayEmbedder(private val gateway: Gateway) : Engine {
+    override val offered = OfferedEngine.Embedding("gateway-embed", remote = true)
+
+    override fun run(request: EngineRequest, sound: ByteArray): EngineReply {
+        val asked = request as? EngineRequest.Embed ?: return EngineReply.Failed
+        return when (val outcome = gateway.embed(asked.texts)) {
+            is Outcome.Done -> EngineReply.Embedded(outcome.value)
             Outcome.Unreachable -> EngineReply.Unavailable
             Outcome.Refused -> EngineReply.Failed
         }

@@ -11,6 +11,11 @@ import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
+import com.example.notitia.ui.search.Answer as Answered
+import com.example.notitia.ui.search.AnswerPart
+import com.example.notitia.ui.search.FoundMeeting
+import com.example.notitia.ui.search.Passage
+import com.example.notitia.ui.search.SearchReply
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
@@ -107,6 +112,18 @@ internal data class Shown(val what: String, val kept: String, val lost: String)
 @Serializable
 @SerialName("board")
 internal data class BoardAsk(val today: LocalDate, val lingering: List<ActionId> = emptyList()) : CoreRequest
+
+// What the user typed in the search, in place of the search before: the core finds words at once and answers a
+// question step by step, as events that name the search (docs/adr/0023-recherche.md). search is this app's, 1 to 64
+// characters, and text at most 1,000.
+@Serializable
+@SerialName("search")
+internal data class SearchAsk(val search: String, val text: String) : CoreRequest
+
+// Nothing more is told of the question under way.
+@Serializable
+@SerialName("stopSearch")
+internal data object StopSearch : CoreRequest
 
 @Serializable
 internal sealed interface Change : CoreRequest {
@@ -246,6 +263,35 @@ internal sealed interface CoreEvent {
         // With the meetings it is read in, which the screens take its actions from.
         fun among(meetings: List<Meeting>) =
             ActionBoard(today, toComplete, groups, done, open, late, people, lateByMeeting, meetings)
+    }
+
+    // The lines that say every word searched, the most recent meeting first: told once, to the one who searched.
+    @Serializable
+    @SerialName("found")
+    data class Found(val search: String, val count: Int, val meetings: List<FoundMeeting>) : CoreEvent {
+        fun toReply() = SearchReply.Found(count, meetings)
+    }
+
+    // A question, told at each step, each time whole. state is read as a text: a step this app does not know is one it
+    // cannot show, so it shows as failed rather than leave the screen waiting.
+    @Serializable
+    @SerialName("answer")
+    data class Answer(
+        val search: String,
+        val state: String,
+        val sources: List<Passage> = emptyList(),
+        val parts: List<AnswerPart> = emptyList(),
+        val followUps: List<String> = emptyList(),
+        val waiting: Int = 0,
+    ) : CoreEvent {
+        fun toReply(): SearchReply = when (state) {
+            "looking" -> SearchReply.Looking
+            "writing" -> SearchReply.Writing(sources.size)
+            "answered" -> SearchReply.Answered(Answered(parts, sources, followUps))
+            "nothing" -> SearchReply.Unanswered(waiting)
+            "unavailable" -> SearchReply.Unavailable
+            else -> SearchReply.Failed
+        }
     }
 
     // The engines the core knows, by kind, the one it chose first: once the meetings are listed, then at each offer.

@@ -330,6 +330,15 @@
     <string name="search_quote">«&#160;%1$s&#160;»</string>
     <string name="search_no_word">Aucun passage ne contient «&#160;%1$s&#160;».</string>
     <string name="search_no_answer">Aucun passage ne répond à cette question.</string>
+    <plurals name="search_waiting">
+        <item quantity="one">Une réunion est encore en préparation&#160;: elle pourra répondre ensuite.</item>
+        <item quantity="other">%1$d&#160;réunions sont encore en préparation&#160;: elles pourront répondre ensuite.</item>
+    </plurals>
+    <string name="search_failed">Notitia n’a pas pu répondre cette fois.</string>
+    <string name="search_retry">Réessayer</string>
+    <string name="search_unavailable">Cet appareil ne sait pas encore répondre aux questions. Cherchez un mot, comme «&#160;budget&#160;».</string>
+    <string name="search_ask_decisions">Quelles décisions avons-nous prises&#160;?</string>
+    <string name="search_ask_owners">Qui doit faire quoi&#160;?</string>
     <string name="search_back_description">Retour à la recherche</string>
     <string name="search_history">Historique des recherches</string>
     <string name="search_history_title">Historique</string>

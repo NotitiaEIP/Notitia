@@ -102,6 +102,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is Reached -> Unit
             // The same: the core keeps the choice on this device and tells it with the devices.
             is SyncByHand -> Unit
+            // What the core finds and answers is tested in Rust: a test tells the replies itself.
+            is SearchAsk, StopSearch -> Unit
         }
         return null
     }

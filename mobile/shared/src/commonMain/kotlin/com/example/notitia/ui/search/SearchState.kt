@@ -9,37 +9,48 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 sealed interface SearchStep {
     data object Home : SearchStep
-    data class Words(val query: String, val passages: List<Passage>) : SearchStep
+    // Sent: the core has not said yet whether it finds words or asks a question.
+    data class Searching(val query: String) : SearchStep
+    // count is every line found, of which the meetings hold the first ones.
+    data class Words(val query: String, val count: Int, val meetings: List<FoundMeeting>) : SearchStep
     // found is null while the meetings are searched, then counts the sources while the answer is written.
     data class Asking(val question: String, val found: Int?) : SearchStep
     data class Answered(val question: String, val answer: Answer) : SearchStep
-    data class NothingFound(val query: String, val kind: QueryKind) : SearchStep
+    // waiting: the meetings not searchable yet, which may hold the answer.
+    data class NothingFound(val query: String, val kind: QueryKind, val waiting: Int = 0) : SearchStep
+    // An engine failed: asking again may answer.
+    data class Failed(val question: String) : SearchStep
+    // This device has nothing to answer a question with.
+    data class Unavailable(val question: String) : SearchStep
 }
 
 val SearchStep.searched: String?
     get() = when (this) {
         SearchStep.Home -> null
+        is SearchStep.Searching -> query
         is SearchStep.Words -> query
         is SearchStep.Asking -> question
         is SearchStep.Answered -> question
         is SearchStep.NothingFound -> query
+        is SearchStep.Failed -> question
+        is SearchStep.Unavailable -> question
     }
 
 // A quick trip to another app (to paste the answer) keeps the search; a real absence opens a blank one, as in
 // ChatGPT and Claude. The search left stays in the history.
 val NEW_SEARCH_AFTER = 10.minutes
 
-// Kept by App, so the search shown survives a change of tab and an opened meeting.
+// Kept by App, so the search shown survives a change of tab and an opened meeting. What is searched is the core's: this
+// state follows the search under way, and keeps the history.
 @Stable
 class SearchState(
-    private val engine: AnswerEngine = SampleAnswerEngine,
+    private val search: Search,
     private val clock: Clock = Clock.System,
     history: List<HistoryEntry> = sampleHistory(clock.now()),
 ) {
@@ -65,27 +76,36 @@ class SearchState(
     private var deleted: IndexedValue<HistoryEntry>? = null
     private var leftAt: Instant? = null
 
+    // Whether the first reply puts the search on top of the history: one opened from there stays in its place.
+    private var logging = false
+
+    // A screen made again around an answer already there: it was played before.
+    private var played = false
+
     fun submit(text: String) {
         val query = text.trim()
         if (query.isEmpty()) return
-        val kind = queryKind(query)
-        history = history.add(HistoryEntry(query, kind, clock.now()))
-        if (kind == QueryKind.Words) return showResult(query)
-        input.clearText()
-        if ((step as? SearchStep.Asking)?.question != query) step = SearchStep.Asking(query, found = null)
+        launch(query, log = true)
     }
 
-    // Shown at once, and left where it is in the history.
+    // Left where it is in the history. A question answered in this session shows at once, without the engine.
     fun open(entry: HistoryEntry) {
         revealing = false
-        if (entry.kind == QueryKind.Words) return showResult(entry.text)
+        val answer = answers[questionKey(entry.text)].takeIf { entry.kind == QueryKind.Question }
+        if (answer == null) return launch(entry.text, log = false)
+        search.stop()
         input.clearText()
-        val answer = answers[questionKey(entry.text)] ?: sampleAnswer(entry.text)
-        step = answer?.let { SearchStep.Answered(entry.text, it) }
-            ?: SearchStep.NothingFound(entry.text, QueryKind.Question)
+        step = SearchStep.Answered(entry.text, answer)
     }
 
+    // A search the core never took was never put in the history either.
+    fun retry() {
+        (step as? SearchStep.Failed)?.let { launch(it.question, log = logging) }
+    }
+
+    // Nothing more is awaited of the search left.
     fun reset() {
+        search.stop()
         input.clearText()
         revealing = false
         step = SearchStep.Home
@@ -153,47 +173,63 @@ class SearchState(
         return true
     }
 
-    internal suspend fun answer(question: String) {
-        val answer = try {
-            val sources = engine.findSources(question)
-            // Nothing found means nothing to write: the second phase is skipped.
-            if (sources.isEmpty()) {
-                null
-            } else {
-                step = SearchStep.Asking(question, found = sources.size)
-                engine.writeAnswer(question, sources)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // No screen says that the engine failed yet: it shows as nothing found.
-            null
-        }
-        answer?.let { answers[questionKey(question)] = it }
-        revealing = true
-        step = answer?.let { SearchStep.Answered(question, it) }
-            ?: SearchStep.NothingFound(question, QueryKind.Question)
+    // For as long as the app shows: an answer arrives on whatever tab is open, and is there once back on this one.
+    suspend fun follow() {
+        search.searched.collect { searched -> searched?.let(::show) }
     }
 
-    private fun showResult(query: String) {
-        step = when (queryKind(query)) {
-            QueryKind.Words -> {
-                input.setTextAndPlaceCursorAtEnd(query)
-                findPassages(query, samplePassages)
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { SearchStep.Words(query, it) }
-                    ?: SearchStep.NothingFound(query, QueryKind.Words)
-            }
-            QueryKind.Question -> engine.restoredStep(query)
+    // A search the core is still on is followed, not asked again: that would interrupt and redo its step.
+    private fun launch(query: String, log: Boolean, again: Boolean = true) {
+        val was = step
+        if (again && was.waits() && was.searched == query) {
+            if (was is SearchStep.Asking) input.clearText()
+            if (log && was is SearchStep.Asking) history = history.add(HistoryEntry(query, QueryKind.Question, clock.now()))
+            return
         }
+        logging = log
+        input.setTextAndPlaceCursorAtEnd(query)
+        step = SearchStep.Searching(query)
+        if (again || search.searched.value?.text != query) search.search(query)
+    }
+
+    private fun show(searched: Searched) {
+        val reply = searched.reply ?: return
+        val query = searched.text
+        val was = step
+        if (was.searched != query) return
+        val question = reply !is SearchReply.Found && reply !is SearchReply.Unsent
+        if (was is SearchStep.Searching && reply !is SearchReply.Unsent) {
+            val kind = if (question) QueryKind.Question else QueryKind.Words
+            if (logging) history = history.add(HistoryEntry(query, kind, clock.now()))
+            logging = false
+            if (question) input.clearText()
+        }
+        step = when (reply) {
+            is SearchReply.Found -> if (reply.count == 0) {
+                SearchStep.NothingFound(query, QueryKind.Words)
+            } else {
+                SearchStep.Words(query, reply.count, reply.meetings)
+            }
+            SearchReply.Looking -> SearchStep.Asking(query, found = null)
+            is SearchReply.Writing -> SearchStep.Asking(query, found = reply.sources)
+            is SearchReply.Answered -> SearchStep.Answered(query, reply.answer)
+                .also { answers[questionKey(query)] = reply.answer }
+            is SearchReply.Unanswered -> SearchStep.NothingFound(query, QueryKind.Question, reply.waiting)
+            SearchReply.Failed, SearchReply.Unsent -> SearchStep.Failed(query)
+            SearchReply.Unavailable -> SearchStep.Unavailable(query)
+        }
+        // Played once, as it arrives: a screen made again finds it already there.
+        if (question && was.waits() && !step.waits()) revealing = !played
+        played = false
     }
 
     companion object {
         private const val FIELDS_PER_ENTRY = 5
 
-        // The query shown, when it was saved, then the history: text, kind, date, title and pin of each search. A
-        // result is found again from its query, and only if the app was not left for too long.
-        fun saver(engine: AnswerEngine, clock: Clock = Clock.System): Saver<SearchState, Any> = listSaver(
+        // The query shown, when it was saved, then the history: text, kind, date, title and pin of each search. The
+        // search is followed again, or asked again if the core has left it, and only if the app was not left for too
+        // long.
+        fun saver(search: Search, clock: Clock = Clock.System): Saver<SearchState, Any> = listSaver(
             save = { state ->
                 listOf(state.step.searched.orEmpty(), clock.now().toEpochMilliseconds()) +
                     state.history.flatMap {
@@ -212,10 +248,16 @@ class SearchState(
                         pinned = pinned as Boolean,
                     )
                 }
-                SearchState(engine, clock, history).apply {
-                    if (searched.isNotEmpty() && clock.now() - savedAt < NEW_SEARCH_AFTER) showResult(searched)
+                SearchState(search, clock, history).apply {
+                    if (searched.isNotEmpty() && clock.now() - savedAt < NEW_SEARCH_AFTER) {
+                        played = search.searched.value?.takeIf { it.text == searched }?.reply?.ends() == true
+                        launch(searched, log = false, again = false)
+                    }
                 }
             },
         )
     }
 }
+
+// Still waiting for the core: the answer is played when it ends.
+private fun SearchStep.waits() = this is SearchStep.Searching || this is SearchStep.Asking

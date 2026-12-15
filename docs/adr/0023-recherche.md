@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 15 décembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 15 décembre 2026 par T-158 (#406) : la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions (décisions 12 à 22) |
+| Modifiée | Le 15 décembre 2026 par T-158 (#406) : la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions (décisions 12 à 22). Le 16 décembre 2026 par T-60 (#191) : le téléphone cherche par le cœur (décisions 23 à 27) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-157 (#405), première des trois tâches de T-60 (#191) |
@@ -43,6 +43,11 @@ Trois contraintes pèsent :
 | 20 | `waiting` | Accompagne `nothing` : le nombre de réunions qui devraient avoir un index et n'en ont pas encore, en cours de transcription ou dont le fichier reste à faire. L'app peut dire « 3 réunions ne sont pas encore cherchables » plutôt que « Rien trouvé » (#157) |
 | 21 | Un fichier qui ne s'ouvre plus | La question qui le trouve le retire des réunions indexées, et le fil le refait. Il ne compte plus comme indexé jusqu'au prochain lancement |
 | 22 | Le pont | Deux demandes. `search` porte `{search, text}`. `search` est un nom court donné par l'app (1 à 64 caractères, sans caractère de contrôle), que le cœur rend sans le lire, et `text` fait au plus 1 000 caractères. `stopSearch` n'a pas de champ. Deux événements : `found`, et `answer`, qui porte l'état entier à chaque pas. Les états d'`answer` sont `looking`, `writing` (`sources`), `answered` (`parts`, `sources` renumérotées dans l'ordre des citations, `followUps`, 2 au plus), `nothing` (`waiting`), `failed` et `unavailable`. Une source est `{meeting, atMs, speaker?, text}`. Les exemples sont dans `core/tests/fixtures/bridge/search.json` |
+| 23 | Une recherche à la fois, pour tout le processus | L'app numérote ses recherches dans sa session, jamais dans un écran. Un écran refait après une rotation suit donc la recherche en cours au lieu de la reposer, ce qui arrêterait et referait son pas. Un événement d'une recherche remplacée est jeté. Le même texte relancé pendant que le cœur y travaille n'est pas renvoyé |
+| 24 | Une file à elle | L'app envoie `search` d'une file à elle, jamais de celle des autres appels : une recherche par mots, jusqu'à 1,2 s sur le Pixel, ne retarde pas un départ d'enregistrement. Elle attend que le cœur soit ouvert, puisqu'une recherche restaurée au lancement peut venir avant. Une recherche que le cœur ne prend pas, parce qu'il n'est pas ouvert ou refuse le texte, est dite échouée par l'app, sans entrer dans l'historique : l'app ne sait pas si c'étaient des mots ou une question. Le champ est borné aux 1 000 caractères que le cœur accepte |
+| 25 | Un état inconnu se lit `failed` | Un état d'`answer` que l'app ne connaît pas ne laisse pas l'écran attendre une réponse qui ne viendra pas |
+| 26 | Les suggestions suivent l'appareil | L'app ne propose une question que si une réponse est possible : une clé, un moteur d'embedding et un moteur de texte, la règle de la décision 19. Sinon, elle propose des mots, pris dans les exemples en attendant que les suggestions viennent des réunions de l'utilisateur |
+| 27 | Le debug prête `gateway-embed` | Le modèle d'embedding de la gateway de l'équipe, distant, prêté en debug seulement. Aucune release ne prête de moteur d'embedding : tant que l'appareil n'a pas de modèle, une question y dit `unavailable` |
 
 Les échecs :
 
@@ -82,13 +87,13 @@ Les échecs d'une question :
 
 ## Conséquences
 
-- **Règle produit 1** : en debug, la gateway reçoit le texte de chaque réunion gardée, en arrière-plan. Cela vaut pour tout l'arriéré au premier lancement, puis pour chaque réunion reçue de l'ordinateur. Cela reste dans l'usage admis de la gateway de debug, qui reçoit déjà l'audio. La release n'envoie rien.
+- **Règle produit 1** : en debug, depuis que T-60 prête `gateway-embed`, la gateway reçoit le texte de chaque réunion gardée, en arrière-plan. Cela vaut pour tout l'arriéré au premier lancement, puis pour chaque réunion reçue de l'ordinateur. Cela reste dans l'usage admis de la gateway de debug, qui reçoit déjà l'audio. La release n'envoie rien.
 - À 384 dimensions, 100 passages pèsent 38 Ko de vecteurs, plus leur texte.
 - Le fil liste le dossier une fois au lancement, puis tient la liste lui-même.
 - Un fichier qui ne s'ouvre plus, à la bonne empreinte, compte comme indexé jusqu'à ce qu'une question le trouve (décision 21).
 - **Règle produit 1, pour une question** : en debug, la gateway reçoit la question, puis au plus 4 passages, et rien d'autre des réunions. Les événements `found` et `answer`, leurs lignes et leurs sources n'ont pas de `Debug` hors des tests : aucun texte de réunion ne peut finir dans un journal.
-- Une recherche par mots relit toutes les réunions, sur le fil de l'appelant, et prend jusqu'à 1,2 s sur le Pixel. L'app l'envoie donc hors du fil de l'écran, et seulement quand l'utilisateur a fini de taper (T-60).
-- La bascule de l'onglet Recherche vers le cœur vient avec T-60 (#191). D'ici là, aucune app n'envoie `search`. L'ordinateur refuse cette demande tant qu'il ne la connaît pas.
+- Une recherche par mots relit toutes les réunions, sur le fil de l'appelant, et prend jusqu'à 1,2 s sur le Pixel. L'app l'envoie donc d'une file à elle, et seulement quand l'utilisateur lance la recherche (décision 24).
+- Depuis T-60 (#191), l'onglet Recherche du téléphone et la feuille Demander de l'iPhone passent par le cœur. L'ordinateur refuse encore cette demande tant qu'il ne la connaît pas.
 
 ## La mesure
 

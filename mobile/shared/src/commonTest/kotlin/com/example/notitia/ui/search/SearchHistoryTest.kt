@@ -20,7 +20,9 @@ class SearchHistoryTest {
     private fun at(day: Int, hour: Int, minute: Int): Instant =
         LocalDateTime(2026, 10, day, hour, minute).toInstant(paris)
 
-    private fun entry(text: String, at: Instant = now) = HistoryEntry(text, queryKind(text), at)
+    // The kind is the core's to say: the history keeps what it was told.
+    private fun entry(text: String, at: Instant = now) =
+        HistoryEntry(text, if (text.endsWith("?")) QueryKind.Question else QueryKind.Words, at)
 
     @Test
     fun aNewSearchGoesFirst() {
@@ -57,7 +59,7 @@ class SearchHistoryTest {
         for (time in listOf(at(26, 0, 5), at(26, 23, 55))) {
             val groups = historyGroups(sampleHistory(time, paris), time, paris)
             assertEquals(
-                listOf(MeetingGroup.Today to 2, MeetingGroup.Yesterday to 2, MeetingGroup.ThisWeek to 3)
+                listOf(MeetingGroup.Today to 1, MeetingGroup.Yesterday to 1, MeetingGroup.ThisWeek to 2)
                     .map { (group, size) -> HistoryGroup.Day(group) to size },
                 groups.map { (group, entries) -> group to entries.size },
             )
@@ -65,11 +67,8 @@ class SearchHistoryTest {
     }
 
     @Test
-    fun theSamplesTellQuestionsFromWords() {
-        val kinds = sampleHistory(now, paris).associate { it.text to it.kind }
-        assertEquals(QueryKind.Question, kinds["Qu’a-t-on décidé pour la démo ?"])
-        assertEquals(QueryKind.Words, kinds["budget"])
-        assertEquals(QueryKind.Words, kinds["registre RGPD"])
+    fun theSamplesAreWordsOnlyWhichTheCoreFindsInTheSampleMeetings() {
+        assertEquals(setOf(QueryKind.Words), sampleHistory(now, paris).map { it.kind }.toSet())
     }
 
     @Test

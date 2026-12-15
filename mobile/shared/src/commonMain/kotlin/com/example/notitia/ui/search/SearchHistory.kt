@@ -60,20 +60,17 @@ fun historyGroups(
     return if (pinned.isEmpty()) days else listOf(HistoryGroup.Pinned to pinned) + days
 }
 
-// Made-up searches until the history is stored (E6). Dated on the calendar, so each one lands in its
-// group at any time of day.
+// Made-up searches until the history is stored (E6), words only: a made-up question asked again of the core would find
+// nothing, the samples are never indexed. Dated on the calendar, so each one lands in its group at any time of day.
 fun sampleHistory(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefault()): List<HistoryEntry> {
     val today = now.toLocalDateTime(timeZone).date
     fun at(daysAgo: Int, hour: Int, minute: Int) = today.atTime(hour, minute).toInstant(timeZone) - daysAgo.days
     fun entry(text: String, daysAgo: Int, hour: Int, minute: Int) =
-        HistoryEntry(text, queryKind(text), at(daysAgo, hour, minute))
+        HistoryEntry(text, QueryKind.Words, at(daysAgo, hour, minute))
     return listOf(
-        entry("Qu’a-t-on décidé pour la démo ?", 0, 11, 40),
         entry("budget", 0, 9, 15),
-        entry("Décisions de la semaine", 1, 17, 5),
-        entry("Qui prépare la répétition ?", 1, 10, 20),
+        entry("démo", 1, 17, 5),
         entry("registre RGPD", 2, 16, 30),
         entry("police de l’app", 3, 14, 10),
-        entry("Quand a lieu la soutenance ?", 4, 9, 0),
     )
 }

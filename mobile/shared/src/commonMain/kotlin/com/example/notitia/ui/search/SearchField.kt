@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,9 @@ import org.jetbrains.compose.resources.stringResource
 
 private const val MAX_LINES = 4
 
+// What the core takes of a search: a longer text would be refused, and fail again at each try.
+private const val MAX_SEARCH_LENGTH = 1_000
+
 // At the bottom of the screen, where the thumb is, as in Gemini and Claude. No label above it: its
 // placeholder says what it does, and names it for screen readers.
 @Composable
@@ -93,6 +98,7 @@ fun SearchField(
         ),
         onKeyboardAction = { onSubmit() },
         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = MAX_LINES),
+        inputTransformation = InputTransformation.maxLength(MAX_SEARCH_LENGTH),
         decorator = { innerTextField ->
             Row(
                 Modifier

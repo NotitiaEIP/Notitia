@@ -149,7 +149,7 @@ internal fun actionsBoard(board: ActionBoard): ActionsBoard {
 internal fun answerRow(answer: Answer, titles: Map<String, String?>) = AnswerRow(
     parts = answer.parts.map { AnswerPartRow(it.text, it.source ?: -1) },
     sources = answer.sources.map {
-        SourceRow(it.meetingId, titles[it.meetingId], it.at.inWholeMilliseconds, it.name, it.text)
+        SourceRow(it.meetingId, titles[it.meetingId], it.at.inWholeMilliseconds, it.speaker.orEmpty(), it.text)
     },
     followUps = answer.followUps,
 )

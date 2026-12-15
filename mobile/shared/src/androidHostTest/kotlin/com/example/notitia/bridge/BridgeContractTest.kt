@@ -24,6 +24,12 @@ import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.WrittenMinutes
 import com.example.notitia.meeting.meeting
 import com.example.notitia.ui.actions.personKey
+import com.example.notitia.ui.search.Answer
+import com.example.notitia.ui.search.AnswerPart
+import com.example.notitia.ui.search.FoundLine
+import com.example.notitia.ui.search.LinePart
+import com.example.notitia.ui.search.Passage
+import com.example.notitia.ui.search.SearchReply
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -308,6 +314,43 @@ class BridgeContractTest {
             val name = pair.getValue("name").jsonPrimitive.content
             assertEquals(pair.getValue("key").jsonPrimitive.content, personKey(name), name)
         }
+    }
+
+    // A search is asked, and what the core found or answered followed, in the text the core reads and writes: the words
+    // found come cut where they are, and each step of a question whole.
+    @Test
+    fun theSearchIsAskedAndFollowedAsTheCoreReadsAndWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("search.json").readText()).jsonObject
+        val requests = listOf(SearchAsk("s-1", "budget"), SearchAsk("s-2", "Où en est le budget ?"), StopSearch)
+        assertEquals(fixture.getValue("requests"), CoreJson.encodeToJsonElement(ListSerializer(CoreRequest.serializer()), requests))
+
+        val found = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("found")) as CoreEvent.Found
+        assertEquals("s-1", found.search)
+        val (recorded, sample) = found.toReply().meetings
+        assertEquals(Triple(3, 2, 1), Triple(found.count, recorded.count, sample.count))
+        val line = recorded.lines.first()
+        assertEquals(FoundLine(Duration.ZERO, "1", listOf(LinePart("On garde le "), LinePart("budget", hit = true), LinePart(" pour le domaine."))), line)
+        assertEquals(null, sample.lines.single().speaker)
+        assertEquals(SearchReply.Found(0, emptyList()), (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("nothingFound")) as CoreEvent.Found).toReply())
+
+        val zero = Passage("recorded-1", 4.seconds, "2", "Le budget reste à zéro.")
+        val answered = Answer(listOf(AnswerPart("Le budget reste à zéro", source = 0), AnswerPart(".")), listOf(zero), listOf("Et la démo ?"))
+        val replies = CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("answers"))
+            .map { (it as CoreEvent.Answer).toReply() }
+        assertEquals(
+            listOf(
+                SearchReply.Unavailable,
+                SearchReply.Looking,
+                SearchReply.Writing(sources = 2),
+                SearchReply.Answered(answered),
+                SearchReply.Looking,
+                SearchReply.Writing(sources = 2),
+                SearchReply.Unanswered(waiting = 0),
+                SearchReply.Looking,
+                SearchReply.Failed,
+            ),
+            replies,
+        )
     }
 
     // The reference of the format (ADR 0003), which the core writes to the byte: a whole meeting crosses in that shape.

@@ -162,7 +162,9 @@ fun App(
             selection.end()
             received = path
         }
-        val search = rememberSaveable(saver = SearchState.saver(notitia.answerEngine)) { SearchState(notitia.answerEngine) }
+        val search = rememberSaveable(saver = SearchState.saver(notitia.search)) { SearchState(notitia.search) }
+        // Here rather than on the search screen: an answer arrives while another tab is shown.
+        LaunchedEffect(search) { search.follow() }
         val historyDrawer = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val reduced = reducedMotion()
@@ -319,6 +321,7 @@ fun App(
                                 Tab.Search -> SearchScreen(
                                     meetings = meetings,
                                     state = search,
+                                    canAsk = abilities.ask,
                                     historyOpen = historyDrawer.isOpen,
                                     onOpenHistory = { scope.launch { historyDrawer.move(open = true, reduced) } },
                                     onOpenMeeting = { openedMeetingId = it },
