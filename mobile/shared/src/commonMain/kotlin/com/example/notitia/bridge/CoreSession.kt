@@ -13,9 +13,12 @@ import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.meeting.UnreadConflicts
+import com.example.notitia.ui.search.SearchReply
+import com.example.notitia.ui.search.Searched
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,8 +77,12 @@ internal class CoreSession(
     // Where a connection to another device is carried, a thread for each for as long as it lives: never the calls',
     // which a synchronisation would hold for minutes, a recording asked meanwhile included.
     private val connections: CoroutineDispatcher = Dispatchers.IO,
+    // Where a search is sent, one at a time: words are found on the thread that asks, from every meeting, up to a
+    // second on a phone. Never the calls', which a recording asked meanwhile would wait behind.
+    searches: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + calls)
+    private val searching = CoroutineScope(SupervisorJob() + searches)
     private val shown = MutableStateFlow<List<Meeting>?>(null)
     private val behind = MutableStateFlow(emptySet<String>())
 
@@ -99,6 +107,14 @@ internal class CoreSession(
     // The engines offered last, touched by the calls alone, one at a time.
     private var lent: List<Engine> = emptyList()
 
+    // The search under way, named for the core by its number: the events of a search replaced are dropped.
+    private val shownSearch = MutableStateFlow<Searched?>(null)
+    private val searchesDrawn = MutableStateFlow(0)
+
+    // Done once the core holds the samples and the first offer of engines, or could not open: a search waits for it,
+    // or it would miss the samples, or find no engine to answer with.
+    private val searchable = CompletableDeferred<Unit>()
+
     // Set from a thread of the core, by an engine that was not available: one retry waits at a time.
     private val retrying = MutableStateFlow(false)
 
@@ -111,6 +127,10 @@ internal class CoreSession(
 
     @Volatile
     private var listed = false
+
+    // The core answers no question without a key: nothing it could index is written.
+    @Volatile
+    private var keyed = false
 
     // null until the files are read, so the list never flashes empty at launch. Each meeting comes without its lines.
     val meetings: StateFlow<List<Meeting>?> = shown.asStateFlow()
@@ -144,6 +164,9 @@ internal class CoreSession(
 
     val lingering: StateFlow<Set<ActionId>> = lingered.asStateFlow()
 
+    // The search under way, as the core last told it: null before the first and once stopped.
+    val searched: StateFlow<Searched?> = shownSearch.asStateFlow()
+
     init {
         scope.launch {
             // A key that cannot be read, or that is no key, must not hold the app on its splash screen either: the
@@ -153,6 +176,7 @@ internal class CoreSession(
             } catch (_: Exception) {
                 null
             }
+            keyed = given?.size == KEY_BYTES
             opened = core.open(directory, given?.takeIf { it.size == KEY_BYTES }) { follow(it) } == null
             given?.fill(0)
             if (opened && samples.isNotEmpty()) apply(Change.Lend(samples))
@@ -165,6 +189,8 @@ internal class CoreSession(
                 exited()?.let { apply(Exited(it)) }
                 scope.launch { tidyEveryDay() }
                 engines.collect(::lend)
+            } else {
+                searchable.complete(Unit)
             }
         }
     }
@@ -179,6 +205,27 @@ internal class CoreSession(
                 request is Command.Dismiss -> tellRecorder(RecorderState.Idle)
             }
         }
+    }
+
+    // In place of the search before. Numbered here, for the whole process: a screen made again finds the search under
+    // way. Sent once the core holds the samples and the engines, which a search restored at launch may come before. One replaced while it
+    // waited is never sent. The core tells nothing of a search it cannot take: the screen is told, rather than wait for
+    // an answer that will not come.
+    fun search(text: String) {
+        val number = searchesDrawn.updateAndGet { it + 1 }
+        shownSearch.value = Searched(number, text, reply = null)
+        searching.launch {
+            searchable.await()
+            if (shownSearch.value?.number != number) return@launch
+            val sent = opened && apply(SearchAsk(searchName(number), text)) == null
+            if (!sent) tellSearch(searchName(number), SearchReply.Unsent)
+        }
+    }
+
+    // Nothing was sent before the core opened: there is nothing to stop then.
+    fun stopSearch() {
+        shownSearch.value = null
+        searching.launch { if (opened) apply(StopSearch) }
     }
 
     // The board is asked for this day, then again at each change of the actions.
@@ -255,9 +302,9 @@ internal class CoreSession(
         }
     }
 
-    private fun apply(request: CoreRequest) {
+    // null when the core read the request.
+    private fun apply(request: CoreRequest): CoreFailure? =
         core.apply(CoreJson.encodeToString(CoreRequest.serializer(), request))
-    }
 
     // Asked with the day and the actions kept in place as they are when it leaves. The core tells the board before it
     // returns: one that could not open, refused the request or told what this app cannot read leaves the screens
@@ -285,6 +332,7 @@ internal class CoreSession(
         lent = engines
         val lending = Lending(engines, models(), ::retryLater)
         core.offer(lending.offer, lending)
+        searchable.complete(Unit)
     }
 
     // The core asks an engine away nothing more until the next offer: each kind of work says so once, and one retry
@@ -328,7 +376,13 @@ internal class CoreSession(
             is CoreEvent.Board -> if (read.today == day.value) placed.value = read.among(told.value)
             is CoreEvent.Unsaved -> behind.value = read.meetings
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
-            is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
+            is CoreEvent.Engines -> able.value = Abilities(
+                hear = read.speech.isNotEmpty(),
+                write = read.text.isNotEmpty(),
+                ask = keyed && read.embedding.isNotEmpty() && read.text.isNotEmpty(),
+            )
+            is CoreEvent.Found -> tellSearch(read.search, read.toReply())
+            is CoreEvent.Answer -> tellSearch(read.search, read.toReply())
             is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
             // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
@@ -344,11 +398,19 @@ internal class CoreSession(
 
     private fun count() = changed.update { it + 1 }
 
+    // From the core's thread or the search's, by compare-and-set: a search launched meanwhile is not overwritten.
+    private fun tellSearch(name: String, reply: SearchReply) = shownSearch.update { shown ->
+        if (shown != null && searchName(shown.number) == name) shown.copy(reply = reply) else shown
+    }
+
     private fun tellRecorder(state: RecorderState) {
         recording.value = state
         recorderSteps.tryEmit(state)
     }
 }
+
+// The name the core's events carry back.
+private fun searchName(number: Int) = "s-$number"
 
 // Only written minutes hold actions: a meeting recorded or heard meanwhile moves nothing on the board.
 private fun Meeting.holdsActions() = (minutes as? MinutesState.Written)?.minutes?.actions?.isNotEmpty() == true

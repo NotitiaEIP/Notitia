@@ -7,6 +7,7 @@ import com.example.notitia.bridge.CoreDeviceLinks
 import com.example.notitia.bridge.CoreFiles
 import com.example.notitia.bridge.CoreMeetings
 import com.example.notitia.bridge.CoreRecording
+import com.example.notitia.bridge.CoreSearch
 import com.example.notitia.bridge.CoreSession
 import com.example.notitia.bridge.CoreSyncs
 import com.example.notitia.bridge.ExitCause
@@ -31,8 +32,8 @@ import com.example.notitia.reminder.ReminderSync
 import com.example.notitia.reminder.reminders
 import com.example.notitia.ui.meetings.sampleMeetings
 import com.example.notitia.ui.minutes.sampleBoard
-import com.example.notitia.ui.search.AnswerEngine
-import com.example.notitia.ui.search.SampleAnswerEngine
+import com.example.notitia.ui.search.PreviewSearch
+import com.example.notitia.ui.search.Search
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +77,6 @@ class Notitia(
     foreground: StateFlow<Boolean> = MutableStateFlow(false),
     // Where this device keeps the files of meetings it sends and receives: null where it cannot share one yet.
     fileShelf: FileShelf? = null,
-    val answerEngine: AnswerEngine = SampleAnswerEngine,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
     val clock: Clock = Clock.System,
 ) {
@@ -104,6 +104,9 @@ class Notitia(
         val syncs = linkDialer?.let { CoreSyncs(session, it, linkFinder, foreground, scope) }
         CoreDeviceLinks(session, linkDialer, scope, syncs = syncs)
     } ?: PreviewDeviceLinks()
+
+    // The words found and the questions answered in every meeting, by the core.
+    val search: Search = session?.let(::CoreSearch) ?: PreviewSearch()
 
     // A meeting sent to another device as a file, and a file received.
     val meetingFiles: MeetingFiles = session?.let {

@@ -6,10 +6,13 @@ import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.notitia
 import com.example.notitia.ui.components.today
+import com.example.notitia.ui.search.SearchReply
+import com.example.notitia.ui.search.ends
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -83,12 +86,13 @@ class Phone(core: NotitiaCore) {
         KeepAudio.entries.firstOrNull { it.wireName == choice }?.let { notitia.audioKeeping.keep(it) }
     }
 
-    // Finds the passages, then writes the answer from them. null when nothing in the meetings answers it.
+    // Asked of the core, which answers once it is done. null when nothing in the meetings answers it, when it cannot
+    // answer now, and when another search took its place.
     fun ask(question: String, onAnswer: (AnswerRow?) -> Unit) {
+        notitia.search.search(question)
         scope.launch {
-            val engine = notitia.answerEngine
-            val sources = engine.findSources(question)
-            val answer = if (sources.isEmpty()) null else engine.writeAnswer(question, sources)
+            val searched = notitia.search.searched.first { it?.text != question || it.reply?.ends() == true }
+            val answer = (searched?.takeIf { it.text == question }?.reply as? SearchReply.Answered)?.answer
             val titles = notitia.meetings.meetings.value.orEmpty().associate { it.id to it.title }
             onAnswer(answer?.let { answerRow(it, titles) })
         }

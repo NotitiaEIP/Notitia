@@ -59,7 +59,7 @@ Ce qui a été vérifié et ce qui reste à faire : [`docs/atelier-suite.md`](do
 | Poste | Dans l'app | Ici | État |
 | --- | --- | --- | --- |
 | Compte rendu | `core/src/minutes/prompt.rs` (cœur Rust) | `notitia_train/tasks/minutes.py` | Données, entraînement, tests, bulletin |
-| Réponse avec sources (RAG) | `RagAnswerEngine.kt` (`mobile/shared`) | `notitia_train/tasks/answer.py` | Données, entraînement, tests, bulletin |
+| Réponse avec sources (RAG) | `search/answer.rs` (`core`) | `notitia_train/tasks/answer.py` | Données, entraînement, tests, bulletin |
 | Transcription | `notitia-transcribe` sur la passerelle | à venir | Banc de mesure sur le jeu d'évaluation (T-91) |
 | Recherche (vecteurs) | `notitia-embed` sur la passerelle | à venir | Distiller Qwen3-Embedding 8B dans un petit modèle |
 | Ordre du jour | US-35, pas encore codé | à venir | Même base que le compte rendu |

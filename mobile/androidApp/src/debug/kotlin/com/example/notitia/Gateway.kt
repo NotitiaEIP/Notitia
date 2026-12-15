@@ -49,7 +49,7 @@ class Gateway(private val baseUrl: String, private val key: String) {
     }
 
     // One vector per text, in the same order.
-    fun embed(texts: List<String>): Outcome<List<List<Double>>> {
+    fun embed(texts: List<String>): Outcome<List<List<Float>>> {
         val body = JSONObject().put("model", EMBED_MODEL).put("input", JSONArray(texts))
         return postJson("/v1/embeddings", body) { reply ->
             val data = reply.getJSONArray("data")
@@ -58,7 +58,7 @@ class Gateway(private val baseUrl: String, private val key: String) {
                 .sortedBy { it.getInt("index") }
                 .map { item ->
                     val vector = item.getJSONArray("embedding")
-                    List(vector.length()) { vector.getDouble(it) }
+                    List(vector.length()) { vector.getDouble(it).toFloat() }
                 }
         }
     }

@@ -29,7 +29,6 @@ class NotitiaApplication : Application() {
             linkFinder = AndroidLinkFinder(this),
             fileShelf = AndroidFileShelf(this),
             foreground = appInForeground(),
-            answerEngine = answerEngineForBuild(),
             reminderScheduler = AlarmReminderScheduler(this),
         )
     }

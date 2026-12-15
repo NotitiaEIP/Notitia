@@ -1,41 +1,48 @@
 package com.example.notitia.ui.search
 
-import com.example.notitia.ui.meetings.MeetingListItem
+import com.example.notitia.meeting.Milliseconds
 import kotlin.time.Duration
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
-// A word search is instant and stays out of the model; a question goes through the model.
+// A word search is instant and stays out of the model; a question goes through the model. The core tells which it
+// made of a text (docs/adr/0023-recherche.md).
 enum class QueryKind { Words, Question }
 
+// As the core tells it: speaker is the label of the line, null until the voices are told apart (E2), and named by the
+// user in this meeting only: no voiceprint links speakers across meetings (product rule 4).
+@Serializable
 data class Passage(
-    val meetingId: String,
-    val at: Duration,
-    // Named by the user in this meeting only: no voiceprint links speakers across meetings (product rule 4).
-    val name: String,
+    @SerialName("meeting") val meetingId: String,
+    @SerialName("atMs") @Serializable(Milliseconds::class) val at: Duration,
+    val speaker: String? = null,
     val text: String,
 )
 
 data class Answer(val parts: List<AnswerPart>, val sources: List<Passage>, val followUps: List<String>)
 
 // source indexes Answer.sources, and is null for the text after the last citation.
-data class AnswerPart(val text: String, val source: Int?)
+@Serializable
+data class AnswerPart(val text: String, val source: Int? = null)
 
-private const val QUESTION_MIN_WORDS = 4
-
-private val questionWords = setOf(
-    "qui", "que", "quoi", "quand", "ou", "comment", "pourquoi", "combien", "quel", "quelle", "quels", "quelles",
+// A line that says every word searched, cut where the words are, so each app highlights them without counting
+// characters its own way.
+@Serializable
+data class FoundLine(
+    @SerialName("atMs") @Serializable(Milliseconds::class) val at: Duration,
+    val speaker: String? = null,
+    val said: List<LinePart>,
 )
 
-private val spaces = Regex("""[\s  ]+""")
+@Serializable
+data class LinePart(val text: String, val hit: Boolean = false)
 
-fun queryKind(text: String): QueryKind {
-    val query = text.trim()
-    val words = words(fold(query))
-    val first = words.firstOrNull() ?: return QueryKind.Words
-    val asks = query.endsWith('?') || first in questionWords || first.startsWith("est-ce") || first.startsWith("qu'")
-    return if (asks || words.size >= QUESTION_MIN_WORDS) QueryKind.Question else QueryKind.Words
-}
+// count is every line found in the meeting, of which the core gives the first ones.
+@Serializable
+data class FoundMeeting(@SerialName("meeting") val meetingId: String, val count: Int, val lines: List<FoundLine>)
 
-// One character for one, so what is found in the folded text is highlighted at the same place in the original.
+// One character for one. The history alone still folds, to tell that two searches are the same, until it is kept by
+// the core (T-129).
 fun fold(text: String): String = buildString(text.length) {
     text.forEach { append(foldChar(it.lowercaseChar())) }
 }
@@ -51,56 +58,6 @@ private fun foldChar(char: Char): Char = when (char) {
     'ÿ' -> 'y'
     '’' -> '\''
     else -> char
-}
-
-private fun words(text: String): List<String> = text.split(spaces).filter { it.isNotEmpty() }
-
-fun findPassages(query: String, passages: List<Passage>): List<Passage> {
-    val words = words(fold(query))
-    if (words.isEmpty()) return emptyList()
-    return passages.filter { passage ->
-        val text = fold(passage.text)
-        words.all { it in text }
-    }
-}
-
-// The most recent meeting first; inside a meeting, the passages in the order they were said.
-fun groupByMeeting(
-    passages: List<Passage>,
-    meetings: List<MeetingListItem>,
-): List<Pair<MeetingListItem, List<Passage>>> =
-    meetings
-        .sortedByDescending { it.startedAt }
-        .mapNotNull { meeting ->
-            passages
-                .filter { it.meetingId == meeting.id }
-                .sortedBy { it.at }
-                .takeIf { it.isNotEmpty() }
-                ?.let { meeting to it }
-        }
-
-fun highlights(text: String, query: String): List<IntRange> {
-    val folded = fold(text)
-    return words(fold(query))
-        .flatMap { occurrences(folded, it) }
-        .sortedBy { it.first }
-        .fold(mutableListOf()) { merged, range ->
-            val last = merged.lastOrNull()
-            if (last != null && range.first <= last.last + 1) {
-                merged[merged.lastIndex] = last.first..maxOf(last.last, range.last)
-            } else {
-                merged += range
-            }
-            merged
-        }
-}
-
-private fun occurrences(text: String, word: String): List<IntRange> = buildList {
-    var start = text.indexOf(word)
-    while (start >= 0) {
-        add(start until start + word.length)
-        start = text.indexOf(word, start + word.length)
-    }
 }
 
 // "Qu’a-t-on décidé pour la démo ?" and "qu'a-t-on decide pour la demo" ask the same thing.

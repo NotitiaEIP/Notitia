@@ -95,7 +95,8 @@ class PreviewMeetings(
 }
 
 // As the core tells it in its engines event: a kind of work no engine can do waits for a model, and nothing is marked.
-data class Abilities(val hear: Boolean, val write: Boolean) {
+// ask: a question can be answered, which also takes the key of the app.
+data class Abilities(val hear: Boolean, val write: Boolean, val ask: Boolean = false) {
     companion object {
         val None = Abilities(hear = false, write = false)
     }
