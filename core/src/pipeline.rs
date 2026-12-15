@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -11,16 +11,18 @@ use crate::library::{Library, lock};
 use crate::meeting::{Change, Meeting, MeetingId, MinutesState};
 use crate::minutes::Draft;
 use crate::recorder::State;
+use crate::search::Building;
 use crate::speech::{self, Next, Windows};
 
 pub mod guard;
+mod index;
 mod write;
 
 use guard::{Call, Calling, Cause, Guard};
 
-// What the core does with a meeting once it is heard: transcribe it, write its minutes, then (I, J) index it and
-// answer about it. One thread, so one model in memory at a time, and one engine call a step: what is more awaited comes
-// in between. docs/adr/0012-traitement.md, docs/adr/0013-compte-rendu.md.
+// What the core does with a meeting once it is heard: transcribe it, write its minutes, index it for the search, then
+// (T-158) answer about it. One thread, so one model in memory at a time, and one engine call a step: what is more
+// awaited comes in between. docs/adr/0012-traitement.md, docs/adr/0013-compte-rendu.md, docs/adr/0023-recherche.md.
 
 // The meetings are said in French until the app speaks another language: it will then give it with `start`.
 const LANGUAGE: &str = "fr";
@@ -33,6 +35,8 @@ enum Job {
     Transcribe(MeetingId),
     // Heard whole, its minutes owed.
     Write(MeetingId),
+    // Heard whole, the search file of its text owed, under this tag (src/search.rs).
+    Index(MeetingId, String),
 }
 
 impl Job {
@@ -49,7 +53,7 @@ impl Job {
 
     fn meeting(&self) -> &MeetingId {
         match self {
-            Job::Transcribe(meeting) | Job::Write(meeting) => meeting,
+            Job::Transcribe(meeting) | Job::Write(meeting) | Job::Index(meeting, _) => meeting,
         }
     }
 }
@@ -59,16 +63,18 @@ impl Job {
 struct Able {
     hear: bool,
     write: bool,
+    embed: bool,
 }
 
 // The most awaited first. `owed`: what the meetings kept owe, the latest first. The one being recorded comes before
 // them, its text awaited as it is said (US-26). Then each meeting from the latest, the one just stopped (US-39), to its
-// end: transcribed, then its minutes written.
+// end: transcribed, then its minutes written. The search files last, which nobody waits for.
 fn next(owed: &[Job], held: Option<&MeetingId>, resting: impl Fn(&MeetingId) -> bool, able: Able) -> Option<Job> {
     let doable = |job: &&Job| {
         let can = match job {
             Job::Transcribe(_) => able.hear,
             Job::Write(_) => able.write,
+            Job::Index(..) => able.embed,
         };
         can && !resting(job.meeting())
     };
@@ -251,15 +257,30 @@ struct Worker {
     // each second recorded, which would be a call a second to a gateway out of reach.
     speech_resting: Option<u64>,
     text_resting: Option<u64>,
+    embedding_resting: Option<u64>,
     // Its file or its audio cannot be read, or the work on it failed: left until the next launch, nothing marked, as
     // the fault may pass.
     aside: HashSet<MeetingId>,
+    // The tags of the search files of the folder, meeting by meeting: listed once, then kept by the thread, which alone
+    // writes them. A meeting is indexed once its tag is there. A meeting deleted takes its files, and is listed no more.
+    indexed: HashMap<MeetingId, BTreeSet<String>>,
+    // The vectors of the meeting being indexed, under the tag they are made for: what a call made is not asked again
+    // while the app runs, whatever came in between.
+    building: Option<(MeetingId, String, Building)>,
+    // The tag of the search file that failed, meeting by meeting: made again at the next launch, or once the text
+    // changes. Its index alone waits: the rest of the work on the meeting goes on.
+    unindexable: HashMap<MeetingId, String>,
 }
 
 impl Worker {
     fn new(library: Arc<Library>, engines: Arc<Engines>, shared: Arc<Shared>) -> Self {
         let guard = Guard::open(library.clone());
         guard.crashed().into_iter().for_each(|model| engines.compiled().crash(model));
+        // A folder that cannot be listed indexes its meetings again: the files written replace those of before.
+        let mut indexed: HashMap<MeetingId, BTreeSet<String>> = HashMap::new();
+        for (meeting, tag) in library.searches().unwrap_or_default() {
+            indexed.entry(meeting).or_default().insert(tag);
+        }
         Self {
             library,
             engines,
@@ -271,7 +292,11 @@ impl Worker {
             resting: HashMap::new(),
             speech_resting: None,
             text_resting: None,
+            embedding_resting: None,
             aside: HashSet::new(),
+            indexed,
+            building: None,
+            unindexable: HashMap::new(),
         }
     }
 
@@ -280,7 +305,7 @@ impl Worker {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
             // it, so a meeting listed and still recorded is never taken for one that ended. Only the meetings this
             // device recorded: the audio of a copy is not whole, and what it would hear would win over the recorder's.
-            let owed = self.library.ours(Job::owed);
+            let mut owed = self.library.ours(Job::owed);
             let (generation, offers, held, cause) = {
                 let mut signal = lock(&self.shared.signal);
                 if signal.closing {
@@ -305,7 +330,17 @@ impl Worker {
             let able = Able {
                 hear: catalogue.speech().is_some() && self.speech_resting != Some(offers),
                 write: catalogue.text().is_some() && self.text_resting != Some(offers),
+                embed: catalogue.embedding().is_some() && self.embedding_resting != Some(offers),
             };
+            // While nothing is recorded: the call of an engine of the app cannot be cut, and the text said is awaited.
+            if let Some(engine) = catalogue.embedding().filter(|_| able.embed && held.is_none()) {
+                let unindexed = self.unindexed(&engine.about().name);
+                // Indexed, deleted or changed since: its vectors go.
+                self.building.take_if(|(meeting, tag, _)| {
+                    !unindexed.iter().any(|job| matches!(job, Job::Index(owed, owes) if owed == meeting && owes == tag))
+                });
+                owed.extend(unindexed);
+            }
             let resting = |meeting: &MeetingId| {
                 self.aside.contains(meeting) || self.resting.contains_key(meeting) || self.deferred.contains(meeting)
             };
@@ -316,11 +351,17 @@ impl Worker {
             let step = AssertUnwindSafe(|| self.step(&job, (generation, offers), held.as_ref(), &catalogue));
             if panic::catch_unwind(step).is_err() {
                 // A fault of the core, of an engine or of the app's listener: this meeting waits for the next launch,
-                // and the others go on.
+                // only its search when it is its search that failed, and the others go on.
                 *lock(&self.shared.call) = None;
                 self.windows = None;
                 self.drafts.remove(job.meeting());
-                self.aside.insert(job.meeting().clone());
+                self.building.take_if(|(meeting, ..)| meeting == job.meeting());
+                match &job {
+                    Job::Index(meeting, tag) => self.unindexable(meeting, tag),
+                    Job::Transcribe(meeting) | Job::Write(meeting) => {
+                        self.aside.insert(meeting.clone());
+                    }
+                }
                 // Its state no longer to be trusted: the guard counted the fault, the next call reads the model again.
                 self.engines.compiled().resident.keep_only(None);
             }
@@ -352,6 +393,11 @@ impl Worker {
             Job::Write(meeting) => {
                 if let Some(engine) = catalogue.text() {
                     self.write(meeting, at.1, engine);
+                }
+            }
+            Job::Index(meeting, tag) => {
+                if let Some(engine) = catalogue.embedding() {
+                    self.index(meeting, tag, at.1, engine);
                 }
             }
         }
@@ -744,7 +790,7 @@ mod tests {
         let (one, two, three) = (id("recorded-1"), id("recorded-2"), id("recorded-3"));
         let unheard = [Job::Transcribe(three.clone()), Job::Transcribe(two.clone()), Job::Transcribe(one.clone())];
         let none = |_: &MeetingId| false;
-        let hear = Able { hear: true, write: true };
+        let hear = Able { hear: true, write: true, embed: true };
         let transcribe = |meeting: &MeetingId| Some(Job::Transcribe(meeting.clone()));
         assert_eq!(next(&unheard, None, none, hear), transcribe(&three), "the latest first");
         assert_eq!(next(&unheard, Some(&one), none, hear), transcribe(&one), "the one being recorded first");
@@ -753,7 +799,7 @@ mod tests {
         assert_eq!(next(&unheard, Some(&one), resting, hear), transcribe(&three), "recorded, at rest");
         assert_eq!(next(&unheard, Some(&id("recorded-9")), none, hear), transcribe(&three), "recorded, not heard");
         assert_eq!(next(&unheard, None, |_| true, hear), None);
-        let deaf = Able { hear: false, write: true };
+        let deaf = Able { hear: false, write: true, embed: true };
         assert_eq!(next(&unheard, Some(&one), none, deaf), None, "no engine to hear with");
         assert_eq!(next(&[], None, none, hear), None);
     }

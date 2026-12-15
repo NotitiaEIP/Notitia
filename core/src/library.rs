@@ -5,6 +5,7 @@ pub(crate) mod link;
 mod organisation;
 pub(crate) mod pairing;
 mod sealed;
+mod searches;
 mod settings;
 mod store;
 mod synced;

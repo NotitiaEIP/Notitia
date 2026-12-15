@@ -44,7 +44,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0009](adr/0009-garde-fous.md) | Les règles du cœur tenues par des outils : crates permises, aucun réseau, formats figés, fichiers abîmés lus sans panique | Proposée le 20 novembre 2026, modifiée le 28 novembre |
 | [0010](adr/0010-moteurs.md) | Les moteurs du cœur : trois interfaces, ceux de l'appareil avant les distants, ceux de l'app prêtés par une seule fonction du pont | Proposée le 21 novembre 2026, modifiée le 24, le 25 et le 28 novembre |
 | [0011](adr/0011-fenetres.md) | Les fenêtres d'audio : la parole tirée du bruit de la salle, 30 s au plus, un bord qui suffit à reprendre | Proposée le 23 novembre 2026, modifiée le 24 novembre |
-| [0012](adr/0012-traitement.md) | Le traitement d'une réunion : un fil du cœur qui reprend où la réunion en est, sans file sur le disque | Proposée le 24 novembre 2026, modifiée le 25, le 27 et le 28 novembre |
+| [0012](adr/0012-traitement.md) | Le traitement d'une réunion : un fil du cœur qui reprend où la réunion en est, sans file sur le disque | Proposée le 24 novembre 2026, modifiée le 25, le 27 et le 28 novembre et le 15 décembre |
 | [0013](adr/0013-compte-rendu.md) | Le compte rendu écrit par le cœur : dû tant qu'il n'est pas écrit, par tranches pour une heure, chaque décision citée | Proposée le 25 novembre 2026 |
 | [0014](adr/0014-reunions-scellees.md) | Les réunions et l'index scellés sur le disque : une clé par fichier, les fichiers d'avant scellés au lancement, rien d'écrit sans clé | Proposée le 26 novembre 2026, modifiée le 27 novembre |
 | [0015](adr/0015-audio-30-jours.md) | L'audio effacé après 30 jours, son texte gardé : demandé par l'app chaque jour, marqué puis effacé, jamais la réunion qu'on enregistre | Proposée le 27 novembre 2026, ses points 1 à 3 remplacés en partie par 0016 le 27 novembre |
@@ -54,6 +54,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0019](adr/0019-whisper.md) | whisper.cpp, le moteur de voix ouvert du cœur : Whisper small, compilé pour les processeurs de l'app, livré hors du dépôt | Proposée le 28 novembre 2026 |
 | [0020](adr/0020-lien-entre-appareils.md) | Le lien entre appareils : chaque valeur datée par une horloge hybride avec ce que son auteur avait vu, une fusion par état, Noise, le réseau hors du cœur | Proposée le 2 décembre 2026 |
 | [0022](adr/0022-petite-fenetre-d-enregistrement.md) | La petite fenêtre d'un enregistrement sur l'ordinateur, au-dessus de la visio : montrée par le côté Rust quand Notitia est derrière, sans focus, l'app passée par XWayland sous Linux | Proposée le 11 décembre 2026 |
+| [0023](adr/0023-recherche.md) | L'index de recherche : un fichier scellé par réunion, nommé par ce dont il est fait, construit par le traitement quand rien n'est enregistré | Proposée le 15 décembre 2026 |
 
 ## Ailleurs dans le repo
 

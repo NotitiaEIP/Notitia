@@ -175,7 +175,6 @@ impl From<Read> for Mark {
 }
 
 impl Mark {
-    #[cfg(test)]
     pub(crate) fn at(&self) -> &Stamp {
         &self.at
     }
