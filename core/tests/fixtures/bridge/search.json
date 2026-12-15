@@ -1,0 +1,37 @@
+{
+  "requests": [
+    {"type":"search","search":"s-1","text":"budget"},
+    {"type":"search","search":"s-2","text":"Où en est le budget ?"},
+    {"type":"stopSearch"}
+  ],
+  "found": {"type":"found","search":"s-1","words":"budget","count":3,"meetings":[
+    {"meeting":"recorded-1","count":2,"lines":[
+      {"atMs":0,"speaker":"1","said":[{"text":"On garde le "},{"text":"budget","hit":true},{"text":" pour le domaine."}]},
+      {"atMs":4000,"speaker":"2","said":[{"text":"Le "},{"text":"budget","hit":true},{"text":" reste à zéro."}]}
+    ]},
+    {"meeting":"sample-1","count":1,"lines":[
+      {"atMs":60000,"said":[{"text":"Budget","hit":true},{"text":" du serveur : 40 euros par mois."}]}
+    ]}
+  ]},
+  "nothingFound": {"type":"found","search":"s-3","words":"zèbre","count":0,"meetings":[]},
+  "answers": [
+    {"type":"answer","search":"s-4","question":"Où en est le budget ?","state":"unavailable"},
+    {"type":"answer","search":"s-2","question":"Où en est le budget ?","state":"looking"},
+    {"type":"answer","search":"s-2","question":"Où en est le budget ?","state":"writing","sources":[
+      {"meeting":"recorded-1","atMs":4000,"speaker":"2","text":"Le budget reste à zéro."},
+      {"meeting":"recorded-1","atMs":0,"speaker":"1","text":"On garde le budget pour le domaine."}
+    ]},
+    {"type":"answer","search":"s-2","question":"Où en est le budget ?","state":"answered",
+      "parts":[{"text":"Le budget reste à zéro","source":0},{"text":"."}],
+      "sources":[{"meeting":"recorded-1","atMs":4000,"speaker":"2","text":"Le budget reste à zéro."}],
+      "followUps":["Et la démo ?"]},
+    {"type":"answer","search":"s-5","question":"Où en est le budget ?","state":"looking"},
+    {"type":"answer","search":"s-5","question":"Où en est le budget ?","state":"writing","sources":[
+      {"meeting":"recorded-1","atMs":4000,"speaker":"2","text":"Le budget reste à zéro."},
+      {"meeting":"recorded-1","atMs":0,"speaker":"1","text":"On garde le budget pour le domaine."}
+    ]},
+    {"type":"answer","search":"s-5","question":"Où en est le budget ?","state":"nothing","waiting":0},
+    {"type":"answer","search":"s-6","question":"Où en est le budget ?","state":"looking"},
+    {"type":"answer","search":"s-6","question":"Où en est le budget ?","state":"failed"}
+  ]
+}

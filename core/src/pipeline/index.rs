@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use super::{Job, Worker};
 use crate::engine::{EmbeddingEngine, EngineError};
 use crate::library::lock;
-use crate::meeting::MeetingId;
+use crate::meeting::{Meeting, MeetingId};
 use crate::search::{self, Building, Index};
 
-// Passages a call: one call a step (ADR 0012), few enough for a question to wait little behind it (T-158).
+// Passages a call: one call a step (ADR 0012), few enough for a question to wait little behind it.
 const BATCH: usize = 16;
 
 impl Worker {
@@ -17,13 +17,21 @@ impl Worker {
         if !self.library.has_key() {
             return Vec::new();
         }
-        let trashed = self.library.trashed();
-        self.library.kept(|meeting| {
-            let owes = meeting.transcribed_ms.is_none() && !trashed.contains(&meeting.id);
-            let tag = owes.then(|| search::tag(meeting, engine))?;
-            let indexed = self.indexed.get(&meeting.id).is_some_and(|tags| tags.contains(&tag));
+        self.searchable(engine, |meeting, tag, indexed| {
             let failed = self.unindexable.get(&meeting.id) == Some(&tag);
             (!indexed && !failed).then(|| Job::Index(meeting.id.clone(), tag))
+        })
+    }
+
+    // What `which` makes of each meeting a search covers, as the list orders them, with the tag of its text now and
+    // whether its file under that tag is written: kept here, out of the trash, heard whole.
+    pub(super) fn searchable<T>(&self, engine: &str, which: impl Fn(&Meeting, String, bool) -> Option<T>) -> Vec<T> {
+        let trashed = self.library.trashed();
+        self.library.kept(|meeting| {
+            let covered = meeting.transcribed_ms.is_none() && !trashed.contains(&meeting.id);
+            let tag = covered.then(|| search::tag(meeting, engine))?;
+            let indexed = self.indexed.get(&meeting.id).is_some_and(|tags| tags.contains(&tag));
+            which(meeting, tag, indexed)
         })
     }
 
@@ -93,7 +101,7 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::{Arc, Mutex, mpsc};
@@ -115,7 +123,7 @@ mod tests {
     use crate::search;
 
     // What one call of the engine does.
-    enum Reply {
+    pub(in crate::pipeline) enum Reply {
         Embed,
         Fail,
         Unavailable,
@@ -129,14 +137,14 @@ mod tests {
     }
 
     // Makes a vector of a text from the text alone, and keeps the texts of each call.
-    struct Reader {
+    pub(in crate::pipeline) struct Reader {
         about: About,
         replies: Mutex<VecDeque<Reply>>,
         batches: Mutex<Vec<Vec<String>>>,
     }
 
     impl Reader {
-        fn new(replies: Vec<Reply>) -> Arc<Self> {
+        pub(in crate::pipeline) fn new(replies: Vec<Reply>) -> Arc<Self> {
             Self::named("reader", replies)
         }
 
@@ -145,7 +153,7 @@ mod tests {
             Arc::new(Self { about, replies: Mutex::new(replies.into()), batches: Mutex::default() })
         }
 
-        fn batches(&self) -> Vec<Vec<String>> {
+        pub(in crate::pipeline) fn batches(&self) -> Vec<Vec<String>> {
             self.batches.lock().unwrap().clone()
         }
 
@@ -212,30 +220,30 @@ mod tests {
         }
     }
 
-    fn held() -> (Reply, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    pub(in crate::pipeline) fn held() -> (Reply, mpsc::Receiver<()>, mpsc::Sender<()>) {
         let ((called, calling), (going, go)) = (mpsc::channel(), mpsc::channel());
         (Reply::Hold { called, go }, calling, going)
     }
 
     fn spawn(library: &Arc<Library>, reader: &Arc<Reader>) -> Pipeline {
         let engines = Engines::quiet(Catalogue::new(vec![], vec![], vec![reader.clone()]));
-        Pipeline::spawn(library.clone(), engines).unwrap()
+        Pipeline::spawn(library.clone(), engines, |_| {}).unwrap()
     }
 
     // Heard whole `minute` after nine, a passage a line: two lines are longer than one passage.
-    fn said(name: &str, minute: i64, lines: u64) -> Meeting {
+    pub(in crate::pipeline) fn said(name: &str, minute: i64, lines: u64) -> Meeting {
         let said = |at: u64| line(at * 60_000, &format!("Point {at} : {}", ["budget"; 50].join(" ")));
         let started_at = utc_datetime!(2026-12-15 9:00) + Duration::minutes(minute);
         Meeting { started_at, transcript: (0..lines).map(said).collect(), ..meeting(name) }
     }
 
     // Received from the device that recorded it, as the link brings it.
-    fn received(library: &Library, meeting: &Meeting) -> MeetingId {
+    pub(in crate::pipeline) fn received(library: &Library, meeting: &Meeting) -> MeetingId {
         library.receive(Document::Meeting(meeting.clone())).unwrap();
         meeting.id.clone()
     }
 
-    fn searches(folder: &TempDir) -> Vec<String> {
+    pub(in crate::pipeline) fn searches(folder: &TempDir) -> Vec<String> {
         let names =
             fs::read_dir(folder.path()).unwrap().filter_map(|entry| entry.unwrap().file_name().into_string().ok());
         let mut searches: Vec<String> = names.filter(|name| name.ends_with(".search")).collect();
@@ -243,7 +251,7 @@ mod tests {
         searches
     }
 
-    fn tag(library: &Library, meeting: &MeetingId) -> String {
+    pub(in crate::pipeline) fn tag(library: &Library, meeting: &MeetingId) -> String {
         search::tag(&library.meeting(meeting).unwrap(), "reader")
     }
 
@@ -446,7 +454,7 @@ mod tests {
         let pen = Arc::new(Pen { about: About { name: "pen".into(), remote: true }, unavailable: Mutex::new(1) });
         let reader = Reader::new(vec![Reply::Fail]);
         let engines = Engines::quiet(Catalogue::new(vec![], vec![pen], vec![reader.clone()]));
-        let pipeline = Pipeline::spawn(library.clone(), engines).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines, |_| {}).unwrap();
         pipeline.settled();
         assert_eq!(reader.sizes(), [2], "the search, while the writer is not available");
         pipeline.offered();

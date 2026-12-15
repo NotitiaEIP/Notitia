@@ -246,7 +246,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 2_000]));
         let log = Log::default();
         let (ear, scribe) = (Ear::new(30_000, vec![]), Scribe::new(vec![], &log));
-        Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap().settled();
         let written = library.meeting(&meeting).unwrap();
         assert_eq!(written.transcribed_ms, None);
         assert_eq!(summary(&library, &meeting).as_deref(), Some("Point de 00:00."));
@@ -265,7 +265,7 @@ mod tests {
         let log = Log::default();
         let ear = Ear::new(30_000, vec![]);
         let engines = Engines::quiet(both(Some(&ear), None, &log));
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone()).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone(), |_| {}).unwrap());
         settles(&pipeline);
         let heard = library.meeting(&meeting).unwrap();
         assert_eq!((heard.transcribed_ms, heard.minutes), (None, MinutesState::Writing));
@@ -285,7 +285,7 @@ mod tests {
         let (hold, calling, go) = held_call_of_scribe();
         let scribe = Scribe::sized(2_048, vec![hold], &log);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap();
         calling.recv().unwrap();
         // A meeting begins while the first slice is written: its first sentence is heard before the second slice.
         let waker = pipeline.waker();
@@ -325,7 +325,7 @@ mod tests {
         // The minutes of the latest, then the first slice of the hour, which finds the writer away.
         let scribe = Scribe::sized(2_048, vec![Reply::Write, Reply::Unavailable], &log);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap());
         settles(&pipeline);
         assert!(summary(&library, &first).is_some());
         assert_eq!(scribe.prompts().len(), 2);
@@ -358,7 +358,8 @@ mod tests {
         let log = Log::default();
         let (hold, calling, go) = held_call_of_scribe();
         let scribe = Scribe::new(vec![hold], &log);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap();
+        let pipeline =
+            Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap();
         calling.recv().unwrap();
         let shared = pipeline.shared.clone();
         let closing = std::thread::spawn(move || drop(pipeline));
@@ -369,7 +370,7 @@ mod tests {
         closing.join().unwrap();
         assert_eq!(minutes(&library, &meeting), MinutesState::Writing);
         let scribe = Scribe::new(vec![], &log);
-        Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap().settled();
         assert!(summary(&library, &meeting).is_some());
     }
 
@@ -381,7 +382,8 @@ mod tests {
         let log = Log::default();
         let (hold, calling, go) = held_call_of_scribe();
         let scribe = Scribe::new(vec![hold], &log);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap();
+        let pipeline =
+            Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap();
         calling.recv().unwrap();
         pipeline.forget(std::slice::from_ref(&meeting));
         library.apply(Change::Delete { meetings: vec![meeting.clone()] });
@@ -401,7 +403,8 @@ mod tests {
         // The same start: the latest first by its name.
         let log = Log::default();
         let scribe = Scribe::new(vec![Reply::Panic], &log);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap();
+        let pipeline =
+            Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap();
         pipeline.settled();
         pipeline.offered();
         pipeline.settled();
@@ -431,7 +434,7 @@ mod tests {
         let (_, library) = open(&folder);
         let log = Log::default();
         let (ear, scribe) = (Ear::new(30_000, vec![]), Scribe::new(vec![], &log));
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap());
         settles(&pipeline);
         assert!(log.lock().unwrap().is_empty(), "left as it was until the user asks");
         assert!(library.change(Change::Rewrite { meeting: meeting.clone() }));
@@ -455,7 +458,7 @@ mod tests {
         let (_, library) = open(&folder);
         let log = Log::default();
         let (ear, scribe) = (Ear::new(30_000, vec![]), Scribe::new(vec![], &log));
-        Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap().settled();
         assert_eq!(*log.lock().unwrap(), ["hear", "write"]);
         assert!(summary(&library, &cut).is_some());
         assert_eq!(summary(&library, &silent.id).as_deref(), Some(""));
@@ -469,8 +472,9 @@ mod tests {
         let (_, library) = open(&folder);
         let log = Log::default();
         let scribe = Scribe::new(vec![Reply::Fail], &log);
-        let pipeline =
-            Arc::new(Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap());
+        let pipeline = Arc::new(
+            Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap(),
+        );
         settles(&pipeline);
         assert_eq!(minutes(&library, &meeting), MinutesState::Failed);
         assert_eq!(scribe.prompts().len(), 1, "a failure is not asked again by itself");
@@ -493,7 +497,7 @@ mod tests {
         let ((called, calling), (go, going)) = (mpsc::channel(), mpsc::channel());
         let ear = Ear::new(5_000, vec![Answer::Heard, Answer::Hold { called, go: going }]);
         let scribe = Scribe::new(vec![], &log);
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap());
         calling.recv_timeout(std::time::Duration::from_secs(10)).expect("a second window is heard");
         // As the session tidies up.
         assert!(library.erase_audio(None, || pipeline.let_go()));
@@ -518,7 +522,7 @@ mod tests {
         let (_, library) = open(&folder);
         let log = Log::default();
         let (ear, scribe) = (Ear::new(30_000, vec![]), Scribe::new(vec![], &log));
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log)).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines(&ear, &scribe, &log), |_| {}).unwrap());
         assert!(library.change(Change::Rewrite { meeting: meeting.clone() }));
         pipeline.changed();
         settles(&pipeline);
@@ -533,8 +537,9 @@ mod tests {
         let (_, library) = open(&folder);
         let log = Log::default();
         let scribe = Scribe::new(vec![Reply::Stopped], &log);
-        let pipeline =
-            Arc::new(Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log)).unwrap());
+        let pipeline = Arc::new(
+            Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]), &scribe, &log), |_| {}).unwrap(),
+        );
         settles(&pipeline);
         assert_eq!(minutes(&library, &meeting), MinutesState::Failed);
         assert_eq!(scribe.prompts().len(), 1);

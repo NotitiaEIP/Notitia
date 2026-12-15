@@ -3,6 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 15 décembre 2026, acceptée à la fusion de sa PR |
+| Modifiée | Le 15 décembre 2026 par T-158 (#406) : la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions (décisions 12 à 22) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-157 (#405), première des trois tâches de T-60 (#191) |
@@ -31,6 +32,17 @@ Trois contraintes pèsent :
 | 9 | Par lots | 16 passages par appel, un appel par pas. Les vecteurs déjà faits restent sur le fil d'un pas à l'autre |
 | 10 | Les vecteurs repris | Un passage dont le fichier d'avant, du même moteur, tient le texte reprend son vecteur. Retaper une ligne refait un passage, pas cent. Une réunion où rien n'a été dit reçoit un fichier sans passage, sans aucun appel |
 | 11 | Le cycle de vie | `Store::remove` efface tous les `<id>.*.search`. Le lancement efface ceux dont la réunion est partie. Un nouveau fichier remplace les autres de la même réunion. L'écriture se fait sous le verrou des écritures, et seulement si la réunion est encore gardée. Le lien ne l'envoie jamais : son inventaire se fait par identifiants |
+| 12 | Mots ou question | Le cœur classe le texte, et l'app n'envoie qu'une demande. C'est le classement de l'app Kotlin (`queryKind`), porté tel quel. Une fois le texte replié, c'est une question s'il finit par `?`, s'il commence par un mot interrogatif (`qui`, `que`, `quoi`, `quand`, `où`, `comment`, `pourquoi`, `combien`, `quel`, `quelle`, `quels`, `quelles`), par `est-ce` ou par `qu'`, ou s'il compte au moins 4 mots. Le reste, texte vide compris, est une recherche par mots |
+| 13 | Le repliement | Un caractère pour un : les minuscules, les accents du français retirés, l'apostrophe courbe de la transcription rendue droite comme celle des claviers. Ce qui est trouvé dans le texte replié est donc à la même place dans le texte affiché. Une majuscule dont la minuscule prend deux caractères reste telle quelle |
+| 14 | La recherche par mots | L'unité est la ligne, telle qu'elle s'affiche : retapée si elle l'a été. Une ligne est trouvée si chaque mot y figure. Toutes les réunions sont lues dans l'ordre de la liste, sur le fil de l'appelant, comme le tableau des actions, et sans index. Les exemples en font partie, ainsi que la réunion en cours de transcription. La corbeille est exclue. Au plus 20 lignes sont rendues par réunion, mais toutes sont comptées |
+| 15 | Des morceaux plutôt que des positions | Une ligne trouvée se rend en morceaux, `said: [{text, hit}]`, chaque occurrence marquée, celles qui se touchent réunies. Kotlin et TypeScript comptent en UTF-16, Swift en graphèmes : une position se lirait autrement dans chaque app, un morceau est le même texte pour les trois |
+| 16 | Une question en deux pas | Un appel de moteur par pas (ADR 0012). Le pas 1 fait le vecteur de la question seule (#180), puis ouvre l'un après l'autre les `.search` du moteur en place. Il garde les 4 passages les plus proches (produit des `i8`) et retire les derniers tant que la consigne ne tient pas dans la fenêtre du moteur. Le pas 2 envoie la consigne de `RagAnswerEngine`, portée telle quelle : `[n] <jour> (<jour de la semaine>), speaker <étiquette>: <texte>`. L'étiquette n'apparaît que si la ligne en a une. La réponse est lue comme `parseAnswer` |
+| 17 | La question passe en tête | Elle passe avant tout travail sur les réunions, celle qu'on enregistre comprise : c'est l'utilisateur qui attend. `ask` arrête l'appel en cours, quel qu'il soit, et cet appel est refait après sans rien marquer : la fenêtre est réentendue, la tranche de compte rendu redemandée, le lot d'index refait. Chaque appel relit le signal une fois son arrêt inscrit. Une question posée entre le moment où le fil a choisi son travail et celui où l'appel part l'arrête donc quand même |
+| 18 | Une question à la fois | La dernière remplace la précédente, sans rien en dire. `stopSearch` l'oublie, une recherche par mots aussi, et rien n'en est plus dit. `stopSearch` n'arrête qu'un appel de question, jamais le travail sur les réunions |
+| 19 | `unavailable` | Dit tout de suite, sur le fil de l'appelant, sans clé, sans moteur d'embedding ou sans moteur de texte. Un moteur mis au repos pour le travail de fond est essayé quand même, puisque c'est l'utilisateur qui demande |
+| 20 | `waiting` | Accompagne `nothing` : le nombre de réunions qui devraient avoir un index et n'en ont pas encore, en cours de transcription ou dont le fichier reste à faire. L'app peut dire « 3 réunions ne sont pas encore cherchables » plutôt que « Rien trouvé » (#157) |
+| 21 | Un fichier qui ne s'ouvre plus | La question qui le trouve le retire des réunions indexées, et le fil le refait. Il ne compte plus comme indexé jusqu'au prochain lancement |
+| 22 | Le pont | Deux demandes. `search` porte `{search, text}`. `search` est un nom court donné par l'app (1 à 64 caractères, sans caractère de contrôle), que le cœur rend sans le lire, et `text` fait au plus 1 000 caractères. `stopSearch` n'a pas de champ. Deux événements : `found`, et `answer`, qui porte l'état entier à chaque pas. Les états d'`answer` sont `looking`, `writing` (`sources`), `answered` (`parts`, `sources` renumérotées dans l'ordre des citations, `followUps`, 2 au plus), `nothing` (`waiting`), `failed` et `unavailable`. Une source est `{meeting, atMs, speaker?, text}`. Les exemples sont dans `core/tests/fixtures/bridge/search.json` |
 
 Les échecs :
 
@@ -42,6 +54,17 @@ Les échecs :
 | Le fichier de la réunion ne se lit pas | La réunion entière attend le prochain lancement, comme pour tout autre travail |
 | La réunion est supprimée pendant l'appel | L'appel est arrêté, et rien n'est écrit |
 
+Les échecs d'une question :
+
+| Cas | Ce qui se passe |
+| --- | --- |
+| Le moteur rate, n'est pas disponible, dit `stopped` sans qu'on l'ait arrêté, ou rend un vecteur faux | `failed`, et l'utilisateur peut reposer la question. Un moteur indisponible est aussi mis au repos pour le travail de fond, jusqu'à la prochaine offre |
+| Le moteur est retiré entre la demande et le pas | `unavailable`, dit par le fil |
+| Aucun fichier à lire, ou la réponse ne cite aucun passage | `nothing`, avec `waiting`. Sans fichier, aucun moteur n'est appelé |
+| L'appel est arrêté par une nouvelle question, `stopSearch` ou la fermeture | Rien n'est dit |
+| Un pas panique | `failed`, et la question est oubliée |
+| Une réunion est enregistrée | La question passe quand même. En debug, le texte en direct peut donc attendre jusqu'à deux appels prêtés, qu'on ne peut pas couper (60 s chacun au plus). L'index n'a pas ce droit (décision 8), mais une question est attendue par l'utilisateur, pas par le fond |
+
 ## Options écartées
 
 | Option | Pourquoi non |
@@ -52,15 +75,36 @@ Les échecs :
 | Indexer pendant un enregistrement | Un appel prêté qu'on ne peut pas couper figerait le texte en direct jusqu'à 60 s |
 | Mettre le nom des locuteurs dans l'empreinte | Renommer quelqu'un réécrirait l'index de la réunion |
 | Hacher la marque `recording` entière | Ce que son auteur avait vu change avec une synchronisation qui ne change aucune ligne |
+| Une demande par sorte de recherche | Chaque app aurait à classer le texte, et trois apps referaient le même classement |
+| Refaire les vecteurs des passages à chaque question, comme l'app Kotlin | C'est le défaut de #180 : une question coûterait un appel par lot de 16 passages |
+| Laisser finir l'appel en cours avant la question | Avec un moteur prêté, l'utilisateur attendrait jusqu'à 60 s. Choix du 15 décembre : l'appel est arrêté, puis refait |
+| Un index des mots, ou les lignes repliées gardées en mémoire | Pas avant la mesure. Elle dit maintenant que la lecture des fichiers suffit à dépasser la cible sur le Pixel : T-159 (#408) |
 
 ## Conséquences
 
 - **Règle produit 1** : en debug, la gateway reçoit le texte de chaque réunion gardée, en arrière-plan. Cela vaut pour tout l'arriéré au premier lancement, puis pour chaque réunion reçue de l'ordinateur. Cela reste dans l'usage admis de la gateway de debug, qui reçoit déjà l'audio. La release n'envoie rien.
 - À 384 dimensions, 100 passages pèsent 38 Ko de vecteurs, plus leur texte.
 - Le fil liste le dossier une fois au lancement, puis tient la liste lui-même.
-- Un fichier qui ne s'ouvre plus, à la bonne empreinte, compte comme indexé tant que le texte ne change pas.
+- Un fichier qui ne s'ouvre plus, à la bonne empreinte, compte comme indexé jusqu'à ce qu'une question le trouve (décision 21).
+- **Règle produit 1, pour une question** : en debug, la gateway reçoit la question, puis au plus 4 passages, et rien d'autre des réunions. Les événements `found` et `answer`, leurs lignes et leurs sources n'ont pas de `Debug` hors des tests : aucun texte de réunion ne peut finir dans un journal.
+- Une recherche par mots relit toutes les réunions, sur le fil de l'appelant, et prend jusqu'à 1,2 s sur le Pixel. L'app l'envoie donc hors du fil de l'écran, et seulement quand l'utilisateur a fini de taper (T-60).
+- La bascule de l'onglet Recherche vers le cœur vient avec T-60 (#191). D'ici là, aucune app n'envoie `search`. L'ordinateur refuse cette demande tant qu'il ne la connaît pas.
+
+## La mesure
+
+`cargo run --release --example asking` construit 300 réunions d'une heure, de 600 lignes et d'une centaine de passages chacune. Un prêteur y répond tout de suite, avec des vecteurs de 384 dimensions : on mesure ce que coûte le cœur, pas les modèles. Le meilleur de cinq essais, le 15 décembre 2026 :
+
+| | Ordinateur | Pixel 10 (Android 17), deux séries |
+| --- | --- | --- |
+| Lire les 300 réunions, sans rien chercher | 61 ms | 152 ms |
+| Un mot trouvé dans beaucoup de lignes | 105 ms | 169 et 174 ms |
+| Deux mots trouvés dans aucune ligne | 104 ms | 157 et 231 ms |
+| Une question, de la demande à la réponse lue | 50 ms | 97 et 217 ms |
+
+Sur le Pixel, le pire des cinq essais monte jusqu'à 1,2 s : le téléphone fait autre chose en même temps. Sur l'ordinateur, la recherche par mots prenait 275 ms au premier jet. Elle est descendue à 105 ms grâce à trois changements : les lettres ASCII repliées sans les tables d'Unicode, un seul tampon pour toutes les lignes, et la première lettre comparée avant le mot.
 
 ## Ce qui reste ouvert
 
-- T-158 (#406) ajoute ici la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions. Une question qui trouve un fichier qui ne s'ouvre plus le retire, pour que le fil le refasse.
+- **La recherche par mots dépasse la cible de 150 ms sur le Pixel.** La seule lecture des 300 fichiers en prend 150. Il faudrait garder en mémoire les lignes de chaque réunion, repliées, ou bien un index des mots : T-159 (#408) tranchera.
+- Le nom d'un locuteur dans la consigne d'une question. Rien ne relie encore l'étiquette d'une ligne à un nom (E2). Quand ce lien existera, le nom se lira dans la réunion au moment de répondre, jamais dans l'index (décision 4).
 - Le nom d'un moteur fait son identité : une gateway qui change de modèle sous le même nom garde les vecteurs d'avant.

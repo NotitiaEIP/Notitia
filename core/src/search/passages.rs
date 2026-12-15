@@ -25,9 +25,7 @@ pub(crate) struct Passage {
 pub(crate) fn passages(meeting: &Meeting) -> Vec<Passage> {
     let mut passages: Vec<Passage> = Vec::new();
     let mut words = 0;
-    for line in &meeting.transcript {
-        let shown = meeting.edited.lines.get(&line.at_ms).map(String::as_str).or(line.text.as_deref());
-        let Some(text) = shown.map(str::trim).filter(|text| !text.is_empty()) else { continue };
+    for (line, text) in super::shown(meeting) {
         let count = text.split_whitespace().count();
         match passages.last_mut() {
             Some(last) if last.speaker == line.speaker && words + count <= WORDS => {

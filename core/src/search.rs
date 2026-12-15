@@ -1,17 +1,107 @@
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::meeting::{Meeting, key};
+use crate::meeting::{Meeting, TranscriptLine, key};
 
+mod answer;
+mod fold;
 mod index;
 mod passages;
+mod words;
 
+pub use answer::{Answer, Answered, Answering, Part, Source};
+pub(crate) use answer::{Closest, instructions, prompt, read};
 #[cfg(test)]
 pub(crate) use index::testing as indexes;
-pub(crate) use index::{Building, Index};
+pub(crate) use index::{Building, Index, quantized};
 pub(crate) use passages::{Passage, passages};
+pub use words::Found;
+pub(crate) use words::find;
 
-// What a search reads of the meetings: their passages and the vector of each, in a file beside each meeting that this
-// device alone keeps (docs/adr/0023-recherche.md).
+// What a search reads of the meetings: their lines for a search of words, and for a question their passages and the
+// vector of each, in a file beside each meeting that this device alone keeps (docs/adr/0023-recherche.md).
+
+// Four words and more ask something, even without a question mark.
+const QUESTION_WORDS: usize = 4;
+// Folded, as a question opens.
+const ASKING: &[&str] =
+    &["qui", "que", "quoi", "quand", "ou", "comment", "pourquoi", "combien", "quel", "quelle", "quels", "quelles"];
+// Past what anyone types or pastes into a search field.
+const MOST_TEXT: usize = 1_000;
+const MOST_SEARCH: usize = 64;
+
+// A search of words is answered at once from the lines, a question through the engines: the same rule for every app.
+#[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) enum Kind {
+    Words,
+    Question,
+}
+
+impl Kind {
+    // A question ends with its mark, opens with a word that asks, or is long.
+    pub(crate) fn of(text: &str) -> Self {
+        let text = text.trim();
+        let folded = fold::fold(text);
+        let words = fold::words(&folded);
+        let Some(first) = words.first() else { return Kind::Words };
+        let asks =
+            text.ends_with('?') || ASKING.contains(first) || first.starts_with("est-ce") || first.starts_with("qu'");
+        if asks || words.len() >= QUESTION_WORDS { Kind::Question } else { Kind::Words }
+    }
+}
+
+// The search an app asked, as the app names it: a short text without control characters, told back with what the core
+// found, so that the app shows the last one only. Anything else is a fault of the app.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+#[serde(try_from = "String")]
+pub struct SearchId(String);
+
+impl TryFrom<String> for SearchId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let sound = !text.is_empty() && text.chars().count() <= MOST_SEARCH && !text.chars().any(char::is_control);
+        if sound { Ok(Self(text)) } else { Err("no search an app names") }
+    }
+}
+
+// What the user typed: words, or a question.
+#[derive(Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(Debug))]
+#[serde(try_from = "String")]
+pub struct Searched(String);
+
+impl TryFrom<String> for Searched {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.chars().count() <= MOST_TEXT { Ok(Self(text)) } else { Err("longer than a search") }
+    }
+}
+
+impl Searched {
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+// A question the user waits for the answer to. No Debug: it holds what the user asked (product rule 1).
+#[derive(Clone)]
+pub(crate) struct Question {
+    pub search: SearchId,
+    pub text: String,
+}
+
+// The lines as the meeting shows them, retyped where retyped, each with what it says: a line that says nothing is left
+// out.
+pub(crate) fn shown(meeting: &Meeting) -> impl Iterator<Item = (&TranscriptLine, &str)> {
+    meeting.transcript.iter().filter_map(|line| {
+        let shown = meeting.edited.lines.get(&line.at_ms).map(String::as_str).or(line.text.as_deref());
+        shown.map(str::trim).filter(|text| !text.is_empty()).map(|text| (line, text))
+    })
+}
 
 // Of a hash, as the name of a file: 64 bits tell apart every version a meeting goes through.
 const TAG_BYTES: usize = 8;
@@ -69,6 +159,35 @@ mod tests {
     fn recorded(count: u16, device: &str) -> Meeting {
         let at = stamp(utc_datetime!(2026-12-15 10:00), count, device);
         Meeting { marks: marks(&[(key::RECORDING, mark(at, &[]))]), ..meeting("recorded-1") }
+    }
+
+    #[test]
+    fn words_are_searched_and_questions_asked() {
+        for words in ["budget", "registre RGPD", "police de l’app", "  budget  ", "", "   "] {
+            assert_eq!(Kind::of(words), Kind::Words, "{words}");
+        }
+        for question in [
+            "Qu’a-t-on décidé pour la démo ?",
+            "qu'a-t-on décidé",
+            "Qui ?",
+            "Où est Lucas",
+            "est-ce prêt",
+            "Décisions de la semaine",
+            "  Combien  ",
+        ] {
+            assert_eq!(Kind::of(question), Kind::Question, "{question}");
+        }
+    }
+
+    #[test]
+    fn a_search_is_named_by_a_short_text_of_the_app() {
+        let named = |text: &str| SearchId::try_from(text.to_owned()).is_ok();
+        assert!(named("s-7") && named(&"s".repeat(MOST_SEARCH)));
+        for unsound in ["", &"s".repeat(MOST_SEARCH + 1), "s-\n7", "s\u{7}"] {
+            assert!(!named(unsound), "{unsound:?}");
+        }
+        assert!(Searched::try_from("é".repeat(MOST_TEXT)).is_ok());
+        assert!(Searched::try_from("é".repeat(MOST_TEXT + 1)).is_err());
     }
 
     #[test]
