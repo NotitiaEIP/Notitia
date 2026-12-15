@@ -147,7 +147,8 @@ class BridgeContractTest {
         assertEquals(listOf(none, engines), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
     }
 
-    // The devices linked are told, forgotten and reached, in the text the core writes and reads.
+    // The devices linked are told, forgotten and reached, and the sync by hand chosen, in the text the core writes and
+    // reads.
     @Test
     fun theLinkedDevicesAreToldAndForgottenAsTheCoreReadsAndWritesThem() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("devices.json").readText()).jsonObject
@@ -156,12 +157,13 @@ class BridgeContractTest {
         assertEquals(fixture.getValue("reached"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), Reached(key, "192.168.1.20:4242")))
         val told = CoreEvent.Devices(
             listOf(
-                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z"), "192.168.1.20:4242"),
+                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z"), "192.168.1.20:4242", syncByHand = true),
                 LinkedDevice("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
             ),
         )
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
         assertEquals(CoreEvent.Devices(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
+        assertEquals(fixture.getValue("syncByHand"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), SyncByHand(key, true)))
     }
 
     // The conflicts of the meetings are told, and dismissed, in the text the core writes and reads.

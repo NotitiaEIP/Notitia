@@ -45,6 +45,8 @@ pub enum Request {
     Reached(PublicKey, Address),
     // How the user files the meetings (rule 39). An app that needs to know a refusal calls Session::organise.
     Organise(Organise),
+    // The user turns the automatic sync with a linked device off, or on again: on this device only (rule 41).
+    SyncByHand(PublicKey, bool),
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -60,6 +62,7 @@ enum Asked {
     DismissConflicts { meeting: MeetingId, conflicts: Option<Vec<Shown>> },
     Reached { key: PublicKey, address: Address },
     Organise { change: Organise },
+    SyncByHand { key: PublicKey, on: bool },
 }
 
 impl Request {
@@ -77,6 +80,7 @@ impl Request {
                 Asked::DismissConflicts { meeting, conflicts } => Request::DismissConflicts(meeting, conflicts),
                 Asked::Reached { key, address } => Request::Reached(key, address),
                 Asked::Organise { change } => Request::Organise(change),
+                Asked::SyncByHand { key, on } => Request::SyncByHand(key, on),
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -280,6 +284,7 @@ impl Session {
             }
             Request::DismissConflicts(meeting, shown) => self.library.dismiss_conflicts(&meeting, shown.as_deref()),
             Request::Reached(key, address) => self.library.note_reached(key, address),
+            Request::SyncByHand(key, on) => self.library.choose_sync_by_hand(key, on),
             Request::Organise(change) => {
                 let _told_as_events = self.organise(change);
             }
@@ -501,6 +506,7 @@ mod tests {
             name: name.into(),
             synced_at,
             address: address.map(str::to_owned),
+            sync_by_hand: synced_at.is_some(),
         };
         let told = library::Event::Devices {
             devices: vec![
@@ -523,6 +529,17 @@ mod tests {
         assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
         assert_eq!(serde_json::to_value(library::Event::Devices { devices: Vec::new() }).unwrap(), fixture["none"]);
         let key = PublicKey::parse(fixture["forget"]["key"].as_str().unwrap()).unwrap();
+        assert_eq!(Request::read(&fixture["syncByHand"].to_string()), Some(Request::SyncByHand(key, true)));
+        let by_hand = |rest: &str| format!(r#"{{"type":"syncByHand","key":"{key}"{rest}}}"#);
+        assert_eq!(Request::read(&by_hand(r#","on":false"#)), Some(Request::SyncByHand(key, false)));
+        for unsound in [
+            by_hand(""),
+            by_hand(r#","on":"true""#),
+            by_hand(r#","on":null"#),
+            r#"{"type":"syncByHand","on":true}"#.into(),
+        ] {
+            assert_eq!(Request::read(&unsound), None, "{unsound}");
+        }
         assert_eq!(Request::read(&fixture["forget"].to_string()), Some(Request::ForgetDevice(key)));
         // A key that is not one is a fault of the app, and so is any other type of change with its key.
         assert_eq!(Request::read(r#"{"type":"forgetDevice","key":"abc"}"#), None);

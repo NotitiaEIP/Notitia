@@ -30,7 +30,7 @@ internal class CoreDeviceLinks(
     // The socket blocks while it connects.
     private val io: CoroutineDispatcher = Dispatchers.IO,
     // Made by the caller from the same dialer: null when there is none.
-    syncs: CoreSyncs? = null,
+    private val syncs: CoreSyncs? = null,
 ) : DeviceLinks {
     private val state = MutableStateFlow<Linking>(Linking.Idle)
 
@@ -43,6 +43,14 @@ internal class CoreDeviceLinks(
     override val problems: StateFlow<Map<String, SyncProblem>> = syncs?.problems ?: MutableStateFlow(emptyMap())
 
     override val canLink = dialer != null
+
+    override val asking: StateFlow<Set<String>> = syncs?.asking ?: MutableStateFlow(emptySet())
+
+    override fun chooseSyncByHand(device: LinkedDevice, on: Boolean) = session.send(SyncByHand(device.key, on))
+
+    override fun syncNow(device: LinkedDevice) {
+        syncs?.syncNow(device.key)
+    }
 
     override suspend fun link(text: String): Boolean {
         val dialer = dialer ?: return false

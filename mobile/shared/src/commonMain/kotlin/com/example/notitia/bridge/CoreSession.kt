@@ -330,6 +330,7 @@ internal class CoreSession(
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
             is CoreEvent.Engines -> able.value = Abilities(hear = read.speech.isNotEmpty(), write = read.text.isNotEmpty())
             is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
+            // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read.unread()
         }

@@ -106,10 +106,13 @@ private class SyncingCore(private var devices: List<LinkedDevice>) : FakeCore(me
     override fun open(directory: String, key: ByteArray?, listener: CoreListener): CoreFailure? =
         super.open(directory, key, listener).also { tell(CoreEvent.Devices(devices)) }
 
-    // As the core keeps it, and tells it back with the devices.
+    // As the core keeps them, and tells them back with the devices.
     override fun apply(request: String): CoreFailure? = super.apply(request).also {
-        val reached = CoreJson.decodeFromString<CoreRequest>(request) as? Reached ?: return@also
-        devices = devices.map { if (it.key == reached.key) it.copy(address = reached.address) else it }
+        when (val read = CoreJson.decodeFromString<CoreRequest>(request)) {
+            is Reached -> devices = devices.map { if (it.key == read.key) it.copy(address = read.address) else it }
+            is SyncByHand -> devices = devices.map { if (it.key == read.key) it.copy(syncByHand = read.on) else it }
+            else -> return@also
+        }
         tell(CoreEvent.Devices(devices))
     }
 
@@ -130,15 +133,17 @@ private class SyncingCore(private var devices: List<LinkedDevice>) : FakeCore(me
     fun reached() = applied.filterIsInstance<Reached>()
 }
 
-private class Syncs(devices: List<LinkedDevice>, doors: Map<String, String>) {
+// opened: the app is in the foreground when the engine starts, as when the core opens after the first screen. byHand:
+// every device starts synced by hand.
+private class Syncs(devices: List<LinkedDevice>, doors: Map<String, String>, byHand: Boolean = false, opened: Boolean = false) {
     private val dispatcher = ManualDispatcher()
     private val sockets = ManualDispatcher()
-    val core = SyncingCore(devices)
+    val core = SyncingCore(devices.map { it.copy(syncByHand = byHand) })
     val session = CoreSession(core, "meetings", key = { ByteArray(32) }, calls = Dispatchers.Unconfined, connections = Dispatchers.Unconfined)
     val network = Network(doors)
     val finder = FakeFinder()
-    val foreground = MutableStateFlow(false)
-    private val time = FakeTime()
+    val foreground = MutableStateFlow(opened)
+    val time = FakeTime()
     val syncs = CoreSyncs(
         session,
         network,
@@ -168,6 +173,10 @@ private class Syncs(devices: List<LinkedDevice>, doors: Map<String, String>) {
     fun edit() = session.send(Change.Edit("recorded-1", MeetingEdit.Rename("Revue ${time.now}")))
 
     fun announce(vararg announcements: Announcement) = run { finder.announce(announcements.toSet()) }
+
+    fun byHand(on: Boolean, key: String = COMPUTER) = run { session.send(SyncByHand(key, on)) }
+
+    fun syncNow(key: String = COMPUTER) = run { syncs.syncNow(key) }
 
     // Then everything that follows from it.
     fun run(step: () -> Unit = {}) {
@@ -545,6 +554,274 @@ class CoreSyncsTest {
         syncs.open()
         syncs.advance(3.minutes)
         assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // Every device synced by hand (rule 41): no moment syncs, and nothing is searched, until the user asks.
+    @Test
+    fun withTheAutomaticSyncOffNothingIsDialledNorSearched() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(HOME to COMPUTER), byHand = true, opened = true)
+        syncs.change()
+        syncs.advance(5.seconds)
+        syncs.run { syncs.core.tell(CoreEvent.Recorder(Phase.Recording, startedAt = fakeStart, meeting = "recorded-2")) }
+        syncs.run { syncs.core.tell(CoreEvent.Recorder(Phase.Idle)) }
+        syncs.announce(Announcement("door-c", HOME))
+        syncs.advance(2.minutes)
+        assertEquals(emptyList(), syncs.dialed)
+        assertEquals(0, syncs.finder.searches)
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+    }
+
+    @Test
+    fun turningTheAutomaticSyncOffStopsItAndTurningItOnSynchronisesAtOnce() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME)), mapOf(HOME to COMPUTER))
+        syncs.open()
+        assertEquals(1, syncs.newSyncs())
+        syncs.byHand(true)
+        assertEquals(false, syncs.finder.searching)
+        syncs.change()
+        syncs.advance(2.minutes)
+        assertEquals(0, syncs.newSyncs())
+        syncs.byHand(false)
+        assertEquals(1, syncs.newSyncs(), "turned on as a return")
+        assertEquals(true, syncs.finder.searching)
+        syncs.advance(1.minutes)
+        assertEquals(1, syncs.newSyncs())
+    }
+
+    // As when the app leaves the foreground: a connection under way ends on its own, and the device turned to sync by
+    // hand meanwhile is left, without a word.
+    @Test
+    fun turningTheAutomaticSyncOffDuringASynchronisationLeavesThatDevice() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME), device(LAPTOP, MOVED, synced = true)), mapOf(HOME to COMPUTER, MOVED to LAPTOP))
+        val synced = mutableListOf<String>()
+        syncs.core.onReceived = { synced += it }
+        syncs.network.onConnect = { syncs.session.send(SyncByHand(LAPTOP, true)) }
+        syncs.open()
+        assertEquals(listOf(COMPUTER), synced)
+        assertEquals(listOf(HOME), syncs.dialed)
+        repeat(3) { syncs.advance(1.minutes) }
+        assertEquals(listOf(COMPUTER, COMPUTER, COMPUTER, COMPUTER), synced, "the computer, each minute")
+        assertEquals(emptyMap(), syncs.syncs.problems.value, "the laptop, never dialled, is never said silent")
+    }
+
+    // Turned back on with another device still synced on its own, the plan runs already: the switch is a moment.
+    @Test
+    fun aDeviceTurnedBackToAutomaticIsSynchronisedAtOnce() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME), device(LAPTOP, MOVED)), mapOf(HOME to COMPUTER, MOVED to LAPTOP))
+        syncs.byHand(true, LAPTOP)
+        syncs.open()
+        assertEquals(listOf(HOME), syncs.dialed)
+        syncs.byHand(false, LAPTOP)
+        assertEquals(listOf(HOME, HOME, MOVED), syncs.dialed)
+        syncs.byHand(false, COMPUTER)
+        assertEquals(3, syncs.dialed.size, "already on: nothing to do")
+    }
+
+    // The touch of one device's page takes that device alone.
+    @Test
+    fun aSynchronisationAskedForTakesThatDeviceAlone() {
+        val syncs = Syncs(
+            listOf(device(COMPUTER, HOME, synced = true), device(LAPTOP, MOVED, synced = true)),
+            mapOf(HOME to COMPUTER, MOVED to LAPTOP),
+            byHand = true,
+        )
+        syncs.open()
+        syncs.syncNow(LAPTOP)
+        assertEquals(listOf(MOVED), syncs.dialed)
+        assertEquals(emptySet<String>(), syncs.syncs.asking.value)
+        syncs.syncNow(TABLET)
+        assertEquals(listOf(MOVED), syncs.dialed, "a device never linked")
+    }
+
+    // Asked for a second device while the first one's runs: each waits from its touch, and is judged on its own.
+    @Test
+    fun aSecondDeviceAskedForMeanwhileGoesInTheSynchronisationAfter() {
+        val syncs = Syncs(
+            listOf(device(COMPUTER, HOME, synced = true), device(LAPTOP, MOVED, synced = true)),
+            mapOf(HOME to COMPUTER),
+            byHand = true,
+        )
+        syncs.network.onConnect = { if (syncs.dialed.size == 1) syncs.syncs.syncNow(LAPTOP) }
+        syncs.open()
+        syncs.syncNow(COMPUTER)
+        assertEquals(listOf(HOME, HOME, MOVED), syncs.dialed)
+        assertEquals(setOf(COMPUTER, LAPTOP), syncs.syncs.asking.value, "one window, closed once both are judged")
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+        syncs.advance(ASKED)
+        assertEquals(emptySet<String>(), syncs.syncs.asking.value)
+        assertEquals(mapOf(LAPTOP to SyncProblem.Unreachable), syncs.syncs.problems.value)
+    }
+
+    // Asked for, a synchronisation searches as the automatic one does, and closes once every device answered.
+    @Test
+    fun aSynchronisationAskedForSearchesAndClosesOnceEveryDeviceAnswered() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true), device(TABLET)), mapOf(HOME to COMPUTER), byHand = true)
+        syncs.open()
+        val asking = mutableListOf<Boolean>()
+        syncs.core.onReceived = { asking += syncs.syncs.asking.value.isNotEmpty() }
+        syncs.syncNow()
+        assertEquals(1, syncs.newSyncs())
+        assertEquals(listOf(true), asking)
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty(), "the computer answered: nothing more to wait for")
+        assertEquals(false, syncs.finder.searching)
+        assertEquals(emptyMap(), syncs.syncs.problems.value, "the tablet, never synced, never listens")
+        syncs.advance(2.minutes)
+        assertEquals(0, syncs.newSyncs())
+    }
+
+    // A device just linked by a scan, or another phone: nothing to wait for, but the synchronisation still runs.
+    @Test
+    fun aSynchronisationAskedForRunsWithNoDeviceSyncedBefore() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME)), mapOf(HOME to COMPUTER), byHand = true)
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(1, syncs.newSyncs())
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+    }
+
+    // What a device answered stays its answer for the window, whatever the one more after it heard.
+    @Test
+    fun aDeviceThatAnsweredInTheWindowIsNotSaidSilentForAPassAfter() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(HOME to COMPUTER), byHand = true)
+        syncs.core.documents = { 1 }
+        syncs.core.onReceived = { syncs.network.doors.clear() }
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(2, syncs.newSyncs())
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // Turned on, the automatic sync goes on its own and at once: the window has nothing left to judge, and the two
+    // synchronisations missed say it, as rule 38 does.
+    @Test
+    fun turningTheAutomaticSyncOnDuringAWindowEndsIt() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap(), byHand = true)
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(true, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+        syncs.byHand(false)
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(listOf(HOME, HOME), syncs.dialed)
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value)
+        syncs.advance(ASKED)
+        assertEquals(listOf(HOME, HOME), syncs.dialed, "the window's end is no moment")
+    }
+
+    // Off, the search has not run: the last address may be stale, and the door found meanwhile is tried.
+    @Test
+    fun aSynchronisationAskedForFindsAComputerThatMoved() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(MOVED to COMPUTER), byHand = true)
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(listOf(HOME), syncs.dialed)
+        assertEquals(true, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(true, syncs.finder.searching)
+        syncs.announce(Announcement("door-c", MOVED))
+        assertEquals(listOf(HOME, MOVED), syncs.dialed)
+        assertEquals(listOf(Reached(COMPUTER, MOVED)), syncs.core.reached())
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // The user asked: one missed synchronisation is enough, once the window ends.
+    @Test
+    fun aDeviceSilentForAllTheWindowIsSaidUnreachableAtItsEnd() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap(), byHand = true)
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(1, syncs.newSyncs())
+        assertEquals(emptyMap(), syncs.syncs.problems.value, "not before the window ends")
+        syncs.advance(ASKED - 1.seconds)
+        assertEquals(true, syncs.syncs.asking.value.isNotEmpty())
+        syncs.advance(1.seconds)
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value)
+        assertEquals(0, syncs.newSyncs(), "the minute of the window never came")
+        syncs.close()
+        syncs.open()
+        assertEquals(emptyMap(), syncs.syncs.problems.value, "a return forgets it, by hand too")
+        assertEquals(0, syncs.newSyncs())
+        syncs.syncNow()
+        assertEquals(1, syncs.newSyncs(), "asked again")
+    }
+
+    // As rule 38: a device never synced with this phone may not listen at all, and is never said silent.
+    @Test
+    fun aDeviceNeverSyncedIsNotSaidSilentAtTheEndOfItsWindow() {
+        val syncs = Syncs(listOf(device(TABLET, HOME)), emptyMap(), byHand = true)
+        syncs.open()
+        syncs.syncNow(TABLET)
+        syncs.advance(ASKED)
+        assertEquals(emptySet<String>(), syncs.syncs.asking.value)
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // A touch again while its window is open is no moment: the button says it runs.
+    @Test
+    fun aSecondTouchWhileTheWindowIsOpenChangesNothing() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap(), byHand = true)
+        syncs.open()
+        syncs.syncNow()
+        syncs.advance(ASKED - 10.seconds)
+        syncs.syncNow()
+        assertEquals(listOf(HOME), syncs.dialed)
+        syncs.advance(10.seconds)
+        assertEquals(mapOf(COMPUTER to SyncProblem.Unreachable), syncs.syncs.problems.value, "judged 30 s after the first touch")
+    }
+
+    // Left with the app, a device asked for is out of the window: the next one, for another device, never judges it.
+    @Test
+    fun aDeviceLeftOutOfAWindowIsNotJudgedByTheNextOne() {
+        val syncs = Syncs(
+            listOf(device(COMPUTER, HOME, synced = true), device(LAPTOP, MOVED, synced = true)),
+            mapOf(MOVED to LAPTOP),
+            byHand = true,
+        )
+        syncs.open()
+        syncs.syncNow(COMPUTER)
+        syncs.close()
+        syncs.open()
+        syncs.syncNow(LAPTOP)
+        assertEquals(emptySet<String>(), syncs.syncs.asking.value, "the laptop answered: nothing more to wait for")
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    // A synchronisation with audio may last past the window: it is never said silent while it carries, and the one
+    // more it asks for still runs.
+    @Test
+    fun aWindowNeverClosesWhileASynchronisationRunsNorLosesTheOneItOwes() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), mapOf(HOME to COMPUTER), byHand = true)
+        syncs.core.documents = { 1 }
+        val asking = mutableListOf<Boolean>()
+        syncs.network.onConnect = { if (syncs.dialed.size == 1) syncs.time.advance(ASKED + 10.seconds) }
+        syncs.core.onReceived = { asking += syncs.syncs.asking.value.isNotEmpty() }
+        syncs.open()
+        syncs.syncNow()
+        assertEquals(2, syncs.newSyncs(), "the one more the first asked for")
+        assertEquals(listOf(true, true), asking)
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+    }
+
+    @Test
+    fun aSynchronisationAskedForIsTakenOnlyInTheForegroundWithTheAutomaticSyncOff() {
+        val syncs = Syncs(listOf(device(COMPUTER, HOME, synced = true)), emptyMap(), byHand = true)
+        syncs.syncNow()
+        assertEquals(emptyList(), syncs.dialed, "in the background")
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
+        syncs.open()
+        syncs.syncNow()
+        syncs.close()
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty(), "left, the window judges nothing")
+        assertEquals(emptyMap(), syncs.syncs.problems.value)
+        syncs.byHand(false)
+        syncs.open()
+        assertEquals(2, syncs.newSyncs(), "the one asked for, then the opening")
+        syncs.syncNow()
+        assertEquals(0, syncs.newSyncs(), "on, the touch is no moment")
+        assertEquals(false, syncs.syncs.asking.value.isNotEmpty())
     }
 
     @Test

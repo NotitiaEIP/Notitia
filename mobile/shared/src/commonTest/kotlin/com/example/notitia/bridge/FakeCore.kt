@@ -100,6 +100,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is DismissConflicts -> Unit
             // The same: the core keeps where a device was reached, with its last sync.
             is Reached -> Unit
+            // The same: the core keeps the choice on this device and tells it with the devices.
+            is SyncByHand -> Unit
         }
         return null
     }

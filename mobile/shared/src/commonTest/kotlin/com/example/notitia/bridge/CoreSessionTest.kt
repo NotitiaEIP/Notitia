@@ -119,6 +119,8 @@ class CoreSessionTest {
         assertEquals(1, counted(CoreEvent.Devices(listOf(computer))))
         assertEquals(0, counted(CoreEvent.Devices(listOf(computer.copy(syncedAt = fakeStart, address = "192.168.1.20:4242")))))
         assertEquals(0, counted(CoreEvent.Conflicts("phone-1", emptyList())))
+        // A choice of this phone alone, which no link carries.
+        assertEquals(0, counted(CoreEvent.Devices(listOf(computer.copy(syncedAt = fakeStart, address = "192.168.1.20:4242", syncByHand = true)))))
         assertEquals(1, counted(CoreEvent.Devices(listOf(computer.copy(name = "MacBook de Clément")))))
         assertEquals(1, counted(CoreEvent.Devices(emptyList())))
         assertEquals(1, counted(CoreEvent.Settings(KeepAudio.Day)))

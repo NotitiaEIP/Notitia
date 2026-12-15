@@ -79,6 +79,9 @@ pub struct Linked {
     // Where the app that dials reached it last, as that app said. Absent until it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    // This device syncs with it only when the user asks (rule 41). Absent while it syncs on its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sync_by_hand: bool,
 }
 
 #[derive(Debug, PartialEq)]
