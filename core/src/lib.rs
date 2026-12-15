@@ -13,6 +13,7 @@ pub mod minutes;
 mod opening;
 pub mod pipeline;
 pub mod recorder;
+pub mod search;
 pub mod secret;
 pub mod session;
 pub mod speech;

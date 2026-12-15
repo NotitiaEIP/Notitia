@@ -226,16 +226,16 @@ mod tests {
         let (one, two, three) = (id("recorded-1"), id("recorded-2"), id("recorded-3"));
         let owed = [Job::Write(three.clone()), Job::Transcribe(two.clone()), Job::Write(one.clone())];
         let none = |_: &MeetingId| false;
-        let all = Able { hear: true, write: true };
+        let all = Able { hear: true, write: true, embed: true };
         assert_eq!(next(&owed, None, none, all), Some(Job::Write(three.clone())), "the latest first, whatever it owes");
         assert_eq!(next(&owed, Some(&two), none, all), Some(Job::Transcribe(two.clone())), "the one recorded first");
         assert_eq!(next(&owed, Some(&three), none, all), Some(Job::Write(three.clone())), "held but heard whole");
-        let deaf = Able { hear: false, write: true };
+        let deaf = Able { hear: false, write: true, embed: true };
         assert_eq!(next(&owed, Some(&two), none, deaf), Some(Job::Write(three.clone())), "no engine to hear with");
-        let mute = Able { hear: true, write: false };
+        let mute = Able { hear: true, write: false, embed: true };
         assert_eq!(next(&owed, None, none, mute), Some(Job::Transcribe(two.clone())), "no engine to write with");
         assert_eq!(next(&owed, None, |meeting| *meeting == three, all), Some(Job::Transcribe(two)), "at rest");
-        assert_eq!(next(&owed, None, none, Able { hear: false, write: false }), None);
+        assert_eq!(next(&owed, None, none, Able { hear: false, write: false, embed: false }), None);
         assert_eq!(next(&[Job::Write(one)], None, none, mute), None);
     }
 

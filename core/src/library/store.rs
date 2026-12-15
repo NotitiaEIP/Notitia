@@ -28,6 +28,11 @@ const AUDIO: &str = ".audio";
 const PART: &str = ".audio.part";
 // What a deletion leaves of a meeting, under its name: never removed, or a linked device would bring it back.
 const TRACE: &str = ".deleted";
+// What a search reads of a meeting, under its name and the tag of what it was made from (src/search/index.rs): a cache of
+// this device alone, which no link sends.
+const SEARCH: &str = ".search";
+// A tag names a file: lowercase hexadecimal digits only, so it leads nowhere and reads the same on every system.
+const LONGEST_TAG: usize = 64;
 const DEVICE: &str = "device";
 const INDEX: &str = "index";
 const SETTINGS: &str = "settings";
@@ -243,6 +248,7 @@ impl Store {
         let (mut meetings, mut clear) = (Vec::new(), Vec::new());
         let mut trusted = 0;
         let (mut audios, mut files, mut unfinished) = (Vec::new(), HashSet::new(), Vec::new());
+        let mut searches = Vec::new();
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.directory)? {
             names.extend(entry?.file_name().into_string());
@@ -254,6 +260,8 @@ impl Store {
                 let _ = fs::remove_file(self.directory.join(name));
             } else if name.ends_with(AUDIO) || name.ends_with(PART) {
                 audios.push(name.to_owned());
+            } else if let Some((id, _)) = search_named(name) {
+                searches.push((id, name));
             } else if let Some(named) = name.strip_suffix(EXTENSION) {
                 // Read or not: a meeting a newer app wrote keeps its audio.
                 files.insert(named.to_owned());
@@ -292,6 +300,11 @@ impl Store {
         };
         for audio in audios.iter().filter(|audio| !attached(audio)) {
             let _ = fs::remove_file(self.directory.join(audio));
+        }
+        // The same for what a search kept of a meeting: it holds its words.
+        let gone = |id: &MeetingId| !files.contains(id.as_str()) || deleted.contains(id);
+        for (_, name) in searches.iter().filter(|(id, _)| gone(id)) {
+            let _ = fs::remove_file(self.directory.join(name));
         }
         let unchanged = !unusable && trusted == known.len() && trusted == index.len();
         Ok(Loaded { meetings, index: (!unchanged).then_some(index), clear, deleted, unfinished })
@@ -399,17 +412,55 @@ impl Store {
         }
     }
 
-    // The draft too: an app killed mid-write leaves one, and it holds the meeting as well. The audio last: killed
-    // before it, the app finds an audio without a meeting at its next launch, never a deleted meeting back.
+    // The draft too: an app killed mid-write leaves one, and it holds the meeting as well. What a search kept of it
+    // and the audio last: killed before them, the app finds them without a meeting at its next launch, and removes
+    // them, never a deleted meeting back.
     pub fn remove(&self, id: &MeetingId) -> io::Result<()> {
         let file = file_of(id);
-        for name in [draft_of(&file), file, part_of(id), audio_of(id)] {
+        // A folder that cannot be listed must not keep a meeting from being deleted: a launch removes what is left.
+        let searches = self.search_files().unwrap_or_default().into_iter().filter(|(of, _)| of == id);
+        let searches = searches.map(|(_, tag)| search_of(id, &tag));
+        for name in [draft_of(&file), file].into_iter().chain(searches).chain([part_of(id), audio_of(id)]) {
             match fs::remove_file(self.directory.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
         }
         self.flush_folder();
+        Ok(())
+    }
+
+    // The search files of the folder, by meeting and tag, from their names alone: nothing is deciphered.
+    pub fn search_files(&self) -> io::Result<Vec<(MeetingId, String)>> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            if let Some((id, tag)) = entry?.file_name().to_str().and_then(search_named) {
+                found.push((id, tag.to_owned()));
+            }
+        }
+        Ok(found)
+    }
+
+    // What a search kept of a meeting, opened. An error for a tag that names no file, as for one that does not open.
+    pub fn search(&self, id: &MeetingId, tag: &str) -> io::Result<Vec<u8>> {
+        if !is_tag(tag) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.unsealed(Kind::Search(id, tag), &self.read_file(&search_of(id, tag))?)
+    }
+
+    // Flushed as a meeting is: its name says it is up to date, so it is never half written. The other files of the
+    // meeting go once it is: they speak of a text it no longer has. One that cannot be deleted stays, out of date, and
+    // the next file of the meeting deletes it.
+    pub fn keep_search(&self, id: &MeetingId, tag: &str, bytes: &[u8]) -> io::Result<()> {
+        if !is_tag(tag) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.write_sealed(&search_of(id, tag), Kind::Search(id, tag), bytes)?;
+        let others = self.search_files().unwrap_or_default().into_iter().filter(|(of, other)| of == id && other != tag);
+        for (_, other) in others {
+            let _ = fs::remove_file(self.directory.join(search_of(id, &other)));
+        }
         Ok(())
     }
 
@@ -499,6 +550,21 @@ fn audio_of(id: &MeetingId) -> String {
 
 fn part_of(id: &MeetingId) -> String {
     format!("{}{PART}", id.as_str())
+}
+
+fn search_of(id: &MeetingId, tag: &str) -> String {
+    format!("{}.{tag}{SEARCH}", id.as_str())
+}
+
+// The meeting and the tag a name of a search file says. No identifier holds a dot, so the last one before the extension
+// ends it.
+fn search_named(name: &str) -> Option<(MeetingId, &str)> {
+    let (id, tag) = name.strip_suffix(SEARCH)?.rsplit_once('.')?;
+    is_tag(tag).then_some((MeetingId::new(id).ok()?, tag))
+}
+
+fn is_tag(tag: &str) -> bool {
+    (1..=LONGEST_TAG).contains(&tag.len()) && tag.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 // A new file is for its owner alone, as the folder is. Windows has no such mode: there the folder of the app sits in
@@ -756,6 +822,85 @@ mod tests {
         assert_eq!(ids(&store), ["recorded-1"]);
         let kept = |recorded: &str| store.directory.join(format!("{recorded}.audio")).exists();
         assert!(kept("recorded-1") && kept("recorded-2") && !kept("recorded-3"));
+    }
+
+    fn searched(store: &Store) -> Vec<(MeetingId, String)> {
+        let mut found = store.search_files().unwrap();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn the_search_files_are_listed_by_name_and_go_with_their_meeting() {
+        let (_folder, store) = store();
+        for recorded in ["recorded-1", "recorded-2"] {
+            store.write(&meeting(recorded)).unwrap();
+            store.keep_search(&id(recorded), "0a1b", recorded.as_bytes()).unwrap();
+        }
+        assert_eq!(searched(&store), [(id("recorded-1"), "0a1b".into()), (id("recorded-2"), "0a1b".into())]);
+        assert_eq!(store.search(&id("recorded-1"), "0a1b").unwrap(), b"recorded-1");
+        assert!(!holds(store.directory.join("recorded-1.0a1b.search"), "recorded-1"), "sealed");
+        // Under another tag, it would pass for the index of another text.
+        let directory = &store.directory;
+        fs::copy(directory.join("recorded-1.0a1b.search"), directory.join("recorded-1.0a1c.search")).unwrap();
+        assert_eq!(store.search(&id("recorded-1"), "0a1c").unwrap_err().kind(), io::ErrorKind::InvalidData);
+        store.remove(&id("recorded-1")).unwrap();
+        assert_eq!(searched(&store), [(id("recorded-2"), "0a1b".into())]);
+    }
+
+    #[test]
+    fn a_search_file_written_takes_the_place_of_those_of_before() {
+        let (_folder, store) = store();
+        store.keep_search(&id("recorded-1"), "0a", b"before").unwrap();
+        store.keep_search(&id("recorded-2"), "0a", b"another meeting").unwrap();
+        store.keep_search(&id("recorded-1"), "0b", b"after").unwrap();
+        assert_eq!(searched(&store), [(id("recorded-1"), "0b".into()), (id("recorded-2"), "0a".into())]);
+        assert!(!store.directory.join("recorded-1.0b.search.tmp").exists());
+    }
+
+    #[test]
+    fn only_a_tag_that_names_a_file_names_a_search_file() {
+        let (_folder, store) = store();
+        let long = "0".repeat(LONGEST_TAG + 1);
+        for tag in ["", "0A", "0g", "../0a", "0a.search", long.as_str()] {
+            assert_eq!(
+                store.keep_search(&id("recorded-1"), tag, b"x").unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+            assert_eq!(store.search(&id("recorded-1"), tag).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
+        let others = [
+            "recorded-1.search",
+            "recorded-1.0A.search",
+            "a.b.0a.search",
+            "con.0a.search",
+            ".0a.search",
+            "recorded-1.0a.search.tmp",
+        ];
+        for name in others {
+            fs::write(store.directory.join(name), "x").unwrap();
+        }
+        assert_eq!(searched(&store), []);
+        let keyless = Store::open(store.directory.clone(), None).unwrap();
+        assert_eq!(
+            keyless.keep_search(&id("recorded-1"), "0a", b"x").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn a_search_file_whose_meeting_is_gone_is_removed_at_launch() {
+        let (_folder, store) = store();
+        store.write(&meeting("recorded-1")).unwrap();
+        // A meeting this app cannot read, as a newer one may write it, and one whose deletion a killed app left halfway.
+        fs::write(store.directory.join("recorded-2.notitia"), "{\"version\":").unwrap();
+        store.write(&meeting("recorded-4")).unwrap();
+        fs::write(store.directory.join("recorded-4.deleted"), "{}").unwrap();
+        for recorded in ["recorded-1", "recorded-2", "recorded-3", "recorded-4"] {
+            store.keep_search(&id(recorded), "0a", b"passages").unwrap();
+        }
+        ids(&store);
+        assert_eq!(searched(&store), [(id("recorded-1"), "0a".into()), (id("recorded-2"), "0a".into())]);
     }
 
     #[test]
