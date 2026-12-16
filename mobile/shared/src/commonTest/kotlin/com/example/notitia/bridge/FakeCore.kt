@@ -104,6 +104,8 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is SyncByHand -> Unit
             // What the core finds and answers is tested in Rust: a test tells the replies itself.
             is SearchAsk, StopSearch -> Unit
+            // The words offered are counted in Rust, from the meetings on the disk.
+            Suggest -> Unit
         }
         return null
     }

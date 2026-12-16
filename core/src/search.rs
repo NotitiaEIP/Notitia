@@ -7,6 +7,7 @@ mod answer;
 mod fold;
 mod index;
 mod passages;
+mod suggestions;
 mod words;
 
 pub use answer::{Answer, Answered, Answering, Part, Source};
@@ -15,6 +16,8 @@ pub(crate) use answer::{Closest, instructions, prompt, read};
 pub(crate) use index::testing as indexes;
 pub(crate) use index::{Building, Index, quantized};
 pub(crate) use passages::{Passage, passages};
+pub use suggestions::Suggestions;
+pub(crate) use suggestions::{suggest, weight};
 pub use words::Found;
 pub(crate) use words::find;
 
@@ -107,30 +110,21 @@ pub(crate) fn shown(meeting: &Meeting) -> impl Iterator<Item = (&TranscriptLine,
 const TAG_BYTES: usize = 8;
 
 // What the search file of `meeting` is made from, as the name of the file: the engine that made its vectors, the rules
-// of the file and of its passages, and the last change of its text. Read from what is in memory, the lines left on the
-// disk: whatever path changed the text, the link's included, the file of before no longer has the name looked for.
+// of the file and of its passages, and the last change of its text.
 pub(crate) fn tag(meeting: &Meeting, engine: &str) -> String {
     let mut hash = Hash(Sha256::new());
     hash.text(engine);
     hash.number(u64::from(index::VERSION));
     hash.number(u64::from(passages::VERSION));
-    // Written at each window heard, when the meeting is heard again, and by a merge that brings other lines. Its stamp
-    // alone: what its writer had seen changes with a sync that changes no line.
-    match meeting.marks.get(key::RECORDING).map(|mark| mark.at()) {
-        Some(stamp) => {
-            hash.number(1);
-            hash.number(stamp.tick());
-            hash.text(stamp.device());
-        }
-        // A meeting of before T-131: nothing changed its lines since, or it would have a mark.
-        None => hash.number(0),
-    }
-    hash.number(meeting.edited.lines.len() as u64);
-    for (at_ms, text) in &meeting.edited.lines {
-        hash.number(*at_ms);
-        hash.text(text);
-    }
-    hash.0.finalize()[..TAG_BYTES].iter().map(|byte| format!("{byte:02x}")).collect()
+    hash.lines(meeting);
+    hash.name()
+}
+
+// The last change of the text of `meeting` alone: what the words offered are counted from.
+pub(crate) fn text_tag(meeting: &Meeting) -> String {
+    let mut hash = Hash(Sha256::new());
+    hash.lines(meeting);
+    hash.name()
 }
 
 // Fields of a fixed width, a text after its length: two fields never read as one, on every system.
@@ -144,6 +138,32 @@ impl Hash {
     fn text(&mut self, text: &str) {
         self.number(text.len() as u64);
         self.0.update(text.as_bytes());
+    }
+
+    // The last change of the lines of `meeting`, read from what is in memory, the lines left on the disk: whatever path
+    // changed the text, the link's included, the name of before is no longer the one looked for.
+    fn lines(&mut self, meeting: &Meeting) {
+        // Written at each window heard, when the meeting is heard again, and by a merge that brings other lines. Its
+        // stamp alone: what its writer had seen changes with a sync that changes no line.
+        match meeting.marks.get(key::RECORDING).map(|mark| mark.at()) {
+            Some(stamp) => {
+                self.number(1);
+                self.number(stamp.tick());
+                self.text(stamp.device());
+            }
+            // A meeting of before T-131: nothing changed its lines since, or it would have a mark.
+            None => self.number(0),
+        }
+        self.number(meeting.edited.lines.len() as u64);
+        for (at_ms, text) in &meeting.edited.lines {
+            self.number(*at_ms);
+            self.text(text);
+        }
+    }
+
+    // As the name of a file.
+    fn name(self) -> String {
+        self.0.finalize()[..TAG_BYTES].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
 
@@ -244,6 +264,20 @@ mod tests {
         distinct.sort();
         distinct.dedup();
         assert_eq!(distinct.len(), tags.len());
+    }
+
+    #[test]
+    fn the_text_tag_follows_the_lines_alone() {
+        let before = recorded(0, "phone-1");
+        let mut retyped = before.clone();
+        retyped.edited.lines.insert(4_000, "Le budget reste à zéro.".into());
+        for other in [recorded(1, "phone-1"), meeting("recorded-1"), retyped] {
+            assert_ne!(text_tag(&other), text_tag(&before));
+        }
+        let mut renamed = before.clone();
+        renamed.title = Some("Point budget".into());
+        renamed.duration_ms += 1;
+        assert_eq!(text_tag(&renamed), text_tag(&before));
     }
 
     #[test]

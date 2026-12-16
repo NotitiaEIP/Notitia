@@ -23,6 +23,7 @@ use crate::audio::{self, AudioError};
 use crate::meeting::{
     self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
+use crate::search::Suggestions;
 use crate::secret::Key;
 use organisation::Kept;
 pub use organisation::{Filing, Organise, OrganiseError};
@@ -182,6 +183,9 @@ pub struct Library {
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
     // before the others, never with one held.
     announcing: Mutex<()>,
+    // The words offered last, with what they were counted from: a count reads every meeting. Held for an instant,
+    // never with another lock.
+    suggested: Mutex<Option<(searches::Counted, Suggestions)>>,
     // The audios a connection is receiving, so that one writes each. Held for an instant, never with another lock; a
     // claim lets its audio go when it is dropped, which holds the registry on its own.
     receiving: Arc<Mutex<BTreeSet<MeetingId>>>,
@@ -278,6 +282,7 @@ impl Library {
             organisation: Mutex::new(organisation),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
+            suggested: Mutex::new(None),
             receiving: Arc::default(),
         };
         library.tell_devices();
