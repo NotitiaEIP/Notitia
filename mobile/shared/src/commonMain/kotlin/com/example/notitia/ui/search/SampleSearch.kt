@@ -3,8 +3,9 @@ package com.example.notitia.ui.search
 import com.example.notitia.ui.meetings.sampleMeetings
 import kotlin.time.Instant
 
-// Words the sample meetings say, offered until the chips come from the user's own meetings (T-160).
-val sampleWords = listOf("budget", "registre RGPD", "police de l’app")
+// For previews: single words the sample meetings say, as the core offers them. The app never shows them: the samples
+// are not the user's meetings.
+val sampleWords = listOf("budget", "démo", "RGPD", "répétition", "registre", "police")
 
 const val SAMPLE_QUESTION = "Qu’a-t-on décidé pour la démo ?"
 

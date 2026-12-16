@@ -38,6 +38,10 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     // As the app gave it, before the app wiped its own copy.
     var key: ByteArray? = null
         private set
+
+    // The words offered, counted in Rust from the meetings on the disk: here, the test's. Told before the request returns,
+    // as the core does.
+    var words = emptyList<String>()
     private val kept = stored.associateBy { it.id }.toMutableMap()
     private val sounds = mutableMapOf<String, ByteArray>()
     private var listener: CoreListener? = null
@@ -104,8 +108,7 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is SyncByHand -> Unit
             // What the core finds and answers is tested in Rust: a test tells the replies itself.
             is SearchAsk, StopSearch -> Unit
-            // The words offered are counted in Rust, from the meetings on the disk.
-            Suggest -> Unit
+            Suggest -> tell(CoreEvent.Suggestions(words))
         }
         return null
     }

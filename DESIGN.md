@@ -201,6 +201,7 @@ Chaque composant n'existe qu'une fois dans le code (`NotitiaButton`, `RecordButt
 - **Badge** : 24 de haut, coins de 8, texte 13 en 600, icône de 16. Il dit l'état en mots, pas seulement en couleur (« Sur l'appareil », « Rédaction du compte rendu… »).
 - **Champ** : 52 de haut, coins de 12. Le libellé est au-dessus, jamais remplacé par le texte d'exemple. Actif : contour `accent` de 2 dp. Une erreur dit ce qui ne va pas et comment corriger, avec une icône.
 - **Barre de recherche** : l'exception au champ, une seule, en bas de l'écran Recherche. 52 de haut au moins, coins de 26, qui restent les mêmes quand elle grandit jusqu'à 4 lignes. Pas de libellé au-dessus : son texte d'exemple (« Demander à Notitia ») dit ce qu'elle fait et sert de libellé aux lecteurs d'écran. Son contour de 2 dp prend le dégradé du bouton Enregistrer, au repos comme active : la même signature sur Recherche que sur Réunions. Le clavier la fait monter ; la barre d'onglets reste dessous.
+- **Accueil de la recherche** : une seule rangée de puces, juste au-dessus de la barre, comme dans ChatGPT et Gemini. Elle défile de côté et passe sous le bord de l'écran. D'abord les trois mots que l'utilisateur dit le plus dans ses réunions, chacun précédé d'une loupe comme les suggestions de Google, puis les questions, si l'appareil sait y répondre. Pas de titre. Sans mot, une phrase dit qu'ils viendront au fil des réunions. Tout apparaît d'un fondu une fois les mots comptés, puis plus rien ne bouge.
 
 ### Barre d'onglets et mini-barre
 

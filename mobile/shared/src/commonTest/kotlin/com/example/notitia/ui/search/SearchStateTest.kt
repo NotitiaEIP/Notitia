@@ -30,6 +30,8 @@ private class FakeSearch : Search {
 
     override val searched: StateFlow<Searched?> = shown.asStateFlow()
 
+    override val suggestions: StateFlow<List<String>?> = MutableStateFlow(null)
+
     override fun search(text: String) {
         asked += text
         shown.value = Searched(++drawn, text, reply = null)
@@ -39,6 +41,8 @@ private class FakeSearch : Search {
         stops++
         shown.value = null
     }
+
+    override fun suggest() = Unit
 
     fun tell(reply: SearchReply) = shown.update { it?.copy(reply = reply) }
 
