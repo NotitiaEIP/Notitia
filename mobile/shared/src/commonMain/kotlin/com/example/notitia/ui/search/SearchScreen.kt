@@ -1,8 +1,10 @@
 package com.example.notitia.ui.search
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -27,11 +31,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +54,8 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -80,17 +88,22 @@ import notitia.shared.generated.resources.search_off
 import notitia.shared.generated.resources.search_passages
 import notitia.shared.generated.resources.search_retry
 import notitia.shared.generated.resources.search_source
+import notitia.shared.generated.resources.search
 import notitia.shared.generated.resources.search_sources
 import notitia.shared.generated.resources.search_title
-import notitia.shared.generated.resources.search_try
 import notitia.shared.generated.resources.search_unavailable
+import notitia.shared.generated.resources.search_unavailable_plain
 import notitia.shared.generated.resources.search_waiting
+import notitia.shared.generated.resources.search_words_none
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // Keeps the citation number on the line of the words it backs.
 private const val CITATION_GLUE = ' '
+
+// One row above the field: past three, the words push the questions out of sight, and the user's own words thin out.
+private const val WORDS_SHOWN = 3
 
 @Composable
 fun SearchScreen(
@@ -107,8 +120,16 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val fieldFocus = remember { FocusRequester() }
     val now = remember(meetings) { Clock.System.now() }
+    val words by state.suggestions.collectAsStateWithLifecycle()
+    val home = state.step == SearchStep.Home
 
     FocusFollowsKeyboard()
+    // Each time the home shows, back from another app too, never as the meetings change: a recording changes its own at
+    // every window heard, and each change of the text makes the core read every meeting again.
+    LifecycleStartEffect(home) {
+        if (home) state.suggest()
+        onStopOrDispose {}
+    }
     LaunchedEffect(state.fieldRequested) {
         if (state.fieldRequested) {
             fieldFocus.requestFocus()
@@ -128,6 +149,7 @@ fun SearchScreen(
         input = state.input,
         meetings = meetings,
         canAsk = canAsk,
+        words = words,
         now = now,
         fieldFocus = fieldFocus,
         revealing = state.revealing,
@@ -155,6 +177,7 @@ private fun SearchLayout(
     input: TextFieldState,
     meetings: List<MeetingListItem>,
     canAsk: Boolean,
+    words: List<String>?,
     now: Instant,
     fieldFocus: FocusRequester,
     revealing: Boolean,
@@ -186,7 +209,7 @@ private fun SearchLayout(
             label = "search",
         ) { shown ->
             when {
-                shown == SearchStep.Home -> Suggestions(canAsk, onLaunch)
+                shown == SearchStep.Home -> Suggestions(canAsk, words, onLaunch)
                 // Words come within a second: the loader waits before it shows, and mostly never does.
                 shown is SearchStep.Searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     SearchLoader(meetings.size, found = null, Modifier.padding(spacing.l))
@@ -196,7 +219,17 @@ private fun SearchLayout(
                     sentence = stringResource(Res.string.search_no_word, shown.query),
                     modifier = Modifier.fillMaxSize().padding(spacing.l),
                 )
-                else -> QuestionFound(shown, meetings, now, revealing, onRevealed, onLaunch, onRetry, onOpenMeeting)
+                else -> QuestionFound(
+                    step = shown,
+                    meetings = meetings,
+                    firstWord = words?.firstOrNull(),
+                    now = now,
+                    revealing = revealing,
+                    onRevealed = onRevealed,
+                    onLaunch = onLaunch,
+                    onRetry = onRetry,
+                    onOpenMeeting = onOpenMeeting,
+                )
             }
         }
         SearchField(
@@ -223,20 +256,46 @@ private fun Results(content: @Composable () -> Unit) {
     }
 }
 
-// Right above the field, where the thumb already is. A question only where this device can answer it.
+// One row right above the field, where the thumb already is, as in ChatGPT and Gemini: the user's best words first,
+// a magnifier on each as in Google's suggestions, then the questions where this device can answer them. All of it
+// waits for the words, so nothing moves under the eye when they come; known already, they show at once.
 @Composable
-private fun Suggestions(canAsk: Boolean, onLaunch: (String) -> Unit) {
-    val questions = listOf(stringResource(Res.string.search_ask_decisions), stringResource(Res.string.search_ask_owners))
-    val suggestions = if (canAsk) questions + sampleWords.first() else sampleWords
+private fun Suggestions(canAsk: Boolean, words: List<String>?, onLaunch: (String) -> Unit) {
+    val spacing = NotitiaTheme.spacing
+    val questions = if (canAsk) {
+        listOf(stringResource(Res.string.search_ask_decisions), stringResource(Res.string.search_ask_owners))
+    } else {
+        emptyList()
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
-        Column(
-            Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = NotitiaTheme.spacing.l)
-                .padding(bottom = NotitiaTheme.spacing.s),
-        ) {
-            GroupTitle(stringResource(Res.string.search_try))
-            Chips(suggestions, onLaunch, Modifier.padding(top = NotitiaTheme.spacing.s))
+        AnimatedVisibility(visible = words != null, enter = fadeIn(NotitiaTheme.motion.quick())) {
+            val shown = words.orEmpty().take(WORDS_SHOWN)
+            Column(
+                modifier = Modifier.padding(bottom = spacing.s),
+                verticalArrangement = Arrangement.spacedBy(spacing.m),
+            ) {
+                if (shown.isEmpty()) {
+                    Text(
+                        text = stringResource(Res.string.search_words_none),
+                        style = NotitiaTheme.typography.callout,
+                        color = NotitiaTheme.colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = spacing.l),
+                    )
+                }
+                if (shown.isNotEmpty() || questions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            // Inside the scroll: the chips pass under the edge of the screen rather than stop short of it.
+                            .padding(horizontal = spacing.l),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s),
+                    ) {
+                        val magnifier = painterResource(Res.drawable.search)
+                        shown.forEach { word -> Chip(word, onClick = { onLaunch(word) }, icon = magnifier) }
+                        questions.forEach { question -> Chip(question, onClick = { onLaunch(question) }) }
+                    }
+                }
+            }
         }
     }
 }
@@ -279,6 +338,8 @@ private fun WordsFound(
 private fun QuestionFound(
     step: SearchStep,
     meetings: List<MeetingListItem>,
+    // The user's word said most, offered in place of a question this device cannot answer.
+    firstWord: String?,
     now: Instant,
     revealing: Boolean,
     onRevealed: () -> Unit,
@@ -328,7 +389,11 @@ private fun QuestionFound(
                 is SearchStep.Failed -> NothingFound(stringResource(Res.string.search_failed), message) {
                     Chip(stringResource(Res.string.search_retry), onRetry, Modifier.padding(top = spacing.m))
                 }
-                is SearchStep.Unavailable -> NothingFound(stringResource(Res.string.search_unavailable), message)
+                is SearchStep.Unavailable -> NothingFound(
+                    sentence = firstWord?.let { stringResource(Res.string.search_unavailable, it) }
+                        ?: stringResource(Res.string.search_unavailable_plain),
+                    modifier = message,
+                )
                 else -> {
                     val waiting = (shown as? SearchStep.NothingFound)?.waiting ?: 0
                     NothingFound(stringResource(Res.string.search_no_answer), message) {
@@ -506,29 +571,46 @@ private fun Chips(texts: List<String>, onLaunch: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: Painter? = null) {
     val shape = NotitiaTheme.shapes.full
-    Box(
+    val spacing = NotitiaTheme.spacing
+    Row(
         modifier = modifier
             .heightIn(min = NotitiaTheme.sizes.touchTarget)
             .cardShadow(shape)
             .background(NotitiaTheme.colors.surface)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = NotitiaTheme.spacing.l, vertical = NotitiaTheme.spacing.s),
-        contentAlignment = Alignment.Center,
+            .padding(start = if (icon == null) spacing.l else spacing.m, end = spacing.l)
+            .padding(vertical = spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.let {
+            Icon(
+                painter = it,
+                contentDescription = null,
+                tint = NotitiaTheme.colors.textSecondary,
+                modifier = Modifier.size(NotitiaTheme.sizes.iconSmall),
+            )
+        }
         Text(text = text, style = NotitiaTheme.typography.callout)
     }
 }
 
 @Composable
-private fun SearchLayoutPreview(step: SearchStep, input: String = "", canAsk: Boolean = true) = NotitiaTheme {
+private fun SearchLayoutPreview(
+    step: SearchStep,
+    input: String = "",
+    canAsk: Boolean = true,
+    words: List<String> = sampleWords,
+) = NotitiaTheme {
     val now = Clock.System.now()
     SearchLayout(
         step = step,
         input = remember { TextFieldState(input) },
         meetings = sampleItems(now),
         canAsk = canAsk,
+        words = words,
         now = now,
         fieldFocus = remember { FocusRequester() },
         revealing = false,
@@ -550,6 +632,10 @@ private fun SearchHomePreview() = SearchLayoutPreview(SearchStep.Home)
 @NotitiaPreviews
 @Composable
 private fun SearchHomeWithoutQuestionsPreview() = SearchLayoutPreview(SearchStep.Home, canAsk = false)
+
+@NotitiaPreviews
+@Composable
+private fun SearchHomeWithoutWordsPreview() = SearchLayoutPreview(SearchStep.Home, words = emptyList())
 
 @NotitiaPreviews
 @Composable
@@ -588,3 +674,8 @@ private fun SearchFailedPreview() = SearchLayoutPreview(SearchStep.Failed(SAMPLE
 @NotitiaPreviews
 @Composable
 private fun SearchUnavailablePreview() = SearchLayoutPreview(SearchStep.Unavailable(SAMPLE_QUESTION))
+
+@NotitiaPreviews
+@Composable
+private fun SearchUnavailableWithoutWordsPreview() =
+    SearchLayoutPreview(SearchStep.Unavailable(SAMPLE_QUESTION), words = emptyList())

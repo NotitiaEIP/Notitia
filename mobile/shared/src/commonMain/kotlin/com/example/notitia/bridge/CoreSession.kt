@@ -111,6 +111,10 @@ internal class CoreSession(
     private val shownSearch = MutableStateFlow<Searched?>(null)
     private val searchesDrawn = MutableStateFlow(0)
 
+    // Set while the words wait to be asked: one ask brings the words of every change before it leaves.
+    private val suggestionsOwed = MutableStateFlow(false)
+    private val suggested = MutableStateFlow<List<String>?>(null)
+
     // Done once the core holds the samples and the first offer of engines, or could not open: a search waits for it,
     // or it would miss the samples, or find no engine to answer with.
     private val searchable = CompletableDeferred<Unit>()
@@ -166,6 +170,10 @@ internal class CoreSession(
 
     // The search under way, as the core last told it: null before the first and once stopped.
     val searched: StateFlow<Searched?> = shownSearch.asStateFlow()
+
+    // The words the user says most, as the core last told them: null until it has. Kept while the process lives, so a
+    // screen shows them at once rather than wait for the next count.
+    val suggestions: StateFlow<List<String>?> = suggested.asStateFlow()
 
     init {
         scope.launch {
@@ -226,6 +234,20 @@ internal class CoreSession(
     fun stopSearch() {
         shownSearch.value = null
         searching.launch { if (opened) apply(StopSearch) }
+    }
+
+    // Behind the searches: the first count after a launch or a change of the text reads every meeting, a third of a
+    // second on a phone (docs/adr/0023-recherche.md, decision 33). The core tells the words before it returns: one
+    // that could not open, refused the request or told what this app cannot read leaves the screens with none, rather
+    // than waiting. The words shown before stay.
+    fun suggest() {
+        if (!suggestionsOwed.compareAndSet(expect = false, update = true)) return
+        searching.launch {
+            searchable.await()
+            suggestionsOwed.value = false
+            if (opened) apply(Suggest)
+            if (suggested.value == null) suggested.value = emptyList()
+        }
     }
 
     // The board is asked for this day, then again at each change of the actions.
@@ -383,8 +405,7 @@ internal class CoreSession(
             )
             is CoreEvent.Found -> tellSearch(read.search, read.toReply())
             is CoreEvent.Answer -> tellSearch(read.search, read.toReply())
-            // Asked by no screen yet.
-            is CoreEvent.Suggestions -> Unit
+            is CoreEvent.Suggestions -> suggested.value = read.words
             is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
             // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()

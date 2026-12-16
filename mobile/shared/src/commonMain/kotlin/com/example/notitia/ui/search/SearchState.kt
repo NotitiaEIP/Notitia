@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.StateFlow
 
 sealed interface SearchStep {
     data object Home : SearchStep
@@ -70,6 +71,9 @@ class SearchState(
     var fieldRequested by mutableStateOf(false)
         private set
 
+    // Offered on the home, as the core counts them.
+    val suggestions: StateFlow<List<String>?> = search.suggestions
+
     // The answers of this session, so a question opened from the history shows again without the engine.
     private val answers = mutableMapOf<String, Answer>()
     private var cleared: List<HistoryEntry> = emptyList()
@@ -110,6 +114,8 @@ class SearchState(
         revealing = false
         step = SearchStep.Home
     }
+
+    fun suggest() = search.suggest()
 
     fun startNewSearch() {
         reset()

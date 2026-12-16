@@ -15,6 +15,13 @@ interface Search {
     fun search(text: String)
 
     fun stop()
+
+    // The words said most in the user's meetings, the best first, as the core last told them: null until it has, empty
+    // while none of them says one often enough. The samples never count.
+    val suggestions: StateFlow<List<String>?>
+
+    // Counted again only after the text of a meeting changed: asked whenever the words are about to show.
+    fun suggest()
 }
 
 // reply is null until the core has said whether it found words or asks the question. number counts the searches of the
@@ -56,6 +63,8 @@ class PreviewSearch : Search {
 
     override val searched: StateFlow<Searched?> = shown.asStateFlow()
 
+    override val suggestions: StateFlow<List<String>?> = MutableStateFlow(emptyList())
+
     override fun search(text: String) {
         shown.value = Searched(++drawn, text, SearchReply.Found(count = 0, meetings = emptyList()))
     }
@@ -63,4 +72,6 @@ class PreviewSearch : Search {
     override fun stop() {
         shown.value = null
     }
+
+    override fun suggest() = Unit
 }

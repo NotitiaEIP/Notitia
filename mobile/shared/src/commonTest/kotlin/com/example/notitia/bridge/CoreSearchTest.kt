@@ -120,6 +120,63 @@ class CoreSearchTest {
         assertEquals(Searched(1, "Qui ?", SearchReply.Failed), search.searched.value)
     }
 
+    // Asked as the home shows, which may come before the core is open: counted once it holds the meetings.
+    @Test
+    fun theWordsAreAskedOnceTheCoreCanCountThem() {
+        val core = FakeCore().apply { words = listOf("budget", "RGPD") }
+        val calls = ManualDispatcher()
+        val samples = listOf(meeting("sample-1"))
+        val search = CoreSearch(
+            CoreSession(core, "meetings", samples = samples, calls = calls, searches = Dispatchers.Unconfined),
+        )
+        search.suggest()
+        assertNull(search.suggestions.value)
+        assertEquals(emptyList(), core.applied)
+        calls.runAll()
+        assertEquals(listOf(Change.Lend(samples), Suggest), core.applied)
+        assertEquals(listOf("budget", "RGPD"), search.suggestions.value)
+    }
+
+    @Test
+    fun theWordsAskedAgainWhileAnAskWaitsAreAskedOnce() {
+        val core = FakeCore()
+        val searches = ManualDispatcher()
+        val search = CoreSearch(opened(core, searches))
+        search.suggest()
+        search.suggest()
+        searches.runAll()
+        assertEquals(listOf<CoreRequest>(Suggest), core.applied)
+        search.suggest()
+        searches.runAll()
+        assertEquals(listOf<CoreRequest>(Suggest, Suggest), core.applied, "asked again once the first has left")
+    }
+
+    // A recording changes its meeting at every window heard: only a screen about to show the words asks for them.
+    @Test
+    fun theWordsShownStayUntilTheCoreTellsOthersAndNoChangeAsksForThem() {
+        val core = FakeCore().apply { words = listOf("budget") }
+        val searches = ManualDispatcher()
+        val search = CoreSearch(opened(core, searches))
+        search.suggest()
+        searches.runAll()
+        core.words = listOf("démo")
+        core.tell(CoreEvent.Changed(meeting("recorded-1"), at = 0))
+        searches.runAll()
+        assertEquals(listOf<CoreRequest>(Suggest), core.applied)
+
+        search.suggest()
+        assertEquals(listOf("budget"), search.suggestions.value)
+        searches.runAll()
+        assertEquals(listOf("démo"), search.suggestions.value)
+    }
+
+    @Test
+    fun aCoreThatCouldNotOpenOffersNoWordRatherThanLetTheHomeWait() {
+        val search = CoreSearch(opened(FakeCore(opens = false)))
+        search.suggest()
+        assertEquals(emptyList(), search.suggestions.value)
+    }
+
     @Test
     fun aQuestionCanBeAskedWithAKeyAnEmbeddingEngineAndATextEngine() {
         val engines = listOf(
