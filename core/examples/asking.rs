@@ -9,68 +9,22 @@
 // adb shell 'cd /data/local/tmp && TMPDIR=/data/local/tmp ./asking'
 #![expect(clippy::print_stdout, clippy::disallowed_methods, reason = "a measure reads the clock and prints")]
 
+mod common;
+
 use std::error::Error;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use notitia::meeting::{Change, Extra, InvalidId, MeetingId, MinutesDraft, TranscriptLine};
+use common::meetings::{Draw, MEETINGS, hour, id, timed};
 use notitia::secret::Key;
 use notitia::{Event, Lender, Listener, Offer, Request, Session};
 use serde_json::{Value, json};
-use time::macros::utc_datetime;
 
-const MEETINGS: u32 = 300;
-// An hour of speech, a line every six seconds: some 8,000 words, a hundred passages.
-const LINES: u64 = 600;
 const DIMENSIONS: usize = 384;
-const TRIES: usize = 5;
-const WORDS: [&str; 24] = [
-    "on",
-    "garde",
-    "le",
-    "budget",
-    "pour",
-    "la",
-    "démo",
-    "client",
-    "serveur",
-    "jeudi",
-    "chiffres",
-    "équipe",
-    "prochain",
-    "point",
-    "contrat",
-    "planning",
-    "réunion",
-    "maquette",
-    "test",
-    "retard",
-    "livraison",
-    "à",
-    "jour",
-    "prestataire",
-];
 const ENGINES: &str = r#"[{"kind":"embedding","name":"gateway-embed","remote":true},
     {"kind":"text","name":"gateway-answer","remote":true,"contextTokens":8192,"replyTokens":1024}]"#;
-
-// A sequence the same at every run, so that each measure reads the same meetings.
-struct Draw(u64);
-
-impl Draw {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        self.0 >> 33
-    }
-
-    fn line(&mut self) -> String {
-        let words = 10 + self.next() % 8;
-        let mut line: Vec<&str> = (0..words).map(|_| WORDS[self.next() as usize % WORDS.len()]).collect();
-        line.push("fin.");
-        line.join(" ")
-    }
-}
 
 // The app's engines, which answer at once: a vector drawn from each text, and an answer citing the first passage.
 struct Gateway;
@@ -112,26 +66,6 @@ impl Listener for Screen {
     }
 }
 
-fn id(meeting: u32) -> Result<MeetingId, InvalidId> {
-    MeetingId::new(format!("recorded-{meeting}"))
-}
-
-// Heard whole and summed up, as a recording leaves it: then indexed by the core.
-fn hour(meeting: u32, draw: &mut Draw) -> Result<[Change; 4], InvalidId> {
-    let line = |at_ms| TranscriptLine { at_ms, text: Some(draw.line()), speaker: None, extra: Extra::new() };
-    let lines = (0..LINES).map(|line_at| line_at * 6_000).map(line).collect();
-    let started_at = utc_datetime!(2026-01-05 9:00) + Duration::from_secs(3_600) * meeting;
-    Ok([
-        Change::Begin { id: id(meeting)?, started_at, offset_minutes: 60 },
-        Change::Lasted { meeting: id(meeting)?, duration_ms: 3_600_000 },
-        Change::Heard { meeting: id(meeting)?, lines, from_ms: 0, until_ms: None },
-        Change::Drafted {
-            meeting: id(meeting)?,
-            minutes: MinutesDraft::Written { summary: String::new(), decisions: Vec::new(), actions: Vec::new() },
-        },
-    ])
-}
-
 fn searches(folder: &Path) -> Result<usize, Box<dyn Error>> {
     let mut count = 0;
     for file in fs::read_dir(folder)? {
@@ -145,23 +79,6 @@ fn search(text: &str) -> Result<Request, Box<dyn Error>> {
     Ok(Request::read(&request.to_string()).ok_or("not a request")?)
 }
 
-fn millis(time: Duration) -> f64 {
-    time.as_secs_f64() * 1_000.0
-}
-
-// The best and the worst of a few tries: what the core costs, and what the system may add to it.
-fn timed(what: &str, mut run: impl FnMut() -> Result<(), Box<dyn Error>>) -> Result<(), Box<dyn Error>> {
-    let (mut best, mut worst) = (Duration::MAX, Duration::ZERO);
-    for _ in 0..TRIES {
-        let asked = Instant::now();
-        run()?;
-        let took = asked.elapsed();
-        (best, worst) = (best.min(took), worst.max(took));
-    }
-    println!("{what:<46} {:>8.1} ms at best, {:>8.1} ms at worst of {TRIES}", millis(best), millis(worst));
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let (answered, answers) = mpsc::channel();
@@ -169,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let session = Session::open(folder.path(), Some(Key::new(&[7; 32])?), screen)?;
     let mut draw = Draw(7);
     for meeting in 0..MEETINGS {
-        hour(meeting, &mut draw)?.into_iter().for_each(|change| session.apply(Request::Meetings(change)));
+        hour(meeting, || draw.line())?.into_iter().for_each(|change| session.apply(Request::Meetings(change)));
     }
     let asked = Instant::now();
     session.offer(Offer::read(ENGINES).ok_or("not an offer")?, Arc::new(Gateway));

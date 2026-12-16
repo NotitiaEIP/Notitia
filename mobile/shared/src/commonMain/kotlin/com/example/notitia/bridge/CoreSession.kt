@@ -383,6 +383,8 @@ internal class CoreSession(
             )
             is CoreEvent.Found -> tellSearch(read.search, read.toReply())
             is CoreEvent.Answer -> tellSearch(read.search, read.toReply())
+            // Asked by no screen yet.
+            is CoreEvent.Suggestions -> Unit
             is CoreEvent.Settings -> if (keeping.getAndUpdate { read.keepAudio } != read.keepAudio) count()
             // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()

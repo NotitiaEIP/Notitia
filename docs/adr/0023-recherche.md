@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 15 décembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 15 décembre 2026 par T-158 (#406) : la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions (décisions 12 à 22). Le 16 décembre 2026 par T-60 (#191) : le téléphone cherche par le cœur (décisions 23 à 27) |
+| Modifiée | Le 15 décembre 2026 par T-158 (#406) : la recherche par mots, les questions, leurs événements dans le pont et la mesure sur 300 réunions (décisions 12 à 22). Le 16 décembre 2026 par T-60 (#191) : le téléphone cherche par le cœur (décisions 23 à 27). Le même jour par T-160 (#410) : les mots proposés viennent des réunions de l'utilisateur (décisions 28 à 33) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-157 (#405), première des trois tâches de T-60 (#191) |
@@ -46,8 +46,14 @@ Trois contraintes pèsent :
 | 23 | Une recherche à la fois, pour tout le processus | L'app numérote ses recherches dans sa session, jamais dans un écran. Un écran refait après une rotation suit donc la recherche en cours au lieu de la reposer, ce qui arrêterait et referait son pas. Un événement d'une recherche remplacée est jeté. Le même texte relancé pendant que le cœur y travaille n'est pas renvoyé |
 | 24 | Une file à elle | L'app envoie `search` d'une file à elle, jamais de celle des autres appels : une recherche par mots, jusqu'à 1,2 s sur le Pixel, ne retarde pas un départ d'enregistrement. Elle attend que le cœur soit ouvert, puisqu'une recherche restaurée au lancement peut venir avant. Une recherche que le cœur ne prend pas, parce qu'il n'est pas ouvert ou refuse le texte, est dite échouée par l'app, sans entrer dans l'historique : l'app ne sait pas si c'étaient des mots ou une question. Le champ est borné aux 1 000 caractères que le cœur accepte |
 | 25 | Un état inconnu se lit `failed` | Un état d'`answer` que l'app ne connaît pas ne laisse pas l'écran attendre une réponse qui ne viendra pas |
-| 26 | Les suggestions suivent l'appareil | L'app ne propose une question que si une réponse est possible : une clé, un moteur d'embedding et un moteur de texte, la règle de la décision 19. Sinon, elle propose des mots, pris dans les exemples en attendant que les suggestions viennent des réunions de l'utilisateur |
+| 26 | Les suggestions suivent l'appareil | L'app ne propose une question que si une réponse est possible : une clé, un moteur d'embedding et un moteur de texte, la règle de la décision 19. Les mots qu'elle propose viennent du cœur (décisions 28 à 33), jamais des exemples |
 | 27 | Le debug prête `gateway-embed` | Le modèle d'embedding de la gateway de l'équipe, distant, prêté en debug seulement. Aucune release ne prête de moteur d'embedding : tant que l'appareil n'a pas de modèle, une question y dit `unavailable` |
+| 28 | Les mots proposés : ce qui est compté | Les réunions de l'utilisateur, enregistrées ici ou reçues, hors corbeille, celle qu'on transcrit comprise. Le texte compté est celui qu'il lit, retapé s'il l'a été, comme pour la recherche par mots : un mot proposé trouve toujours des lignes. Les exemples ne comptent jamais, puisque l'utilisateur ne les a pas dits. Sans réunion à lui, aucun mot n'est proposé (choix du 16 décembre) |
+| 29 | Ce qu'est un mot | Une suite de lettres et de chiffres, coupée à tout le reste, trait d'union compris : « est-ce », « a-t-on » ou « peut-être » ne passent pas pour des mots. Une apostrophe entre deux lettres garde le mot entier (« aujourd'hui »), et l'élision de tête est retirée (« l'appli » compte pour « appli »). Un mot est écarté s'il porte un chiffre, s'il a moins de 4 lettres sans être un sigle en capitales (« RGPD » et « IA » restent), ou s'il est un des mots courants du français parlé de `core/src/search/common_words.txt`. Cette liste a été complétée en essayant la règle sur les 560 réunions synthétiques de `training/data/minutes/`, jusqu'à ce qu'aucune tournure comme « je m'en charge » ou « pas de souci » ne remonte. Le pluriel rejoint le singulier dès 5 lettres : « tests » compte pour « test » |
+| 30 | Le classement | Une réunion pèse `0,5^(âge / 30 jours)` : moitié à un mois, un quart à deux. Dans chaque réunion qui le dit, un mot gagne ce poids × (1 + log10 du nombre de fois, plafonné à 9) : revenir d'une réunion à l'autre passe donc toujours devant la répétition dans une seule. À égalité, le mot le plus dit en tout passe devant, puis l'ordre des mots. Un mot dit une seule fois est écarté. Dès 8 réunions, un mot dit dans plus des trois quarts d'entre elles l'est aussi, parce qu'il ne trie rien : c'est souvent le nom du projet, qu'aucune liste ne connaît. Au plus 8 mots (choix du 16 décembre) |
+| 31 | Le mot montré | Écrit comme l'utilisateur le lit, jamais replié. Parmi les graphies dites, la plus courte, donc le singulier, que la recherche trouve aussi dans le pluriel. Puis la plus dite, puis celle qui a le moins de capitales |
+| 32 | Le pont | La demande `suggest`, sans champ, à laquelle le cœur répond sur le fil de l'appelant. L'événement `suggestions` porte `words`, le meilleur d'abord, vide si aucun mot ne passe. Les exemples sont dans `core/tests/fixtures/bridge/search.json` |
+| 33 | Compter une fois, puis garder | Le cœur garde les mots du dernier compte avec ce dont il est fait : le jour, et chaque réunion comptée avec l'empreinte de son texte, celle de la décision 2 sans le moteur ni les versions. Calculer cette clé ne déchiffre rien. Si elle n'a pas changé, les mots d'avant sont rendus tels quels. Sinon, tout est recompté. Le seuil avait été fixé avant de mesurer : recompter à chaque demande si le compte restait sous 100 ms sur le Pixel. Il en prend 255 sur le Pixel, et 0,2 ms une fois gardé |
 
 Les échecs :
 
@@ -84,6 +90,12 @@ Les échecs d'une question :
 | Refaire les vecteurs des passages à chaque question, comme l'app Kotlin | C'est le défaut de #180 : une question coûterait un appel par lot de 16 passages |
 | Laisser finir l'appel en cours avant la question | Avec un moteur prêté, l'utilisateur attendrait jusqu'à 60 s. Choix du 15 décembre : l'appel est arrêté, puis refait |
 | Un index des mots, ou les lignes repliées gardées en mémoire | Pas avant la mesure. Elle dit maintenant que la lecture des fichiers suffit à dépasser la cible sur le Pixel : T-159 (#408) |
+| Proposer les mots des exemples, ou les compter avec ceux de l'utilisateur | Il ne les a jamais dits : un mot qui ne lui parle pas ne lui fait rien gagner. Les exemples pèseraient en plus beaucoup dans ses deux ou trois premières réunions. Choix du 16 décembre |
+| Classer les mots par leur compte brut | Les sujets d'il y a trois mois et le nom du projet resteraient en tête. Choix du 16 décembre |
+| Garder les comptes de chaque réunion, pour ne recompter que celle qui change | 15 à 30 Mo pour 300 réunions d'une heure. N'en garder que les premiers mots raterait ceux qui reviennent un peu partout. Si T-159 (#408) garde les lignes en mémoire, le compte pourra les lire |
+| Proposer des expressions de deux mots (« registre RGPD ») | Plus tard, si les mots seuls ne suffisent pas |
+| Proposer les dernières recherches | Elles ne vivent que dans la mémoire de l'app. US-62 (#413) les gardera dans le cœur |
+| Un hacheur plus rapide pour la table des mots | Mesuré : 30 ms de gagnées sur 250, pour du code de plus. Le compte n'est refait qu'après un changement du texte |
 
 ## Conséquences
 
@@ -94,6 +106,9 @@ Les échecs d'une question :
 - **Règle produit 1, pour une question** : en debug, la gateway reçoit la question, puis au plus 4 passages, et rien d'autre des réunions. Les événements `found` et `answer`, leurs lignes et leurs sources n'ont pas de `Debug` hors des tests : aucun texte de réunion ne peut finir dans un journal.
 - Une recherche par mots relit toutes les réunions, sur le fil de l'appelant, et prend jusqu'à 1,2 s sur le Pixel. L'app l'envoie donc d'une file à elle, et seulement quand l'utilisateur lance la recherche (décision 24).
 - Depuis T-60 (#191), l'onglet Recherche du téléphone et la feuille Demander de l'iPhone passent par le cœur. L'ordinateur refuse encore cette demande tant qu'il ne la connaît pas.
+- **Règle produit 1, pour les mots proposés** : ils ne quittent pas l'appareil. `Suggestions` n'a pas de `Debug` hors des tests, donc aucun mot ne peut finir dans un journal.
+- Le premier compte après un lancement, et chaque compte après un changement du texte, relit toutes les réunions sur le fil de l'appelant (décision 33). L'app le demande donc de la file de ses recherches (T-161, #412). Pendant un enregistrement, chaque fenêtre entendue change l'empreinte de la réunion : l'app ne redemande les mots qu'à l'affichage de l'accueil, jamais à chaque changement.
+- Les mots courants sont ceux du français. Ceux de l'anglais viendront avec l'anglais, après le Greenlight.
 
 ## La mesure
 
@@ -107,6 +122,16 @@ Les échecs d'une question :
 | Une question, de la demande à la réponse lue | 50 ms | 97 et 217 ms |
 
 Sur le Pixel, le pire des cinq essais monte jusqu'à 1,2 s : le téléphone fait autre chose en même temps. Sur l'ordinateur, la recherche par mots prenait 275 ms au premier jet. Elle est descendue à 105 ms grâce à trois changements : les lettres ASCII repliées sans les tables d'Unicode, un seul tampon pour toutes les lignes, et la première lettre comparée avant le mot.
+
+`cargo run --release --example suggesting` construit les mêmes 300 réunions, mais chaque ligne y dit aussi deux mots parmi 2 197 mots inventés, pour que la table des mots ait la taille d'un vrai vocabulaire. Le meilleur de cinq essais, le 16 décembre 2026 :
+
+| | Ordinateur | Pixel 10 (Android 17) |
+| --- | --- | --- |
+| Lire les 300 réunions, sans rien compter | 63 ms | 98 ms |
+| Les mots proposés après une ligne retapée : tout est recompté | 257 ms | 255 ms |
+| Les mots proposés, rien n'a changé | 0,1 ms | 0,2 ms |
+
+Sur le Pixel, le pire des cinq essais monte à 280 ms. Sur l'ordinateur, le compte coûte trois fois la lecture. Découper le texte en mots, juger chaque mot (repliement, élision, mots courants) et tenir la table des mots en prennent chacun environ un tiers.
 
 ## Ce qui reste ouvert
 

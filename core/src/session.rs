@@ -16,7 +16,7 @@ use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
 use crate::pipeline::guard::Cause;
 use crate::recorder::{Command, Recorder, State};
-use crate::search::{Answer, Answering, Found, Kind, Question, SearchId, Searched};
+use crate::search::{Answer, Answering, Found, Kind, Question, SearchId, Searched, Suggestions};
 use crate::secret::Key;
 use crate::secret::code::{Code, Cost};
 use crate::secret::noise::PublicKey;
@@ -53,6 +53,8 @@ pub enum Request {
     Search(SearchId, Searched),
     // The search shown is left: nothing more is told of its question.
     StopSearch,
+    // The words to offer above the search field, told as an event: the user's own, those that come back the most.
+    Suggest,
 }
 
 // The settings, the board and how the app last ended, read apart from the commands and the changes:
@@ -71,6 +73,7 @@ enum Asked {
     SyncByHand { key: PublicKey, on: bool },
     Search { search: SearchId, text: Searched },
     StopSearch,
+    Suggest,
 }
 
 impl Request {
@@ -91,6 +94,7 @@ impl Request {
                 Asked::SyncByHand { key, on } => Request::SyncByHand(key, on),
                 Asked::Search { search, text } => Request::Search(search, text),
                 Asked::StopSearch => Request::StopSearch,
+                Asked::Suggest => Request::Suggest,
             })
         };
         command.or_else(|_| change()).or_else(|_| asked()).ok()
@@ -111,6 +115,8 @@ pub enum Event<'a> {
     Found(&'a Found),
     // Where a question is, at each step.
     Answer(&'a Answer),
+    // The words to offer, told to the one who asked.
+    Suggestions(&'a Suggestions),
     // Already tagged with its own kind.
     #[serde(untagged)]
     Library(&'a library::Event),
@@ -306,6 +312,8 @@ impl Session {
             }
             Request::Search(search, text) => self.search(search, text.text()),
             Request::StopSearch => self.pipeline.stop_search(),
+            // Read from every meeting on the caller's thread, as a search of words is.
+            Request::Suggest => self.listener.on_event(&Event::Suggestions(&self.library.suggest())),
             // Read from the meetings as they are, told once they are let go: it changes nothing and wakes nothing.
             // Without the meetings in the trash, as the computer shows them: their actions remind no one.
             Request::Board(ask) => {
@@ -1437,7 +1445,12 @@ mod tests {
         let question = "Où en est le budget ?";
         assert_eq!(
             requests,
-            [Some(searched("s-1", "budget")), Some(searched("s-2", question)), Some(Request::StopSearch)]
+            [
+                Some(searched("s-1", "budget")),
+                Some(searched("s-2", question)),
+                Some(Request::StopSearch),
+                Some(Request::Suggest)
+            ]
         );
 
         let folder = tempfile::tempdir().unwrap();
@@ -1498,6 +1511,82 @@ mod tests {
             found["meetings"].as_array().unwrap().iter().map(|found| &found["meeting"]).collect();
         assert_eq!(meetings, ["recorded-3", "recorded-2", "recorded-1", "sample-1"]);
         assert_eq!(found["count"], 4);
+    }
+
+    #[test]
+    fn the_words_offered_are_the_users_own_as_the_apps_read_them() {
+        let fixture: Value = serde_json::from_str(SEARCH).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let said = vec![
+            line(0, Some("1"), "Le budget de la démo."),
+            line(4_000, Some("2"), "Le budget du registre RGPD."),
+            line(8_000, Some("1"), "Le RGPD et le budget."),
+            line(12_000, None, "La démo, le RGPD et le budget."),
+        ];
+        let trashed = vec![line(0, None, "La maquette, la maquette, la maquette.")];
+        kept(&folder, &[saying("recorded-1", 9, said), saying("recorded-2", 10, trashed)]);
+        let (app, session) = opened(&folder);
+        let sample = vec![line(0, None, "Le contrat, le contrat, le contrat.")];
+        session.apply(Request::Meetings(Change::Lend { meetings: vec![saying("sample-1", 11, sample.clone())] }));
+        ask(&session, r#"{"type":"organise","change":{"type":"trash","meetings":["recorded-2"]}}"#);
+        ask(&session, &fixture["requests"][3].to_string());
+        assert_eq!(app.told().last(), Some(&fixture["suggestions"]), "neither the sample nor the trash");
+
+        // The samples alone: the user said nothing yet.
+        let empty = tempfile::tempdir().unwrap();
+        let (app, session) = opened(&empty);
+        session.apply(Request::Meetings(Change::Lend { meetings: vec![saying("sample-1", 11, sample)] }));
+        session.apply(Request::Suggest);
+        assert_eq!(app.told().last(), Some(&fixture["noSuggestions"]));
+    }
+
+    #[test]
+    fn each_word_offered_finds_the_lines_it_came_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let said = vec![
+            line(0, None, "Les tests de l'appli passent par l'e-mail."),
+            line(4_000, None, "Un test de l'Appli, puis un e-mail aux clients."),
+            line(8_000, None, "Le client du CHU attend l'e-mail du CHU."),
+        ];
+        kept(&folder, &[saying("recorded-1", 9, said)]);
+        let (app, session) = opened(&folder);
+        session.apply(Request::Suggest);
+        let offered = app.told().last().unwrap()["words"].clone();
+        assert_eq!(offered, serde_json::json!(["mail", "appli", "CHU", "client", "test"]));
+        for word in offered.as_array().unwrap() {
+            session.apply(searched("s-1", word.as_str().unwrap()));
+            let found = app.told().last().unwrap().clone();
+            assert!(found["count"].as_u64().unwrap() >= 1, "{word} finds nothing");
+        }
+    }
+
+    #[test]
+    fn the_words_offered_follow_every_change_of_the_lines_and_nothing_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let said = vec![line(0, None, "Le budget, le budget."), line(4_000, None, "Le devis, le devis, le devis.")];
+        kept(&folder, &[saying("recorded-1", 9, said)]);
+        let (app, session) = opened(&folder);
+        let offered = |request: &str| {
+            ask(&session, request);
+            session.apply(Request::Suggest);
+            app.told().last().unwrap()["words"].clone()
+        };
+        let edit = |edit: Value| serde_json::json!({"type": "edit", "meeting": "recorded-1", "edit": edit}).to_string();
+        let organise = |change: &str| {
+            serde_json::json!({"type": "organise", "change": {"type": change, "meetings": ["recorded-1"]}}).to_string()
+        };
+        assert_eq!(offered(r#"{"type":"board","today":"2026-12-16"}"#), serde_json::json!(["devis", "budget"]));
+        assert_eq!(
+            offered(&edit(serde_json::json!({"type": "rename", "title": "Point devis"}))),
+            serde_json::json!(["devis", "budget"])
+        );
+        assert_eq!(
+            offered(&edit(serde_json::json!({"type": "retypeLine", "atMs": 4_000, "text": "Rien."}))),
+            serde_json::json!(["budget"])
+        );
+        assert_eq!(offered(&organise("trash")), serde_json::json!([]));
+        assert_eq!(offered(&organise("restore")), serde_json::json!(["budget"]));
+        assert_eq!(offered(r#"{"type":"delete","meetings":["recorded-1"]}"#), serde_json::json!([]));
     }
 
     #[test]

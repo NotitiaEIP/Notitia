@@ -2,7 +2,8 @@
   "requests": [
     {"type":"search","search":"s-1","text":"budget"},
     {"type":"search","search":"s-2","text":"Où en est le budget ?"},
-    {"type":"stopSearch"}
+    {"type":"stopSearch"},
+    {"type":"suggest"}
   ],
   "found": {"type":"found","search":"s-1","words":"budget","count":3,"meetings":[
     {"meeting":"recorded-1","count":2,"lines":[
@@ -14,6 +15,8 @@
     ]}
   ]},
   "nothingFound": {"type":"found","search":"s-3","words":"zèbre","count":0,"meetings":[]},
+  "suggestions": {"type":"suggestions","words":["budget","RGPD","démo"]},
+  "noSuggestions": {"type":"suggestions","words":[]},
   "answers": [
     {"type":"answer","search":"s-4","question":"Où en est le budget ?","state":"unavailable"},
     {"type":"answer","search":"s-2","question":"Où en est le budget ?","state":"looking"},

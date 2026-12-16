@@ -317,11 +317,11 @@ class BridgeContractTest {
     }
 
     // A search is asked, and what the core found or answered followed, in the text the core reads and writes: the words
-    // found come cut where they are, and each step of a question whole.
+    // found come cut where they are, each step of a question whole, and the words offered best first.
     @Test
     fun theSearchIsAskedAndFollowedAsTheCoreReadsAndWritesIt() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("search.json").readText()).jsonObject
-        val requests = listOf(SearchAsk("s-1", "budget"), SearchAsk("s-2", "Où en est le budget ?"), StopSearch)
+        val requests = listOf(SearchAsk("s-1", "budget"), SearchAsk("s-2", "Où en est le budget ?"), StopSearch, Suggest)
         assertEquals(fixture.getValue("requests"), CoreJson.encodeToJsonElement(ListSerializer(CoreRequest.serializer()), requests))
 
         val found = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("found")) as CoreEvent.Found
@@ -332,6 +332,8 @@ class BridgeContractTest {
         assertEquals(FoundLine(Duration.ZERO, "1", listOf(LinePart("On garde le "), LinePart("budget", hit = true), LinePart(" pour le domaine."))), line)
         assertEquals(null, sample.lines.single().speaker)
         assertEquals(SearchReply.Found(0, emptyList()), (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("nothingFound")) as CoreEvent.Found).toReply())
+        assertEquals(CoreEvent.Suggestions(listOf("budget", "RGPD", "démo")), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("suggestions")))
+        assertEquals(CoreEvent.Suggestions(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("noSuggestions")))
 
         val zero = Passage("recorded-1", 4.seconds, "2", "Le budget reste à zéro.")
         val answered = Answer(listOf(AnswerPart("Le budget reste à zéro", source = 0), AnswerPart(".")), listOf(zero), listOf("Et la démo ?"))

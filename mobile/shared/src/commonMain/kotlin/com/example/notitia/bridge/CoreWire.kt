@@ -125,6 +125,11 @@ internal data class SearchAsk(val search: String, val text: String) : CoreReques
 @SerialName("stopSearch")
 internal data object StopSearch : CoreRequest
 
+// The words to offer above the search field: the user's own, those that come back the most (docs/adr/0023-recherche.md).
+@Serializable
+@SerialName("suggest")
+internal data object Suggest : CoreRequest
+
 @Serializable
 internal sealed interface Change : CoreRequest {
     @Serializable
@@ -271,6 +276,11 @@ internal sealed interface CoreEvent {
     data class Found(val search: String, val count: Int, val meetings: List<FoundMeeting>) : CoreEvent {
         fun toReply() = SearchReply.Found(count, meetings)
     }
+
+    // The words the user says most, the best first, at most eight: none until the user has meetings of their own.
+    @Serializable
+    @SerialName("suggestions")
+    data class Suggestions(val words: List<String>) : CoreEvent
 
     // A question, told at each step, each time whole. state is read as a text: a step this app does not know is one it
     // cannot show, so it shows as failed rather than leave the screen waiting.
