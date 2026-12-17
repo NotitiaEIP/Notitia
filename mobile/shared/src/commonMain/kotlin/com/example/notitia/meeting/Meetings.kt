@@ -26,6 +26,9 @@ interface Meetings {
     // The values of meetings this device and another both wrote, one version kept, until the user has read them.
     val conflicts: StateFlow<UnreadConflicts>
 
+    // Who is who, as the core colours people for every app. null until it is there.
+    val people: StateFlow<People?>
+
     // The day of the screens: the board follows it, and each change of the actions.
     fun showBoard(today: LocalDate)
 
@@ -56,11 +59,13 @@ interface Meetings {
     fun dismissConflicts(meeting: String, shown: List<MeetingConflict>)
 }
 
-// For previews, which have no core: the meetings, the board and the conflicts they are given, which nothing changes.
+// For previews, which have no core: the meetings, the board, the conflicts and the people they are given, which nothing
+// changes.
 class PreviewMeetings(
     shown: List<Meeting>,
     placed: ActionBoard? = null,
     unread: UnreadConflicts = UnreadConflicts.None,
+    known: People = People.None,
 ) : Meetings {
     override val meetings: StateFlow<List<Meeting>?> = MutableStateFlow(shown)
     override val unsaved: StateFlow<Set<String>> = MutableStateFlow(emptySet())
@@ -68,6 +73,7 @@ class PreviewMeetings(
     override val board: StateFlow<ActionBoard?> = MutableStateFlow(placed)
     override val lingering: StateFlow<Set<ActionId>> = MutableStateFlow(emptySet())
     override val conflicts: StateFlow<UnreadConflicts> = MutableStateFlow(unread)
+    override val people: StateFlow<People?> = MutableStateFlow(known)
 
     override fun showBoard(today: LocalDate) = Unit
 

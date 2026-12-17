@@ -3,6 +3,8 @@ package com.example.notitia.bridge
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.UnreadConflicts
 import com.example.notitia.meeting.meeting
@@ -41,6 +43,21 @@ class CoreMeetingsTest {
         kept.rename("sample-1", "Point produit")
         assertEquals(emptyList(), kept.meetings.value)
         assertTrue(core.applied.isEmpty())
+    }
+
+    // As the core tells it, and none for good when it could not open or told one this app cannot read: the screens,
+    // which wait for it, open all the same.
+    @Test
+    fun whoIsWhoIsTheCoresAndNoneWhenItCannotBeHad() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(People.None, kept.people.value)
+        val told = People(mapOf("Zoé" to 0), mapOf("recorded-1" to listOf(Named("Zoé", 0))))
+        core.tell(CoreEvent.People(told.colours, told.meetings))
+        assertEquals(told, kept.people.value)
+        assertEquals(People.None, meetings(FakeCore(opens = false)).people.value)
+        val unreadable = FakeCore(meeting("recorded-1"), people = "{\"type\":\"people\",\"colours\":7}")
+        assertEquals(People.None, meetings(unreadable).people.value)
     }
 
     @Test

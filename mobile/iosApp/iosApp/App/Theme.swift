@@ -22,15 +22,30 @@ extension Locale {
     static let app = Locale(identifier: "fr_FR")
 }
 
-// One color per person, in the transcript only: the one exception to the violet.
+// One color per person, in the transcript only: the one exception to the violet. The nine of DESIGN.md, dark then
+// light, in the place the core gives each person (docs/adr/0024-personnes.md), as on Android and the computer.
 enum SpeakerPalette {
-    static let colors: [Color] = [.blue, .teal, .orange, .pink, .indigo, .brown]
+    private static let pairs: [(dark: UInt32, light: UInt32)] = [
+        (0x5AA9FF, 0x1E6CCC), (0x2CC7B5, 0x0E7C70), (0xF5B83D, 0x966100),
+        (0xFF7AB6, 0xC2266F), (0x9BD84A, 0x4D7A12), (0xFF8A4C, 0xB4501A),
+        (0x8C8FFE, 0x635CE4), (0x04C5F8, 0x047898), (0xF9EA02, 0x78710D),
+    ]
 
-    // « Locuteur 3 » always takes the same color, even renamed.
-    static func color(for speaker: String) -> Color {
-        let digits = speaker.reversed().prefix { $0.isNumber }.reversed()
-        let index = Int(String(digits)).map { $0 - 1 }
-            ?? abs(speaker.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
-        return colors[((index % colors.count) + colors.count) % colors.count]
+    static let colors: [Color] = pairs.map { pair in
+        Color(uiColor: UIColor { traits in rgb(traits.userInterfaceStyle == .dark ? pair.dark : pair.light) })
+    }
+
+    // place is -1 for a name the core has not told: the line then takes the secondary color.
+    static func color(for place: Int32) -> Color {
+        place >= 0 ? colors[Int(place) % colors.count] : .secondary
+    }
+
+    private static func rgb(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
     }
 }

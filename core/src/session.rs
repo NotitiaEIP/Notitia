@@ -696,8 +696,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["listed", "settings", "devices", "conflicts", "organisation", "engines"]);
-        assert_eq!(app.told()[5], fixture["events"][0]);
+        assert_eq!(kinds, ["people", "listed", "settings", "devices", "conflicts", "organisation", "engines"]);
+        assert_eq!(app.told()[6], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();
@@ -1317,19 +1317,6 @@ mod tests {
         {
             ask(&session, &request.to_string());
             assert_eq!(app.told().last(), Some(event), "{request}");
-        }
-    }
-
-    // What the Kotlin of the phones still writes beside the core, until the core gives a key with each name.
-    #[test]
-    fn the_keys_of_the_example_are_the_keys_the_core_makes() {
-        let fixture: Value = serde_json::from_str(BOARD).unwrap();
-        for pair in fixture["keys"].as_array().unwrap() {
-            assert_eq!(
-                crate::actions::person_key(pair["name"].as_str().unwrap()),
-                pair["key"].as_str().unwrap(),
-                "{pair}"
-            );
         }
     }
 

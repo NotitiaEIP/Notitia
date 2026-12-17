@@ -98,7 +98,6 @@ import com.example.notitia.ui.components.rememberNotificationAccess
 import com.example.notitia.ui.meetings.MeetingListItem
 import com.example.notitia.ui.meetings.clockTime
 import com.example.notitia.ui.meetings.meetingWhenLabel
-import com.example.notitia.ui.meetings.sampleMinutes
 import com.example.notitia.ui.meetings.shortDateLabel
 import com.example.notitia.ui.minutes.sampleLists
 import com.example.notitia.ui.theme.MotionStyle
@@ -768,7 +767,7 @@ private fun ActionSheetPreview(index: Int) = NotitiaTheme {
     Box(Modifier.background(NotitiaTheme.colors.surfaceRaised)) {
         ActionSheetContent(
             tracked = tracked,
-            owners = ownerChoices(sampleMinutes(now).first()),
+            owners = NotitiaTheme.people.named("sample-1"),
             today = lists.today,
             onSetOwner = {},
             onSetDue = {},

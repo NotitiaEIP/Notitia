@@ -29,10 +29,6 @@ fun trackedActions(minutes: List<Minutes>): List<TrackedAction> = minutes.flatMa
     }
 }
 
-// The first names the sheet offers for an action: the meeting's speakers, then the owners of its actions. Never a
-// name from another meeting (product rule 4).
-fun ownerChoices(minutes: Minutes): List<String> = (minutes.speakers + minutes.actions.mapNotNull { it.owner }).distinct()
-
 // What the Actions tab shows: the board of the core, each place with the action it names. today is the board's, so
 // every date on the screen counts from the day its places were made for.
 data class ActionLists(

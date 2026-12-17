@@ -41,11 +41,6 @@ class TrackedActionTest {
         assertEquals(listOf(meeting, meeting), tracked.map { it.meeting })
     }
 
-    @Test
-    fun theOwnersOfferedAreTheSpeakersThenTheOtherOwnersOfTheMeeting() {
-        assertEquals(listOf("Lucas", "Nathan", "Adam"), ownerChoices(minutes))
-    }
-
     private val today = LocalDate(2026, 10, 26)
 
     private fun board(

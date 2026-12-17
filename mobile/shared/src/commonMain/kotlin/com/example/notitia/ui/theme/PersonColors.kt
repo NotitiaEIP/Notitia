@@ -1,40 +1,26 @@
 package com.example.notitia.ui.theme
 
-import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MinutesState
-import com.example.notitia.ui.actions.personKey
+import com.example.notitia.meeting.People
 
-// As many as the speaker palette of each theme holds.
+// As many as the speaker palette of each theme holds: PERSON_COLOURS in the core, which gives each person a place.
 const val PERSON_COLORS = 9
 
-// The colour of each person, given in the order their first name first appears in the meetings, oldest first: the
-// first nine people have nine different colours, the same in every meeting and every tab. Names, never voices
-// (product rule 4), and nothing is stored: the colours are worked out again from the meetings.
-class PersonColors(private val slots: Map<String, Int> = emptyMap()) {
+// The place of each person in the speaker palette, as the core gives it (docs/adr/0024-personnes.md): the same in every
+// meeting, tab and app. A name the core has not told, one typed and not saved yet say, has none: it shows in the
+// neutral colour of the actions nobody owns.
+class PersonColors(private val people: People = People.None, private val here: Map<String, Int> = emptyMap()) {
 
-    // A name no meeting holds yet, as in previews, still gets a colour of its own.
-    fun of(name: String): Int = slots[personKey(name)] ?: personKey(name).hashCode().mod(PERSON_COLORS)
+    fun of(name: String): Int? = here[name] ?: people.colours[name]
 
-    // Inside one meeting, in the order people first spoke: each keeps their colour unless someone before took it,
-    // then takes the next free one, in this meeting only, so no two people of a meeting share a colour.
-    fun inMeeting(names: List<String>): PersonColors {
-        val taken = mutableSetOf<Int>()
-        val inMeeting = names.distinctBy(::personKey).associate { name ->
-            var slot = of(name)
-            while (slot in taken && taken.size < PERSON_COLORS) slot = (slot + 1) % PERSON_COLORS
-            taken += slot
-            personKey(name) to slot
+    // Inside one meeting: no two of its people share a colour while there are colours left, whatever the spelling.
+    fun inMeeting(meeting: String): PersonColors {
+        val here = people.meetings[meeting].orEmpty().flatMap { person ->
+            (person.otherSpellings + person.name).map { name -> name to person.colour }
         }
-        return PersonColors(slots + inMeeting)
+        return PersonColors(people, here.toMap())
     }
-}
 
-// Speakers in the order they spoke, then the owners the minutes name.
-fun personColors(meetings: List<Meeting>): PersonColors {
-    val slots = mutableMapOf<String, Int>()
-    meetings.sortedBy { it.startedAt }.forEach { meeting ->
-        val owners = (meeting.minutes as? MinutesState.Written)?.minutes?.actions?.mapNotNull { it.owner }.orEmpty()
-        (meeting.speakers + owners).forEach { name -> slots.getOrPut(personKey(name)) { slots.size % PERSON_COLORS } }
-    }
-    return PersonColors(slots)
+    // The first names of a meeting, each person once: speakers in the order they spoke, then the other owners. Those
+    // offered as the owner of one of its actions.
+    fun named(meeting: String): List<String> = people.meetings[meeting].orEmpty().map { it.name }
 }

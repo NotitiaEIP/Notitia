@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.ReceivedFile
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.reminder.ReminderTap
@@ -39,7 +40,6 @@ import com.example.notitia.ui.actions.ActionsView
 import com.example.notitia.ui.actions.RecedesUnderSheet
 import com.example.notitia.ui.actions.SheetReveal
 import com.example.notitia.ui.actions.lists
-import com.example.notitia.ui.actions.ownerChoices
 import com.example.notitia.ui.components.CenteredContent
 import com.example.notitia.ui.components.NotitiaTabBar
 import com.example.notitia.ui.components.offerUndo
@@ -69,7 +69,7 @@ import com.example.notitia.ui.theme.SelectionStyle
 import com.example.notitia.ui.theme.SystemBarsFollow
 import com.example.notitia.ui.theme.ThemeChoice
 import com.example.notitia.ui.theme.isDark
-import com.example.notitia.ui.theme.personColors
+import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.theme.reducedMotion
 import com.example.notitia.ui.theme.selectionStyle
 import kotlinx.coroutines.launch
@@ -107,6 +107,7 @@ fun App(
     val board by meetingsModel.board.collectAsStateWithLifecycle()
     val lingering by meetingsModel.lingering.collectAsStateWithLifecycle()
     val conflicts by meetingsModel.conflicts.collectAsStateWithLifecycle()
+    val people by meetingsModel.people.collectAsStateWithLifecycle()
     // The board of the actions follows the day, wherever the screens are: the list of meetings reads what is late in it.
     val today = rememberToday()
     LaunchedEffect(today) { meetingsModel.showBoard(today) }
@@ -118,12 +119,14 @@ fun App(
     // The meeting being recorded is the mini bar's from its first sound: it joins the list once stopped, and its
     // changes while it records leave the list as it is.
     val listed by remember { derivedStateOf { kept.value?.filterNot { it.id == recordingId } } }
-    val people = remember(listed) { personColors(listed.orEmpty()) }
-    NotitiaTheme(darkTheme = darkTheme, people = people) {
+    val colours = remember(people) { PersonColors(people ?: People.None) }
+    NotitiaTheme(darkTheme = darkTheme, people = colours) {
         var tab by rememberSaveable { mutableStateOf(Tab.Meetings) }
         val stored = listed ?: return@NotitiaTheme
-        // Held as the list is: it opens with what is late, never a badge that comes after.
+        // Held as the list is: it opens with what is late, never a badge that comes after, and with each face in its
+        // colour, never a grey one that turns.
         val placed = board ?: return@NotitiaTheme
+        people ?: return@NotitiaTheme
         LaunchedEffect(Unit) { onLoaded() }
 
         @Composable
@@ -293,11 +296,6 @@ fun App(
                                         onViewChange = { actionsView = it },
                                         openedAction = lists.all.firstOrNull { it.id.key == openedActionKey }?.id,
                                         sheetReveal = actionSheet,
-                                        ownerChoices = { meetingId ->
-                                            minutes.firstOrNull { it.meeting.id == meetingId }
-                                                ?.let(::ownerChoices)
-                                                .orEmpty()
-                                        },
                                         onTick = meetingsModel::tick,
                                         onLetGo = meetingsModel::letGo,
                                         onSetDone = meetingsModel::setDone,

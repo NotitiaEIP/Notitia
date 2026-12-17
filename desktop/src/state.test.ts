@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owedMinutes, reduce, speechStatus, unfinished } from "./state";
-import type { ConnectionEnd, CoreEvent, Engines, Meeting, Refusal } from "./wire";
+import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owedMinutes, placeOf, reduce, speechStatus, unfinished } from "./state";
+import type { ConnectionEnd, CoreEvent, Engines, Meeting, People, Refusal } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
   return {
@@ -233,5 +233,26 @@ describe("the panel of a QR", () => {
   it("is idle before a QR is asked, and says why one could not be made", () => {
     expect(linkStep(initial, undefined, 0)).toEqual({ kind: "idle" });
     expect(linkStep(initial, undefined, 0, "offline")).toEqual({ kind: "failed", code: "offline" });
+  });
+});
+
+describe("the colour of a name", () => {
+  // Past nine people, Zoé shares Clément's place: in m2, where both are, Clément takes the next one free.
+  const people: People = {
+    colours: { Clément: 0, Clement: 0, Lucas: 1, Zoé: 0 },
+    meetings: {
+      m1: [{ name: "Clément", colour: 0 }, { name: "Lucas", colour: 1 }],
+      m2: [{ name: "Zoé", colour: 0 }, { name: "Clément", colour: 1, otherSpellings: ["Clement"] }, { name: "Lucas", colour: 2 }],
+    },
+  };
+
+  it("is the one of its person in its meeting, whatever its spelling there", () => {
+    expect(["Zoé", "Clément", "Clement", "Lucas"].map((name) => placeOf(people, "m2", name))).toEqual([0, 1, 1, 2]);
+  });
+
+  it("is the one of its person outside it, and none for a name the core has not told", () => {
+    expect(placeOf(people, "m1", "Zoé")).toBe(0);
+    expect(placeOf(people, "m9", "Clément")).toBe(0);
+    expect(placeOf(people, "m1", "Sophie")).toBeUndefined();
   });
 });

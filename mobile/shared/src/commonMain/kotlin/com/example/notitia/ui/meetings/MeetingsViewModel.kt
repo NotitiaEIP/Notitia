@@ -8,6 +8,7 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.Recording
 import com.example.notitia.meeting.UnreadConflicts
@@ -31,6 +32,7 @@ class MeetingsViewModel(
     val board: StateFlow<ActionBoard?> = kept.board
     val lingering: StateFlow<Set<ActionId>> = kept.lingering
     val conflicts: StateFlow<UnreadConflicts> = kept.conflicts
+    val people: StateFlow<People?> = kept.people
 
     // Seen as the meetings change, from the first list on, whichever screen shows them.
     val pace: StateFlow<TranscriptionPace> = kept.meetings

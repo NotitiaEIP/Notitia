@@ -26,7 +26,12 @@ private val active = setOf(Phase.Recording, Phase.Paused, Phase.Interrupted)
 // far as these tests ask, and tells each change as the core does, before it returns. The rules themselves are tested
 // in Rust, where they live. Like the core, it must never be called by its own listener, where the real one would
 // wait for itself: here the test fails.
-internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean = true) : NotitiaCore {
+// people is the table told at open: none unless a test gives one, the core's rule being tested in Rust.
+internal open class FakeCore(
+    vararg stored: Meeting,
+    private val opens: Boolean = true,
+    private val people: String = CoreJson.encodeToString(CoreEvent.serializer(), CoreEvent.People(emptyMap(), emptyMap())),
+) : NotitiaCore {
     // What the screens asked. The session's own tidy-ups are counted apart.
     val applied = mutableListOf<CoreRequest>()
     val tidyUps = mutableListOf<Change.Tidy>()
@@ -53,6 +58,7 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
         if (!opens) return CoreFailure.Unreadable
         this.key = key?.copyOf()
         this.listener = listener
+        tell(people)
         tell(CoreEvent.Listed(listed()))
         tell(CoreEvent.Settings(keepAudio))
         tellEngines(emptyList())

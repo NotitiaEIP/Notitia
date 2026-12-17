@@ -92,8 +92,7 @@ enum class ActionsView(val label: StringResource) {
 // that. Ticking several in a row keeps them all in place until the last moment ends, so no card moves under the
 // finger. A swiped one is already off the screen: it is only set done. onCompleted gets the actions that just left the
 // list, whichever way, so they can be taken back. openedAction is the action whose sheet is up, and sheetReveal how
-// much of it shows. ownerChoices gives the first names of a meeting. view is kept by the caller, so it survives a
-// change of tab.
+// much of it shows. view is kept by the caller, so it survives a change of tab.
 @Composable
 fun ActionsScreen(
     lists: ActionLists,
@@ -102,7 +101,6 @@ fun ActionsScreen(
     onViewChange: (ActionsView) -> Unit,
     openedAction: ActionId?,
     sheetReveal: SheetReveal,
-    ownerChoices: (meetingId: String) -> List<String>,
     onTick: (ActionId, Boolean) -> Unit,
     onLetGo: (Set<ActionId>) -> Unit,
     onSetDone: (ActionId, Boolean) -> Unit,
@@ -169,13 +167,12 @@ fun ActionsScreen(
         modifier = modifier,
     )
     actions.firstOrNull { it.id == openedAction }?.let { tracked ->
-        val owners = ownerChoices(tracked.meeting.id)
         ActionSheet(
             tracked = tracked,
-            owners = owners,
+            owners = NotitiaTheme.people.named(tracked.meeting.id),
             today = today,
             reveal = sheetReveal,
-            onSetOwner = { name -> onSetOwner(tracked.id, name?.let { knownSpelling(it, owners) }) },
+            onSetOwner = { name -> onSetOwner(tracked.id, name) },
             onSetDue = { onSetDue(tracked.id, it) },
             onSetReminder = { onSetReminder(tracked.id, it) },
             onToggleDone = { toggle(tracked) },

@@ -3,11 +3,13 @@ package com.example.notitia.phone
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.notitia
 import com.example.notitia.ui.components.today
 import com.example.notitia.ui.search.SearchReply
 import com.example.notitia.ui.search.ends
+import com.example.notitia.ui.theme.PersonColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.combine
@@ -58,10 +60,12 @@ class Phone(core: NotitiaCore) {
                 .collect { onChange(it) }
         })
 
-    // Read when the Transcription tab opens: the list of meetings comes without its lines. null when unreadable.
+    // Read when the Transcription tab opens: the list of meetings comes without its lines. null when unreadable. Each
+    // speaker in their colour in the meeting, as the core gave it then.
     fun loadTranscript(id: String, onLoaded: (List<LineRow>?) -> Unit) {
         scope.launch {
-            onLoaded(notitia.meetings.transcript(id)?.map { LineRow(it.at.inWholeMilliseconds, it.speaker, it.text) })
+            val people = PersonColors(notitia.meetings.people.value ?: People.None).inMeeting(id)
+            onLoaded(notitia.meetings.transcript(id)?.map { lineRow(it, people) })
         }
     }
 

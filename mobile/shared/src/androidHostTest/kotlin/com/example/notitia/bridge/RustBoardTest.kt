@@ -8,6 +8,7 @@ import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Placed
 import com.example.notitia.ui.meetings.sampleMeetings
 import com.example.notitia.ui.minutes.sampleBoard
+import com.example.notitia.ui.minutes.samplePeople
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -59,6 +60,16 @@ class RustBoardTest {
             val board = kept.next { true }
             assertEquals(expected.copy(meetings = emptyList()), board.copy(meetings = emptyList()), "$at")
             assertEquals(sampleMeetings(now, paris).map { it.id }.toSet(), board.meetings.map { it.id }.toSet())
+        }
+    }
+
+    // Coloured by the core as the previews colour them, whatever the time of day.
+    @Test
+    fun theCoreColoursTheSamplesAsThePreviewsShowThem() = runBlocking {
+        listOf(LocalDateTime(2026, 10, 26, 0, 5), LocalDateTime(2026, 10, 26, 23, 55)).forEachIndexed { index, at ->
+            val kept = opened(at.toInstant(paris), place = "people-$index")
+            withTimeout(10.seconds) { kept.meetings.filterNotNull().first() }
+            assertEquals(samplePeople, kept.people.value, "$at")
         }
     }
 

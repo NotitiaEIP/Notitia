@@ -47,10 +47,11 @@ class NudgeTest {
         date = { "${it.day}/${it.month.ordinal + 1}" },
     )
 
-    // As the core gives someone: their open actions in its order, the ones just ticked still among them.
+    // As the core gives someone: their open actions in its order, the ones just ticked still among them. The key is
+    // the core's, which a nudge never reads.
     private fun person(vararg open: TrackedAction): PersonActions {
         val name = open.first().action.owner
-        return PersonActions(name?.let(::personKey), name, open.toList(), late = 0, done = 0, total = open.size)
+        return PersonActions(name?.lowercase(), name, open.toList(), late = 0, done = 0, total = open.size)
     }
 
     @Test

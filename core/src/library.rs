@@ -23,6 +23,7 @@ use crate::audio::{self, AudioError};
 use crate::meeting::{
     self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
+use crate::people::{People, Roster};
 use crate::search::Suggestions;
 use crate::secret::Key;
 use organisation::Kept;
@@ -65,6 +66,10 @@ pub enum Event {
     Conflicts { device: String, conflicts: Vec<Unread> },
     // How the user files the meetings: at launch, and at each change, made here or received.
     Organisation(Filing),
+    // Who is who, as the apps colour people: before the meetings at launch, then before any change of the meetings that
+    // moves a name or a colour, and after a removal, so that no app shows a name without its colour
+    // (docs/adr/0024-personnes.md).
+    People(People),
 }
 
 // A device the user linked to this one: its key says which to call, which is all a connection needs.
@@ -178,6 +183,8 @@ pub struct Library {
     notes: Mutex<Notes>,
     // How the user files the meetings, shared by the devices that are linked: taken after `behind`, never with another.
     organisation: Mutex<Kept>,
+    // Who is who, as the apps last heard it: taken after `behind`, never with another.
+    people: Mutex<Roster>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
@@ -260,7 +267,12 @@ impl Library {
             behind.extend(clear);
         }
         behind.extend(unfinished);
-        listener.on_event(&Event::Listed { meetings: meetings.list() });
+        let listed = meetings.list();
+        let mut people = Roster::default();
+        if let Some(table) = people.listed(&listed) {
+            listener.on_event(&Event::People(table));
+        }
+        listener.on_event(&Event::Listed { meetings: listed });
         listener.on_event(&Event::Settings { keep_audio: settings.keep_audio });
         // After the list: the first screen does not wait for a cache, nor for the meetings that lasted, to reach the
         // disk.
@@ -280,6 +292,7 @@ impl Library {
             devices: Mutex::new(known),
             notes: Mutex::new(notes),
             organisation: Mutex::new(organisation),
+            people: Mutex::new(people),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
             suggested: Mutex::new(None),
@@ -328,7 +341,13 @@ impl Library {
         // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
         behind.extend(told.files);
         if let Some(event) = told.event {
-            self.listener.on_event(&event);
+            let people = self.people_after(&event).map(Event::People);
+            // A name comes with its colour, and a meeting goes before the colours of its people.
+            let order = match &event {
+                Event::Removed { .. } => [Some(&event), people.as_ref()],
+                _ => [people.as_ref(), Some(&event)],
+            };
+            order.into_iter().flatten().for_each(|told| self.listener.on_event(told));
             if let Event::Removed { meetings } = &event {
                 self.forget_conflicts(meetings);
                 self.forget_filed(meetings);
@@ -336,6 +355,22 @@ impl Library {
         }
         self.catch_up(&mut behind, &were_behind);
         made
+    }
+
+    // Who is who once the meetings told by `event` have changed, when it is not what the apps last heard.
+    fn people_after(&self, event: &Event) -> Option<People> {
+        let mut people = lock(&self.people);
+        match event {
+            Event::Listed { meetings } => people.listed(meetings),
+            Event::Changed { meeting, .. } => people.changed(meeting),
+            Event::Removed { meetings } => people.removed(meetings),
+            Event::Unsaved { .. }
+            | Event::Settings { .. }
+            | Event::Devices { .. }
+            | Event::Conflicts { .. }
+            | Event::Organisation(_)
+            | Event::People(_) => None,
+        }
     }
 
     // Heard lines are added to those of the file, never to a copy the pipeline read before: a line corrected meanwhile
@@ -840,9 +875,9 @@ mod tests {
     const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
-    // What a launch tells: the list, the choices of the user, the devices linked, the conflicts noted, then how the
-    // meetings are filed.
-    const AT_LAUNCH: usize = 5;
+    // What a launch tells: who is who, the list, the choices of the user, the devices linked, the conflicts noted, then
+    // how the meetings are filed.
+    const AT_LAUNCH: usize = 6;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -876,7 +911,7 @@ mod tests {
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
                 Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
-                Event::Devices { .. } | Event::Conflicts { .. } | Event::Organisation(_) => {}
+                Event::Devices { .. } | Event::Conflicts { .. } | Event::Organisation(_) | Event::People(_) => {}
             }
         }
     }
@@ -1096,6 +1131,43 @@ mod tests {
         assert_eq!(*phone.app.files_when_told.lock().unwrap(), [Some(heard("recorded-1"))]);
         assert_eq!(phone.file("recorded-1"), Some(Meeting { transcript: heard("recorded-1").transcript, ..renamed }));
         assert_eq!(phone.told(), AT_LAUNCH + 1);
+    }
+
+    // Before the meetings that bring a name, so that no app shows a name without its colour; a tick moves no one.
+    #[test]
+    fn who_is_who_is_told_before_the_meetings_that_bring_a_name_and_only_then() {
+        let phone = phone(&[meeting("recorded-1")]);
+        let kinds = |phone: &Phone| -> Vec<String> {
+            let events = phone.app.events.lock().unwrap();
+            events
+                .iter()
+                .map(|event| serde_json::to_value(event).unwrap()["type"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(kinds(&phone)[..2], ["people", "listed"]);
+        phone.edit("recorded-1", Edit::SetDone { action: first(), done: true });
+        phone.edit("recorded-1", Edit::SetOwner { action: first(), owner: Some("Zoé".into()) });
+        phone.edit("recorded-1", Edit::SetDone { action: first(), done: false });
+        let sample = Meeting { speakers: vec!["Lucas".into()], ..heard("sample-1") };
+        phone.library.apply(Change::Lend { meetings: vec![sample] });
+        assert_eq!(kinds(&phone)[AT_LAUNCH..], ["changed", "people", "changed", "changed", "people", "listed"]);
+        let last = phone.app.events.lock().unwrap().iter().rev().find_map(|event| match event {
+            Event::People(people) => Some(serde_json::to_value(people).unwrap()),
+            _ => None,
+        });
+        assert_eq!(last.unwrap()["colours"], serde_json::json!({"Lucas": 1, "Zoé": 0}));
+        phone.delete(&["recorded-1"]);
+        assert_eq!(kinds(&phone)[AT_LAUNCH + 6..], ["removed", "people"]);
+    }
+
+    // The trash keeps the meetings: whoever is in one keeps their colour, and the faces of every other meeting stay.
+    #[test]
+    fn a_meeting_put_in_the_trash_changes_no_colour() {
+        let named = |name: &str, meeting: &str| Meeting { speakers: vec![name.into()], ..heard(meeting) };
+        let phone = phone(&[named("Zoé", "recorded-1"), named("Adam", "recorded-2")]);
+        phone.library.organise(Organise::Trash { meetings: vec![id("recorded-1")] }).unwrap();
+        let events = phone.app.events.lock().unwrap();
+        assert!(matches!(events[AT_LAUNCH..], [Event::Organisation(_)]));
     }
 
     #[test]
@@ -2031,13 +2103,13 @@ mod tests {
         let phone = phone(&[]);
         let kinds = |phone: &Phone| {
             let events = phone.app.events.lock().unwrap();
-            events.iter().take(2).map(|event| matches!(event, Event::Settings { .. })).collect::<Vec<_>>()
+            events.iter().take(3).map(|event| matches!(event, Event::Settings { .. })).collect::<Vec<_>>()
         };
-        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Month]));
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, false, true], vec![KeepAudio::Month]));
         assert!(phone.choose(KeepAudio::Day));
         assert_eq!(phone.kept_audio(), [KeepAudio::Month, KeepAudio::Day]);
         let phone = phone.relaunched();
-        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Day]));
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, false, true], vec![KeepAudio::Day]));
     }
 
     #[test]

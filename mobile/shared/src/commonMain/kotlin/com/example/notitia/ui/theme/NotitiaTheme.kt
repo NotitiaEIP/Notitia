@@ -14,19 +14,21 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.example.notitia.ui.minutes.samplePeople
 
 private val LocalNotitiaColors = staticCompositionLocalOf { LightColors }
 private val LocalNotitiaTypography = staticCompositionLocalOf<NotitiaTypography> {
     error("Wrap the screen in NotitiaTheme")
 }
-private val LocalPersonColors = staticCompositionLocalOf { PersonColors() }
+// Previews, which have no core, colour the made-up people of the samples: the app gives the core's.
+private val LocalPersonColors = staticCompositionLocalOf { PersonColors(samplePeople) }
 
 // Material 3 gets the same values, so the components we use as they are (sheets, dialogs, snackbars)
 // look like Notitia too. people gives each person their colour, wherever their face or their dot shows.
 @Composable
 fun NotitiaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    people: PersonColors = PersonColors(),
+    people: PersonColors = PersonColors(samplePeople),
     content: @Composable () -> Unit,
 ) {
     val colors = if (darkTheme) DarkColors else LightColors

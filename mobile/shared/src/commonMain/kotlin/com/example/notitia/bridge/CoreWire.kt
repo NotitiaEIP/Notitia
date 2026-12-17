@@ -7,6 +7,7 @@ import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.Milliseconds
+import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecorderState
@@ -250,6 +251,14 @@ internal sealed interface CoreEvent {
     @Serializable
     @SerialName("conflicts")
     data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
+
+    // Who is who, as every app colours people: before the meetings at launch, then before a change of the meetings that
+    // moves a name or a colour, and after a removal, so that no name shows without its colour.
+    @Serializable
+    @SerialName("people")
+    data class People(val colours: Map<String, Int>, val meetings: Map<String, List<Named>>) : CoreEvent {
+        fun toPeople() = com.example.notitia.meeting.People(colours, meetings)
+    }
 
     // The board of the day asked, told to the one who asked. A group this app does not know makes it unreadable, so
     // it is skipped and the board shown before stays.

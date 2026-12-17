@@ -39,9 +39,16 @@
   --green: #28a745;
   --orange: #e08600;
   --blue: #007aff;
-  --pink: #e2336f;
-  --teal: #0a8f94;
-  --yellow: #b58900;
+  /* The nine colours of the people, DESIGN.md « Les locuteurs », in the place the core gives each one. */
+  --person-0: #1e6ccc;
+  --person-1: #0e7c70;
+  --person-2: #966100;
+  --person-3: #c2266f;
+  --person-4: #4d7a12;
+  --person-5: #b4501a;
+  --person-6: #635ce4;
+  --person-7: #047898;
+  --person-8: #78710d;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --backdrop: rgba(0, 0, 0, 0.32);
 }
@@ -64,9 +71,15 @@
     --green: #30d158;
     --orange: #ff9f0a;
     --blue: #0a84ff;
-    --pink: #ff5a8f;
-    --teal: #40c8d0;
-    --yellow: #ffd60a;
+    --person-0: #5aa9ff;
+    --person-1: #2cc7b5;
+    --person-2: #f5b83d;
+    --person-3: #ff7ab6;
+    --person-4: #9bd84a;
+    --person-5: #ff8a4c;
+    --person-6: #8c8ffe;
+    --person-7: #04c5f8;
+    --person-8: #f9ea02;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
     --backdrop: rgba(0, 0, 0, 0.55);
   }
@@ -90,9 +103,15 @@
     --green: #30d158;
     --orange: #ff9f0a;
     --blue: #0a84ff;
-    --pink: #ff5a8f;
-    --teal: #40c8d0;
-    --yellow: #ffd60a;
+    --person-0: #5aa9ff;
+    --person-1: #2cc7b5;
+    --person-2: #f5b83d;
+    --person-3: #ff7ab6;
+    --person-4: #9bd84a;
+    --person-5: #ff8a4c;
+    --person-6: #8c8ffe;
+    --person-7: #04c5f8;
+    --person-8: #f9ea02;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
     --backdrop: rgba(0, 0, 0, 0.55);
   }
@@ -784,13 +803,15 @@ ol {
   font-weight: 650;
 }
 
-.voice-blue { color: var(--blue); }
-.voice-orange { color: var(--orange); }
-.voice-green { color: var(--green); }
-.voice-pink { color: var(--pink); }
-.voice-teal { color: var(--teal); }
-.voice-yellow { color: var(--yellow); }
-.voice-red { color: var(--red); }
+.person-0 { color: var(--person-0); }
+.person-1 { color: var(--person-1); }
+.person-2 { color: var(--person-2); }
+.person-3 { color: var(--person-3); }
+.person-4 { color: var(--person-4); }
+.person-5 { color: var(--person-5); }
+.person-6 { color: var(--person-6); }
+.person-7 { color: var(--person-7); }
+.person-8 { color: var(--person-8); }
 
 /* ---- Empty states */
 
