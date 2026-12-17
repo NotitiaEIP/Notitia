@@ -95,7 +95,7 @@ fun MeetingCard(
                     attention = stringResource(Res.string.meeting_to_check).takeIf { meeting.toCheck },
                 )
                 when (val status = meeting.status) {
-                    is MeetingStatus.Ready -> ReadyContent(meeting.speakers, status.summary)
+                    is MeetingStatus.Ready -> ReadyContent(meeting.id, meeting.speakers, status.summary)
                     is MeetingStatus.Transcribing -> TranscriptionProgress(status, Modifier.padding(top = spacing.m))
                     MeetingStatus.WritingMinutes -> NotitiaBadge(
                         text = stringResource(Res.string.minutes_writing),
@@ -115,7 +115,7 @@ fun MeetingCard(
 // or a mail in Gmail, and its colour comes from who said it, as each row of Trade Republic from its own logo. Its
 // actions stay in their tab.
 @Composable
-private fun ReadyContent(speakers: List<String>, summary: String?) {
+private fun ReadyContent(id: String, speakers: List<String>, summary: String?) {
     val spacing = NotitiaTheme.spacing
     if (summary != null) {
         Text(
@@ -127,7 +127,7 @@ private fun ReadyContent(speakers: List<String>, summary: String?) {
             modifier = Modifier.padding(top = spacing.s),
         )
     }
-    if (speakers.isNotEmpty()) SpeakerStack(speakers, Modifier.padding(top = spacing.m))
+    if (speakers.isNotEmpty()) SpeakerStack(id, speakers, Modifier.padding(top = spacing.m))
 }
 
 @Composable

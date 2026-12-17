@@ -180,6 +180,21 @@ export interface FileSent {
   code?: string;
 }
 
+// A person of one meeting, with the place in the palette no other person of the meeting has while there are places
+// left, and the other ways the meeting writes them: "Clement" in the minutes beside "Clément" who spoke.
+export interface Named {
+  name: string;
+  colour: number;
+  otherSpellings?: string[];
+}
+
+// Who is who, as the core colours people for every app (docs/adr/0024-personnes.md): each spelling with the place of
+// its person, and the people of each meeting that names someone, each once.
+export interface People {
+  colours: Record<string, number>;
+  meetings: Record<string, Named[]>;
+}
+
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }
   | { type: "changed"; meeting: Meeting; at: number }
@@ -189,6 +204,8 @@ export type CoreEvent =
   | ({ type: "engines" } & Engines)
   | { type: "settings"; keepAudio: KeepAudio }
   | ({ type: "organisation" } & Organisation)
+  // Before the meetings that bring a name, and after a removal: a name never shows without its colour.
+  | ({ type: "people" } & People)
   | { type: "devices"; devices: LinkedDevice[] }
   // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
   // computer, as kept and lost name it.

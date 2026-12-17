@@ -11,6 +11,7 @@ pub mod library;
 pub mod meeting;
 pub mod minutes;
 mod opening;
+pub mod people;
 pub mod pipeline;
 pub mod recorder;
 pub mod search;

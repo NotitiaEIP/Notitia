@@ -32,6 +32,7 @@ import com.example.notitia.reminder.ReminderSync
 import com.example.notitia.reminder.reminders
 import com.example.notitia.ui.meetings.sampleMeetings
 import com.example.notitia.ui.minutes.sampleBoard
+import com.example.notitia.ui.minutes.samplePeople
 import com.example.notitia.ui.search.PreviewSearch
 import com.example.notitia.ui.search.Search
 import kotlin.time.Clock
@@ -91,7 +92,8 @@ class Notitia(
 
     // All the screens know of the meetings and of a recording: what holds them can change without touching a screen.
     val meetings: Meetings =
-        session?.let(::CoreMeetings) ?: sampleBoard(clock.now()).let { PreviewMeetings(it.meetings, it) }
+        session?.let(::CoreMeetings)
+            ?: sampleBoard(clock.now()).let { PreviewMeetings(it.meetings, it, known = samplePeople) }
 
     val recording: Recording =
         session?.let { CoreRecording(it, microphone, clock) } ?: PreviewRecording

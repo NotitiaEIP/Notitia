@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { initial, opening, reduce } from "./state";
+import { initial, opening, placeOf, reduce } from "./state";
 import { type Change, type ConnectionEnd, type CoreEvent, type Edit, type FileEnd, type OrganisationChange, parseEvent } from "./wire";
 
 // The examples of the bridge, which the tests of the core and of the phones read as well: a field renamed on one side
@@ -56,6 +56,17 @@ describe("the examples of the core", () => {
     const asked = fixture<Array<{ type: string }>>("changes").map((change) => change.type);
     const written: Change["type"][] = ["edit", "delete", "rewrite"];
     for (const type of written) expect(asked).toContain(type);
+  });
+
+  it("tell who is who, as the window colours a name in its meeting", () => {
+    const { event, nobody } = fixture<{ event: CoreEvent; nobody: CoreEvent }>("people");
+    for (const told of [event, nobody]) expect(parseEvent(JSON.stringify(told))).toEqual(told);
+    const { people } = reduce(initial, event);
+    expect(placeOf(people, "recorded-1", "Clement")).toBe(0);
+    expect(placeOf(people, "recorded-2", "Lucas")).toBe(1);
+    expect(placeOf(people, "recorded-9", "Zoé")).toBe(2);
+    expect(placeOf(people, "recorded-1", "Sophie")).toBeUndefined();
+    expect(reduce(reduce(initial, event), nobody).people).toEqual(initial.people);
   });
 
   it("file the meetings as the window reads and asks it", () => {

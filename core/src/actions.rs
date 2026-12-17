@@ -2,12 +2,6 @@
 // is late in each meeting. Worked out here from the day the app gives, so that no app works it out again.
 // docs/adr/0017-tableau-des-actions.md.
 
-mod person;
-
-// For the tests of the example the apps share, and for them alone.
-#[cfg(test)]
-pub(crate) use person::key as person_key;
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -15,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
 
 use crate::meeting::{Action, ActionId, Meeting, MeetingId, MinutesState, civil_date};
+use crate::people;
 
 // An action is known by its meeting as well: two meetings may each hold an action `0`.
 #[derive(Deserialize, PartialEq, Eq)]
@@ -253,7 +248,7 @@ fn people_of(tracked: &[Tracked], lingering: &Lingering, today: Date) -> Vec<Per
     let mut nobody = Vec::new();
     for tracked in tracked {
         match tracked.owner() {
-            Some(name) => owned.entry(person::key(name)).or_default().push(tracked),
+            Some(name) => owned.entry(people::key(name)).or_default().push(tracked),
             None => nobody.push(tracked),
         }
     }
@@ -819,7 +814,7 @@ mod tests {
             let mut by_key: BTreeMap<String, (usize, usize)> = BTreeMap::new();
             for spec in &scene.0 {
                 let name = spec.owner.map(str::trim).filter(|name| !name.is_empty());
-                let entry = by_key.entry(name.map(person::key).unwrap_or_default()).or_default();
+                let entry = by_key.entry(name.map(people::key).unwrap_or_default()).or_default();
                 entry.0 += 1;
                 entry.1 += usize::from(spec.done);
             }

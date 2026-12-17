@@ -87,16 +87,5 @@
         {"late":0,"done":0,"total":1,"open":[{"meeting":"recorded-1","action":"1"}]}
       ],
       "lateByMeeting":{"recorded-1":1}}
-  ],
-  "keys": [
-    {"name":"Clément","key":"clement"},
-    {"name":"  Clément ","key":"clement"},
-    {"name":"CLÉMENT","key":"clement"},
-    {"name":"clement","key":"clement"},
-    {"name":"Anne   Marie","key":"anne marie"},
-    {"name":"Zoé","key":"zoe"},
-    {"name":"Œuvre","key":"oeuvre"},
-    {"name":"Łukasz","key":"łukasz"},
-    {"name":"Clément B.","key":"clement b."}
   ]
 }

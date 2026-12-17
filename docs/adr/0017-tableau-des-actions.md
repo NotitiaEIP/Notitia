@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 27 novembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 28 novembre 2026 par T-104 (#282) : le téléphone lit le tableau avec les réunions qu'il tenait à son arrivée, la session tient les actions qui s'attardent |
+| Modifiée | Le 28 novembre 2026 par T-104 (#282) : le téléphone lit le tableau avec les réunions qu'il tenait à son arrivée, la session tient les actions qui s'attardent. Le 17 décembre 2026 par l'ADR 0024 (T-162, #416) : la clé d'une personne et l'orthographe d'un responsable passent dans `core/src/people.rs` |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-84 (#249). L'onglet Actions du téléphone l'affiche dans T-104 |
@@ -70,6 +70,6 @@ Mesuré le 28 novembre 2026 côté téléphone (T-104), sur le PC, par le chemin
 
 **Ce qui reste ouvert.**
 - Fait par T-104 (#282) : l'ordre des cartes tant que la liste est visible (`keptInOrder`) et la durée de `lingering` restent à l'écran ; les actions qui s'attardent sont tenues par la session Kotlin, qui les ajoute avant d'envoyer la coche, et le téléphone redemande le tableau quand le jour, les actions qui s'attardent ou une réunion qui tient des actions changent, une demande à la fois, en écartant une réponse faite pour un autre jour. Il lit chaque tableau avec les réunions qu'il tient à son arrivée : l'onglet Actions ne mêle jamais le texte d'un instant à la place d'un autre, et le décalage décrit plus haut ne se voit pas sur le téléphone. Un tableau refusé ou illisible au lancement laisse l'app s'ouvrir, sans actions, plutôt que de la retenir sur l'écran de lancement.
-- Restent en Kotlin : `knownSpelling` (le cœur devrait l'appliquer quand il enregistre un responsable) et `dueDateRange` (le cœur devrait refuser une échéance avant la réunion ou à plus d'un an dans `SetDue`).
-- **La clé d'une personne est écrite deux fois** tant que `PersonColors` doit une clé pour tout nom, intervenants et responsables compris : `core/tests/fixtures/bridge/board.json` porte des paires nom et clé que les tests du cœur et ceux du Kotlin lisent, et ne les laissent pas diverger. À supprimer le jour où le cœur donnera la clé et la couleur avec chaque nom.
+- Reste en Kotlin : `dueDateRange` (le cœur devrait refuser une échéance avant la réunion ou à plus d'un an dans `SetDue`). Fait par T-162 (#416, ADR 0024) : `SetOwner` donne au prénom tapé l'orthographe que la réunion connaît, à la place de `knownSpelling`.
+- Fait par T-162 (#416, ADR 0024) : la clé d'une personne n'est plus écrite qu'une fois, dans le cœur, qui donne aussi la couleur de chaque nom. Les paires nom et clé de `core/tests/fixtures/bridge/board.json` sont parties.
 - Les jours de réunion du Kotlin se comptent encore avec le fuseau du téléphone ; le cœur a le décalage de la réunion (`offsetMinutes`), à utiliser quand il portera aussi `dueDateRange`.

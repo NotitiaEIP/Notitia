@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, Recorder, Refusal, Verdict } from "./wire";
+import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -28,6 +28,8 @@ export interface State {
   // How long the audio stays, as the core says once the meetings are listed.
   keepAudio?: KeepAudio;
   organisation: Organisation;
+  // Who is who, as the core says before the meetings and at each change of a name.
+  people: People;
   // The devices linked to this computer, as the core says once the meetings are listed and at each change.
   devices: LinkedDevice[];
   // The conflicts of meetings the user has not read, as the core says once the meetings are listed and at each change.
@@ -52,6 +54,7 @@ export const initial: State = {
   recorder: { state: "idle" },
   engines: { speech: [], text: [], embedding: [], refused: [] },
   organisation: empty,
+  people: { colours: {}, meetings: {} },
   devices: [],
   prefs: defaults,
   nav: { kind: "all" },
@@ -97,6 +100,10 @@ export function reduce(state: State, event: CoreEvent): State {
       const gone = nav.kind === "folder" && !organisation.folders.some((folder) => folder.id === nav.id);
       return { ...state, organisation, nav: gone ? { kind: "all" } : nav };
     }
+    case "people": {
+      const { type: _type, ...people } = event;
+      return { ...state, people };
+    }
     case "settings":
       return { ...state, keepAudio: event.keepAudio };
     case "devices":
@@ -110,6 +117,13 @@ export function reduce(state: State, event: CoreEvent): State {
     default:
       return state;
   }
+}
+
+// The place of a name in the palette, in its meeting, whatever its spelling there; out of the meeting, that of its
+// person. None for a name the core has not told: it shows without a colour.
+export function placeOf(people: People, meeting: string, name: string): number | undefined {
+  const here = people.meetings[meeting]?.find((person) => person.name === name || person.otherSpellings?.includes(name));
+  return here?.colour ?? people.colours[name];
 }
 
 export function titleOf(meeting: Meeting): string {

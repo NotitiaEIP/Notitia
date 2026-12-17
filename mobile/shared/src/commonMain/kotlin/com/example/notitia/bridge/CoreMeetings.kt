@@ -6,6 +6,7 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.UnreadConflicts
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override val board: StateFlow<ActionBoard?> = session.board
     override val lingering: StateFlow<Set<ActionId>> = session.lingering
     override val conflicts: StateFlow<UnreadConflicts> = session.conflicts
+    override val people: StateFlow<People?> = session.people
 
     override fun showBoard(today: LocalDate) = session.showBoard(today)
 

@@ -5,6 +5,7 @@ use super::{
     Action, ActionId, ActionSource, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp,
     TranscriptLine, civil_date, key,
 };
+use crate::people;
 
 // Bounds on what the user retypes, longer than any minutes the core writes: a window gone wrong cannot fill the disk.
 const LONGEST_TEXT: usize = 20_000;
@@ -192,6 +193,7 @@ impl Edit {
             Edit::SetDone { action, done } => correct(meeting, &action, key::DONE, stamp, |action| action.done = done),
             Edit::SetOwner { action, owner } => {
                 let owner = owner.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+                let owner = owner.map(|name| people::spelling(name, meeting, &action));
                 correct(meeting, &action, key::OWNER, stamp, |action| action.owner = owner)
             }
             // A reminder has a day: it leaves with its date, and does not come back on its own with the next one.
@@ -609,6 +611,16 @@ mod tests {
             (true, Some("Nathan"), Some(day), true)
         );
         assert_eq!((action.text.as_str(), corrected.modified_at), ("Préparer la démo", NOW));
+    }
+
+    // As every app types it: the meeting's spelling wins, so that one person is never two (docs/adr/0024-personnes.md).
+    #[test]
+    fn an_owner_typed_takes_the_spelling_the_meeting_knows() {
+        let mut corrected = Meeting { speakers: vec!["Clément".into()], ..meeting("recorded-1") };
+        assert!(Edit::SetOwner { action: first(), owner: Some(" clement ".into()) }.apply(&mut corrected, &here()));
+        assert_eq!(actions(&corrected)[0].owner.as_deref(), Some("Clément"));
+        let unchanged = Edit::SetOwner { action: first(), owner: Some("CLÉMENT".into()) };
+        assert!(!unchanged.apply(&mut corrected, &here()), "the same person, the same spelling: nothing changed");
     }
 
     #[test]

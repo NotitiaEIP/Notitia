@@ -4,15 +4,12 @@ import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
 import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
-import { type Owed, isRecording, owedMinutes, speechStatus, titleOf } from "../state";
+import { type Owed, isRecording, owedMinutes, placeOf, speechStatus, titleOf } from "../state";
 import { t } from "../strings";
 import type { Edit, Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
 import { sendMeeting } from "./meetingFile";
 import { openSettings } from "./settings";
-
-// One colour per voice in a meeting, next to the name (the colour carries a meaning, never decoration).
-const voices = ["blue", "orange", "green", "pink", "teal", "yellow", "red"] as const;
 
 function emptyState(title: string, body: string): HTMLElement {
   return h("div", { class: "empty" }, h("h2", {}, title), h("p", {}, body));
@@ -245,16 +242,15 @@ export function detailPane(app: App): HTMLElement {
     }
 
     const behind = meeting.transcribedMs !== undefined && meeting.transcribedMs < meeting.durationMs;
-    const transcriptList = (all: Line[]) => {
-      const order = [...(meeting.speakers ?? [])];
-      for (const line of all) if (line.speaker && !order.includes(line.speaker)) order.push(line.speaker);
-      return h(
+    const transcriptList = (all: Line[]) =>
+      h(
         "ol",
         { class: "transcript" },
         ...all.map((line) => {
           const retyped = editedLine(meeting, line.atMs);
           const said = (retyped ?? line.text)?.trim();
-          const color = line.speaker ? voices[order.indexOf(line.speaker) % voices.length] : undefined;
+          // The person's colour in the meeting, next to the name: the colour carries a meaning, never decoration.
+          const place = line.speaker ? placeOf(state.people, meeting.id, line.speaker) : undefined;
           return h(
             "li",
             { class: said ? "line" : "line muted" },
@@ -262,7 +258,7 @@ export function detailPane(app: App): HTMLElement {
             h(
               "div",
               { class: "line-body" },
-              line.speaker && h("span", { class: `speaker voice-${color}` }, line.speaker),
+              line.speaker && h("span", { class: place === undefined ? "speaker" : `speaker person-${place}` }, line.speaker),
               retyping
                 ? h(
                     "div",
@@ -275,7 +271,6 @@ export function detailPane(app: App): HTMLElement {
           );
         }),
       );
-    };
     sections.push(
       h(
         "section",

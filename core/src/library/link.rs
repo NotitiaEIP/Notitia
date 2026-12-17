@@ -378,8 +378,9 @@ mod tests {
     use crate::testing::each_damaged;
 
     pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
-    // What a launch tells: the list, the choices of the user, the devices linked, then the conflicts noted.
-    const AT_LAUNCH: usize = 5;
+    // What a launch tells: who is who, the list, the choices of the user, the devices linked, the conflicts noted, then
+    // how the meetings are filed.
+    const AT_LAUNCH: usize = 6;
 
     #[derive(Default)]
     pub(super) struct App(Mutex<Vec<Event>>);

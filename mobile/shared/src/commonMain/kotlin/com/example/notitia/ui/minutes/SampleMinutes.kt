@@ -5,6 +5,8 @@ import com.example.notitia.meeting.ActionSource
 import com.example.notitia.meeting.DueGroup
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.MinutesAction
+import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.WrittenMinutes
@@ -104,6 +106,24 @@ private fun sampleActions(meetingId: String, today: LocalDate): List<MinutesActi
         )
         else -> emptyList()
     }
+}
+
+// Who is who among the samples, as the core colours them, written out for the previews, which have no core.
+// RustBoardTest holds it to what the core works out.
+val samplePeople: People = run {
+    val (lucas, clement, nathan, adam) = sampleSpeakers
+    val colours = mapOf(clement to 0, lucas to 1, nathan to 2, adam to 3, "Amine" to 4, "Alexandre" to 5, "Sophie" to 6)
+    fun of(vararg names: String) = names.map { name -> Named(name, colours.getValue(name)) }
+    People(
+        colours = colours,
+        meetings = mapOf(
+            "sample-1" to of(lucas, clement, nathan, adam),
+            "sample-2" to of("Sophie", clement),
+            "sample-3" to of(nathan, clement, "Alexandre"),
+            "sample-4" to of(lucas, clement, nathan, adam, "Amine"),
+            "sample-5" to of(clement, lucas),
+        ),
+    )
 }
 
 // Where the core places the sample actions, written out for the previews, which have no core. RustBoardTest holds it

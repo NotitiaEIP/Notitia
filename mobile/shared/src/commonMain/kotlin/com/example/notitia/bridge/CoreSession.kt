@@ -10,6 +10,7 @@ import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.meeting.UnreadConflicts
@@ -100,6 +101,7 @@ internal class CoreSession(
     private val day = MutableStateFlow<LocalDate?>(null)
     private val lingered = MutableStateFlow(emptySet<ActionId>())
     private val placed = MutableStateFlow<ActionBoard?>(null)
+    private val known = MutableStateFlow<People?>(null)
 
     // Set while a board waits to be asked: whatever changes before it leaves is in it, so one is enough.
     private val boardOwed = MutableStateFlow(false)
@@ -166,6 +168,9 @@ internal class CoreSession(
     // The board of the day shown, with the meetings held when it came. null until it is there.
     val board: StateFlow<ActionBoard?> = placed.asStateFlow()
 
+    // Who is who, as the core last told it: null until it has, none for good when it could not open.
+    val people: StateFlow<People?> = known.asStateFlow()
+
     val lingering: StateFlow<Set<ActionId>> = lingered.asStateFlow()
 
     // The search under way, as the core last told it: null before the first and once stopped.
@@ -191,6 +196,8 @@ internal class CoreSession(
             // Shown once, the samples in: the list does not grow under the eye at launch. A folder that cannot be
             // read must not hold the app on its splash screen: it then starts with no meeting.
             listed = true
+            // A core that could not open, or whose table this app could not read, must not hold the splash screen.
+            if (known.value == null) known.value = People.None
             shown.update { told.value }
             if (opened) {
                 // Before the first offer: the call of a model the app died in is judged by how it died.
@@ -410,6 +417,7 @@ internal class CoreSession(
             // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read.unread()
+            is CoreEvent.People -> known.value = read.toPeople()
         }
     }
 

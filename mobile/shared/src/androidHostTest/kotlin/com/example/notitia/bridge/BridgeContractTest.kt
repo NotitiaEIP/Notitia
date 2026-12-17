@@ -17,13 +17,13 @@ import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.WrittenMinutes
 import com.example.notitia.meeting.meeting
-import com.example.notitia.ui.actions.personKey
 import com.example.notitia.ui.search.Answer
 import com.example.notitia.ui.search.AnswerPart
 import com.example.notitia.ui.search.FoundLine
@@ -310,10 +310,22 @@ class BridgeContractTest {
         assertEquals(Grouped(DueGroup.Late, listOf(late)), board.groups.first())
         assertEquals(PlacedPerson(open = listOf(Placed("recorded-1", "1")), late = 0, done = 0, total = 1), board.people.last())
         assertEquals(mapOf("recorded-1" to 1), board.lateByMeeting)
-        for (pair in fixture.getValue("keys").jsonArray.map { it.jsonObject }) {
-            val name = pair.getValue("name").jsonPrimitive.content
-            assertEquals(pair.getValue("key").jsonPrimitive.content, personKey(name), name)
+    }
+
+    // Who is who, read as the core writes it: each spelling with its place, each meeting with its people, and the other
+    // spellings of one only where the meeting holds them.
+    @Test
+    fun whoIsWhoIsReadAsTheCoreWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("people.json").readText()).jsonObject
+        for (example in listOf("event", "nobody")) {
+            val told = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(example))
+            assertEquals(fixture.getValue(example), CoreJson.encodeToJsonElement(CoreEvent.serializer(), told), example)
         }
+        val people = (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")) as CoreEvent.People)
+            .toPeople()
+        assertEquals(0, people.colours["clement"])
+        assertEquals(Named("Clément", 0, otherSpellings = listOf("Clement")), people.meetings.getValue("recorded-1").first())
+        assertEquals(listOf(Named("Lucas", 1), Named("clement", 0)), people.meetings.getValue("recorded-2"))
     }
 
     // A search is asked, and what the core found or answered followed, in the text the core reads and writes: the words

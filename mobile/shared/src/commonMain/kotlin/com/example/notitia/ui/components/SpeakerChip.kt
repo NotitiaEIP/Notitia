@@ -29,33 +29,40 @@ import org.jetbrains.compose.resources.stringResource
 fun initials(name: String): String =
     name.split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
 
-// The colour is never alone: a dot always sits next to the speaker's name.
+// The colour is never alone: a dot always sits next to the speaker's name. Without a place, the neutral colour.
 @Composable
-fun SpeakerDot(slot: Int, modifier: Modifier = Modifier) {
+fun SpeakerDot(slot: Int?, modifier: Modifier = Modifier) {
+    val colors = NotitiaTheme.colors
     Box(
         modifier
             .size(NotitiaTheme.sizes.speakerDot)
-            .background(NotitiaTheme.colors.speaker(slot), NotitiaTheme.shapes.full),
+            .background(slot?.let(colors::speaker) ?: colors.track, NotitiaTheme.shapes.full),
     )
 }
 
-// Decorative: the name always sits next to it. The person's own colour, unless a meeting gave them another one.
+// Decorative: the name always sits next to it. The person's own colour, unless a meeting gave them another one; the
+// neutral colour for a name the core has not told yet.
 @Composable
-fun SpeakerAvatar(name: String, modifier: Modifier = Modifier, slot: Int = NotitiaTheme.people.of(name)) {
+fun SpeakerAvatar(name: String, modifier: Modifier = Modifier, slot: Int? = NotitiaTheme.people.of(name)) {
     val colors = NotitiaTheme.colors
     Box(
         modifier = modifier
             .size(NotitiaTheme.sizes.speakerAvatar)
-            .background(colors.speaker(slot), NotitiaTheme.shapes.full)
+            .background(slot?.let(colors::speaker) ?: colors.track, NotitiaTheme.shapes.full)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = initials(name), style = NotitiaTheme.typography.badge, color = colors.onSpeaker, maxLines = 1)
+        Text(
+            text = initials(name),
+            style = NotitiaTheme.typography.badge,
+            color = if (slot != null) colors.onSpeaker else colors.textSecondary,
+            maxLines = 1,
+        )
     }
 }
 
 @Composable
-fun SpeakerChip(name: String, slot: Int, modifier: Modifier = Modifier) {
+fun SpeakerChip(name: String, slot: Int?, modifier: Modifier = Modifier) {
     val spacing = NotitiaTheme.spacing
     Row(
         modifier = modifier
@@ -71,15 +78,15 @@ fun SpeakerChip(name: String, slot: Int, modifier: Modifier = Modifier) {
 
 private const val STACK_MAX = 3
 
-// The people of a meeting, overlapping as in Slack and Google Calendar, each in their speaker colour, then "+1". Each
-// face cuts a thin gap out of the one before it, so the card shows through, its chosen tint too, where a ring painted
-// in the card's colour would not.
+// The people of a meeting, overlapping as in Slack and Google Calendar, each in their colour in that meeting, then
+// "+1". Each face cuts a thin gap out of the one before it, so the card shows through, its chosen tint too, where a
+// ring painted in the card's colour would not.
 @Composable
-fun SpeakerStack(names: List<String>, modifier: Modifier = Modifier) {
+fun SpeakerStack(meeting: String, names: List<String>, modifier: Modifier = Modifier) {
     val sizes = NotitiaTheme.sizes
     val shown = names.take(STACK_MAX)
     val more = names.size - shown.size
-    val people = NotitiaTheme.people.inMeeting(names)
+    val people = NotitiaTheme.people.inMeeting(meeting)
     val description = spokenList(names)
     Row(
         modifier = modifier.clearAndSetSemantics { contentDescription = description },
@@ -125,7 +132,7 @@ private fun SpeakerChipPreview() = NotitiaTheme {
     ) {
         sampleSpeakers.forEach { name -> SpeakerChip(name, NotitiaTheme.people.of(name)) }
         SpeakerDot(0, Modifier.align(Alignment.CenterVertically))
-        SpeakerStack(sampleSpeakers.take(2))
-        SpeakerStack(sampleSpeakers)
+        SpeakerStack("sample-1", sampleSpeakers.take(2))
+        SpeakerStack("sample-1", sampleSpeakers)
     }
 }

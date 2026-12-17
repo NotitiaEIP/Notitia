@@ -55,6 +55,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0020](adr/0020-lien-entre-appareils.md) | Le lien entre appareils : chaque valeur datée par une horloge hybride avec ce que son auteur avait vu, une fusion par état, Noise, le réseau hors du cœur | Proposée le 2 décembre 2026 |
 | [0022](adr/0022-petite-fenetre-d-enregistrement.md) | La petite fenêtre d'un enregistrement sur l'ordinateur, au-dessus de la visio : montrée par le côté Rust quand Notitia est derrière, sans focus, l'app passée par XWayland sous Linux | Proposée le 11 décembre 2026 |
 | [0023](adr/0023-recherche.md) | L'index de recherche : un fichier scellé par réunion, nommé par ce dont il est fait, construit par le traitement quand rien n'est enregistré | Proposée le 15 décembre 2026 |
+| [0024](adr/0024-personnes.md) | Le cœur dit qui est qui : le rang de chaque personne et les gens de chaque réunion, que chaque app colore avec la palette de son thème | Proposée le 17 décembre 2026 |
 
 ## Ailleurs dans le repo
 
