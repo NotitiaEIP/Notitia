@@ -217,7 +217,9 @@ export type Edit =
   | { type: "rename"; title: string }
   | { type: "setDone"; action: string; done: boolean }
   | { type: "setOwner"; action: string; owner?: string }
-  | { type: "setDue"; action: string; due?: string }
+  // today is the computer's: the core counts from it the last day an action may be due on, and refuses a date out of
+  // the days it offers (docs/adr/0017-tableau-des-actions.md).
+  | { type: "setDue"; action: string; due?: string; today: string }
   | { type: "setReminder"; action: string; on: boolean }
   // Without its text, what the core wrote is shown again.
   | { type: "retypeSummary"; text?: string }

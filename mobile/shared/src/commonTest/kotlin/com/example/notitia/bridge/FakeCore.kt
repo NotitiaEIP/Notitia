@@ -238,7 +238,10 @@ internal open class FakeCore(
         val placed = kept.values.flatMap { meeting ->
             (meeting.minutes as? MinutesState.Written)?.minutes?.actions.orEmpty().map { Placed(meeting.id, it.id) }
         }
-        return CoreEvent.Board(asked.today, placed, emptyList(), emptyList(), placed.size, 0, emptyList(), emptyMap())
+        return CoreEvent.Board(
+            asked.today, placed, emptyList(), emptyList(), placed.size, 0, emptyList(), emptyMap(),
+            reminders = emptyList(), dueFrom = emptyMap(), dueUntil = asked.today,
+        )
     }
 
     private fun listed() = kept.values.sortedByDescending { it.startedAt }.map { it.copy(transcript = emptyList()) }

@@ -51,6 +51,7 @@ interface Meetings {
 
     fun setOwner(id: ActionId, owner: String?)
 
+    // Within the days the board offers for it (ActionBoard.dueRange): the core refuses any other.
     fun setDue(id: ActionId, due: LocalDate?)
 
     fun setReminder(id: ActionId, on: Boolean)

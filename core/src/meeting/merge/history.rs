@@ -165,7 +165,8 @@ impl Device {
             }
             3 => {
                 let due = [None, Some(date!(2026 - 12 - 14)), Some(date!(2026 - 12 - 21))][draw.below(3)];
-                Edit::SetDue { action, due }.apply(meeting, &here);
+                // A day the app shows, whatever its clock: both dates are always within a year of it.
+                Edit::SetDue { action, due, today: date!(2026 - 12 - 02) }.apply(meeting, &here);
             }
             4 => {
                 Edit::SetReminder { action, on: draw.below(2) == 0 }.apply(meeting, &here);

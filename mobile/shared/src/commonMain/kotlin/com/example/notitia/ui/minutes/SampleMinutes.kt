@@ -22,6 +22,7 @@ import kotlin.time.Instant
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 
@@ -139,8 +140,9 @@ fun sampleBoard(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefault
     val adamLater = placed(4, 4, DueGroup.Later)
     val lucasUndated = placed(4, 3)
     val nobodys = placed(1, 1, DueGroup.Later)
+    val today = now.toLocalDateTime(timeZone).date
     return ActionBoard(
-        today = now.toLocalDateTime(timeZone).date,
+        today = today,
         toComplete = listOf(lucasUndated, nobodys),
         groups = listOf(
             Grouped(DueGroup.Late, listOf(nathanLate, clementLate)),
@@ -160,6 +162,15 @@ fun sampleBoard(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefault
             PlacedPerson(open = listOf(nobodys), late = 0, done = 0, total = 1),
         ),
         lateByMeeting = mapOf("sample-4" to 2),
+        // No sample rings: the samples are lent to the core, and a notification would be real.
+        reminders = emptyList(),
+        // The samples keep no time zone: the core counts their days in UTC, the same as in Paris at the hours they start.
+        dueFrom = mapOf(
+            "sample-1" to today,
+            "sample-3" to today.minus(DatePeriod(days = 1)),
+            "sample-4" to today.minus(DatePeriod(days = 3)),
+        ),
+        dueUntil = today.plus(DatePeriod(years = 1)),
         meetings = sampleMeetings(now, timeZone),
     )
 }

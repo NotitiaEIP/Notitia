@@ -314,7 +314,6 @@ private fun ActionSheetContent(
 ) {
     val spacing = NotitiaTheme.spacing
     val action = tracked.action
-    val meetingDay = tracked.meeting.startedAt.toLocalDateTime(TimeZone.currentSystemDefault()).date
     var typingOwner by rememberSaveable { mutableStateOf(false) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     Column(
@@ -358,10 +357,11 @@ private fun ActionSheetContent(
             onDismiss = { typingOwner = false },
         )
     }
-    if (pickingDate) {
+    val range = tracked.dueRange
+    if (pickingDate && range != null) {
         DueDateDialog(
             due = action.due,
-            range = dueDateRange(meetingDay, today),
+            range = range,
             onChoose = { date ->
                 onSetDue(date)
                 pickingDate = false
@@ -416,11 +416,13 @@ private fun DueRow(tracked: TrackedAction, today: LocalDate, onSetDue: (LocalDat
         menu = false
         then()
     }
+    // Only the days the core accepts (ActionBoard.dueRange).
+    val range = tracked.dueRange
     val quick = listOf(
         stringResource(Res.string.group_today) to today,
         stringResource(Res.string.group_tomorrow) to today.plus(DatePeriod(days = 1)),
         stringResource(Res.string.action_due_next_week) to today.plus(DatePeriod(days = DAYS_IN_A_WEEK)),
-    )
+    ).filter { (_, date) -> range != null && date in range }
     PropertyRow(
         icon = Res.drawable.calendar_today,
         label = stringResource(Res.string.action_sheet_due),
@@ -441,7 +443,9 @@ private fun DueRow(tracked: TrackedAction, today: LocalDate, onSetDue: (LocalDat
             quick.forEach { (label, date) -> MenuChoice(label, selected = due == date) { choose { onSetDue(date) } } }
             HorizontalDivider(color = NotitiaTheme.colors.divider)
             val picked = due != null && quick.none { it.second == due }
-            MenuChoice(stringResource(Res.string.action_due_pick), selected = picked) { choose(onPickDate) }
+            if (range != null) {
+                MenuChoice(stringResource(Res.string.action_due_pick), selected = picked) { choose(onPickDate) }
+            }
             MenuChoice(stringResource(Res.string.action_no_due), selected = due == null) { choose { onSetDue(null) } }
         }
     }

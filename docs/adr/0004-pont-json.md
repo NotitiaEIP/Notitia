@@ -13,6 +13,7 @@
 | Modifiée | Le 15 décembre 2026 par US-104 (#403) : la demande `syncByHand` et son champ sur chaque appareil de `devices` (ADR 0020, règle 41) |
 | Modifiée | Le 15 décembre 2026 par T-158 (#406) : les demandes `search` et `stopSearch`, les événements `found` et `answer`, et `search.json` (ADR 0023, décision 22) |
 | Modifiée | Le 17 décembre 2026 par T-162 (#416) : l'événement `people` et `people.json` (ADR 0024, décisions 8 et 10) |
+| Modifiée | Le 18 décembre 2026 par T-163 (#417) : `setDue` porte le jour de l'app, et `board` ce qui sonne et les jours permis (ADR 0017, point 8) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |
@@ -61,7 +62,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 
 | Modification (`type`) | Champs |
 | --- | --- |
-| `edit` | `meeting`, `edit` : `rename` (`title`), `setDone` (`action`, `done`), `setOwner` (`action`, `owner`), `setDue` (`action`, `due`), `setReminder` (`action`, `on`), `retypeSummary` (`text`), `retypeDecisions` (`decisions`), `retypeLine` (`atMs`, `text`) : sans son texte, une valeur retapée revient à celle du cœur (ADR 0020, règle 39) |
+| `edit` | `meeting`, `edit` : `rename` (`title`), `setDone` (`action`, `done`), `setOwner` (`action`, `owner`), `setDue` (`action`, `due`, `today` : le jour de l'app, d'où le cœur compte le dernier jour permis), `setReminder` (`action`, `on`), `retypeSummary` (`text`), `retypeDecisions` (`decisions`), `retypeLine` (`atMs`, `text`) : sans son texte, une valeur retapée revient à celle du cœur (ADR 0020, règle 39) |
 | `delete` | `meetings` : des identifiants |
 | `rewrite` | `meeting` : un compte rendu en échec, ou jamais écrit par une ancienne app, de nouveau dû (ADR 0013) |
 | `lend` | `meetings` : des réunions d'exemple, jamais écrites |
@@ -98,7 +99,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `recorder` | `state` et ses champs (ADR 0006). Il nomme la réunion avant que `changed` ne la montre |
 | `engines` | `speech`, `text`, `embedding` : les moteurs que le cœur connaît, le choisi d'abord (ADR 0010) |
 | `settings` | `keepAudio` : tous les réglages, dits juste après `listed`, puis à chaque changement (ADR 0016) |
-| `board` | `today`, `toComplete`, `groups`, `done`, `open`, `late`, `people`, `lateByMeeting` : le tableau des actions de ce jour, par référence. Dit à celui qui a demandé, jamais de lui-même (ADR 0017) |
+| `board` | `today`, `toComplete`, `groups`, `done`, `open`, `late`, `people`, `lateByMeeting`, `reminders`, `dueFrom`, `dueUntil` : le tableau des actions de ce jour, par référence. Dit à celui qui a demandé, jamais de lui-même (ADR 0017) |
 | `devices` | `devices` : les appareils reliés (`key`, `device`, `name`, `syncedAt` dès leur première synchro avec celui-ci, et `address` dès que l'app l'a dit par `reached`), sans celui-ci, avec `syncByHand: true` pour ceux que l'utilisateur synchronise à la main. Dit après `settings` au lancement puis à chaque changement, liste vide quand « Mes appareils » est absent ou verrouillé (ADR 0020) |
 | `conflicts` | `device`, `conflicts` : cet appareil, et les valeurs de réunions qu'un autre appareil a écrites aussi (`meeting`, `what`, `kept`, `lost`), jusqu'à ce que l'utilisateur les lise. Le cœur y lit le nom de chaque valeur : `field`, son nom propre (`title`, `done`…), et `action`, l'action dont elle est, absente sinon. Dit après `devices` au lancement puis à chaque changement (ADR 0020, règles 34 et 38) |
 | `organisation` | `folders` (`id`, `name`, par nom), `meetings` (par identifiant : `pinned`, `folder` s'il existe encore, `tags`, `trashedAt`, les réunions sans rangement omises), `writable` : faux sans clé ou sur un fichier illisible. Dit au lancement puis à chaque changement ; le téléphone l'ignore (ADR 0020, règle 39) |

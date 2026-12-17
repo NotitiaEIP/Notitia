@@ -1,10 +1,12 @@
 package com.example.notitia.reminder
 
+import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
-import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MinutesAction
-import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.DueReminder
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -35,19 +37,9 @@ fun reminderAt(key: String, zone: TimeZone): Instant? =
         null
     }
 
-// Kept until its day is over, so a notification already shown stays up until then. A late action has none.
-fun MinutesAction.hasReminder(today: LocalDate): Boolean = reminder && !done && due != null && due >= today
-
-fun reminders(meetings: List<Meeting>, zone: TimeZone, today: LocalDate): List<Reminder> = meetings
-    .flatMap { meeting ->
-        val actions = (meeting.minutes as? MinutesState.Written)?.minutes?.actions.orEmpty()
-        actions.mapNotNull { action ->
-            action.due?.takeIf { action.hasReminder(today) }?.let { it to ActionId(meeting.id, action.id) }
-        }
-    }
-    .groupBy({ it.first }, { it.second })
-    .map { (due, actions) -> Reminder(reminderKey(due), reminderAt(due, zone), actions) }
-    .sortedBy { it.at }
+// Which actions ring and on which day is the core's (ActionBoard.reminders); the hour and the time zone are this phone's.
+fun List<DueReminder>.inZone(zone: TimeZone): List<Reminder> =
+    map { Reminder(reminderKey(it.due), reminderAt(it.due, zone), it.actions) }
 
 // The phone's own notifications: no server is involved (product rule 1). message never holds an action's words, since
 // a notification shows on the lock screen and on a watch.
@@ -82,4 +74,11 @@ class ReminderSync(private val scheduler: ReminderScheduler, private val message
             .forEach { scheduler.schedule(it, message(it.actions.size)) }
         scheduled = after
     }
+
+    // Each board the core tells, at the hour of the moment: a new line of a transcription changes no reminder, so it
+    // schedules nothing. A board made in place of the core's, closed or unreadable, moves no alarm.
+    suspend fun follow(boards: Flow<ActionBoard?>, zone: () -> TimeZone, now: () -> Instant) = boards
+        .mapNotNull { it?.reminders?.inZone(zone()) }
+        .distinctUntilChanged()
+        .collect { sync(it, now()) }
 }

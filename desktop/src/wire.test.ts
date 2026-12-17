@@ -52,6 +52,14 @@ describe("the examples of the core", () => {
     }
   });
 
+  it("date an action with the day of the computer, from which the core counts the last day it accepts", () => {
+    const dated = fixture<Change[]>("changes").filter((change) => change.type === "edit" && change.edit.type === "setDue");
+    expect(dated).toEqual([
+      { type: "edit", meeting: "recorded-1", edit: { type: "setDue", action: "0", due: "2026-11-20", today: "2026-11-11" } },
+      { type: "edit", meeting: "recorded-1", edit: { type: "setDue", action: "0", today: "2026-11-11" } },
+    ] satisfies Change[]);
+  });
+
   it("are the changes the window writes", () => {
     const asked = fixture<Array<{ type: string }>>("changes").map((change) => change.type);
     const written: Change["type"][] = ["edit", "delete", "rewrite"];

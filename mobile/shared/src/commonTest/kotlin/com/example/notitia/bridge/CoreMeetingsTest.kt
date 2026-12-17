@@ -65,11 +65,9 @@ class CoreMeetingsTest {
         val core = FakeCore(meeting("recorded-1"))
         val kept = meetings(core)
         val action = ActionId("recorded-1", "0")
-        val day = LocalDate(2026, 11, 20)
         kept.rename("recorded-1", "Point produit")
         kept.setDone(action, true)
         kept.setOwner(action, "Nathan")
-        kept.setDue(action, day)
         kept.setReminder(action, true)
         kept.rewrite("recorded-1")
         kept.delete(setOf("recorded-1"))
@@ -79,7 +77,6 @@ class CoreMeetingsTest {
                 edit(MeetingEdit.Rename("Point produit")),
                 edit(MeetingEdit.SetDone("0", true)),
                 edit(MeetingEdit.SetOwner("0", "Nathan")),
-                edit(MeetingEdit.SetDue("0", day)),
                 edit(MeetingEdit.SetReminder("0", true)),
                 Change.Rewrite("recorded-1"),
                 Change.Delete(setOf("recorded-1")),
@@ -87,6 +84,25 @@ class CoreMeetingsTest {
             core.applied,
         )
         assertEquals(emptyList(), kept.meetings.value)
+    }
+
+    // With the day of the board, whose bounds the sheet offered: the core counts the last day from it. Before a first
+    // board no action is on screen, so none is dated.
+    @Test
+    fun aDueDateGoesWithTheDayOfTheBoard() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        val action = ActionId("recorded-1", "0")
+        val (today, due) = LocalDate(2026, 11, 11) to LocalDate(2026, 11, 20)
+        kept.setDue(action, due)
+        assertTrue(core.applied.none { it is Change.Edit })
+        kept.showBoard(today)
+        kept.setDue(action, due)
+        kept.setDue(action, null)
+        assertEquals(
+            listOf(MeetingEdit.SetDue("0", due, today), MeetingEdit.SetDue("0", null, today)).map { Change.Edit("recorded-1", it) },
+            core.applied.filterIsInstance<Change.Edit>(),
+        )
     }
 
     // The conflicts are told by meeting, and those of the settings or the devices, which name none, are not: ✕ sends

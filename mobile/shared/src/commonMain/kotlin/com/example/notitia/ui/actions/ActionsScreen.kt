@@ -146,7 +146,6 @@ fun ActionsScreen(
         people = people,
         view = view,
         onViewChange = onViewChange,
-        today = today,
         showDone = showDone,
         onShowDoneChange = { showDone = it },
         expanded = expanded,
@@ -226,7 +225,6 @@ private fun ActionList(
     people: List<PersonActions>,
     view: ActionsView,
     onViewChange: (ActionsView) -> Unit,
-    today: LocalDate,
     showDone: Boolean,
     onShowDoneChange: (Boolean) -> Unit,
     expanded: Set<String>,
@@ -246,7 +244,6 @@ private fun ActionList(
     @Composable
     fun Card(tracked: TrackedAction, modifier: Modifier) = ActionCard(
         tracked = tracked,
-        today = today,
         onToggle = { onToggle(tracked) },
         onSwipedDone = { onSwipedDone(tracked) },
         onOpen = { onOpen(tracked) },
@@ -414,7 +411,6 @@ private fun ActionListPreview(
         people = lists.people,
         view = view,
         onViewChange = {},
-        today = lists.today,
         showDone = showDone,
         onShowDoneChange = {},
         expanded = expanded,

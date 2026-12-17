@@ -2,6 +2,7 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
@@ -172,9 +173,10 @@ internal sealed interface MeetingEdit {
     @SerialName("setOwner")
     data class SetOwner(val action: String, val owner: String?) : MeetingEdit
 
+    // today is the day of the board, whose bounds the screen offered: the core refuses a date out of them.
     @Serializable
     @SerialName("setDue")
-    data class SetDue(val action: String, val due: LocalDate?) : MeetingEdit
+    data class SetDue(val action: String, val due: LocalDate?, val today: LocalDate) : MeetingEdit
 
     @Serializable
     @SerialName("setReminder")
@@ -252,6 +254,12 @@ internal sealed interface CoreEvent {
     @SerialName("conflicts")
     data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
 
+    // How the user files the meetings, at launch and at each change, made on the computer and received here. Only
+    // what it changes is read: a meeting put in the trash leaves the board, and its reminders with it.
+    @Serializable
+    @SerialName("organisation")
+    data object Organisation : CoreEvent
+
     // Who is who, as every app colours people: before the meetings at launch, then before a change of the meetings that
     // moves a name or a colour, and after a removal, so that no name shows without its colour.
     @Serializable
@@ -273,10 +281,14 @@ internal sealed interface CoreEvent {
         val late: Int,
         val people: List<PlacedPerson>,
         val lateByMeeting: Map<String, Int>,
+        val reminders: List<DueReminder>,
+        val dueFrom: Map<String, LocalDate>,
+        val dueUntil: LocalDate,
     ) : CoreEvent {
         // With the meetings it is read in, which the screens take its actions from.
-        fun among(meetings: List<Meeting>) =
-            ActionBoard(today, toComplete, groups, done, open, late, people, lateByMeeting, meetings)
+        fun among(meetings: List<Meeting>) = ActionBoard(
+            today, toComplete, groups, done, open, late, people, lateByMeeting, reminders, dueFrom, dueUntil, meetings,
+        )
     }
 
     // The lines that say every word searched, the most recent meeting first: told once, to the one who searched.

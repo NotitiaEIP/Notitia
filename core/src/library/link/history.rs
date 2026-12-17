@@ -275,6 +275,7 @@ fn edit(draw: &mut Draw, copy: &Meeting) -> Edit {
         3 => Edit::SetDue {
             action,
             due: [None, Some(date!(2026 - 12 - 14)), Some(date!(2026 - 12 - 21))][draw.below(3)],
+            today: START.date(),
         },
         _ => Edit::SetReminder { action, on: draw.below(2) == 0 },
     }
