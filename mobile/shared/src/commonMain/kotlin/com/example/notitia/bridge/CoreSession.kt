@@ -275,6 +275,13 @@ internal class CoreSession(
         if (lingered.getAndUpdate { it - ids }.any { it in ids }) askBoard()
     }
 
+    // Sent with the day of the board, whose bounds the screens offered: the core counts the last day from it. Before a
+    // first board, no action is on screen to date.
+    fun setDue(id: ActionId, due: LocalDate?) {
+        val today = day.value ?: return
+        send(Change.Edit(id.meetingId, MeetingEdit.SetDue(id.actionId, due, today)))
+    }
+
     // From the microphone's thread, straight to the core: never behind a call that waits for the disk.
     fun hear(pcm: ByteArray) {
         if (opened) core.hear(0, pcm)
@@ -418,6 +425,7 @@ internal class CoreSession(
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read.unread()
             is CoreEvent.People -> known.value = read.toPeople()
+            is CoreEvent.Organisation -> askBoard()
         }
     }
 

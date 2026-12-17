@@ -11,6 +11,7 @@ import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.ActionSource
 import com.example.notitia.meeting.DueGroup
+import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
@@ -61,8 +62,8 @@ class BridgeContractTest {
             edit(MeetingEdit.SetDone("0", done = true)),
             edit(MeetingEdit.SetOwner("0", "Nathan")),
             edit(MeetingEdit.SetOwner("0", owner = null)),
-            edit(MeetingEdit.SetDue("0", LocalDate(2026, 11, 20))),
-            edit(MeetingEdit.SetDue("0", due = null)),
+            edit(MeetingEdit.SetDue("0", LocalDate(2026, 11, 20), today = LocalDate(2026, 11, 11))),
+            edit(MeetingEdit.SetDue("0", due = null, today = LocalDate(2026, 11, 11))),
             edit(MeetingEdit.SetReminder("0", on = true)),
             Change.Delete(setOf("recorded-1", "recorded-3")),
             Change.Rewrite("recorded-1"),
@@ -310,6 +311,18 @@ class BridgeContractTest {
         assertEquals(Grouped(DueGroup.Late, listOf(late)), board.groups.first())
         assertEquals(PlacedPerson(open = listOf(Placed("recorded-1", "1")), late = 0, done = 0, total = 1), board.people.last())
         assertEquals(mapOf("recorded-1" to 1), board.lateByMeeting)
+        val sendQuote = DueReminder(LocalDate(2026, 10, 27), listOf(ActionId("recorded-1", "2")))
+        assertEquals(listOf(sendQuote, DueReminder(LocalDate(2026, 11, 2), listOf(ActionId("recorded-2", "0")))), board.reminders)
+        val among = board.among(emptyList())
+        assertEquals(LocalDate(2026, 10, 20)..LocalDate(2027, 10, 26), among.dueRange("recorded-1"))
+        assertEquals(null, among.dueRange("recorded-3"))
+    }
+
+    // Only what it changes is read: the trash empties the board of a meeting, and its reminders with it.
+    @Test
+    fun theFilingOfTheMeetingsIsReadAsTheCoreWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("organisation.json").readText()).jsonObject
+        assertEquals(CoreEvent.Organisation, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
     }
 
     // Who is who, read as the core writes it: each spelling with its place, each meeting with its people, and the other

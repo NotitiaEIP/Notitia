@@ -20,7 +20,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import com.example.notitia.meeting.DueGroup
-import com.example.notitia.reminder.hasReminder
 import com.example.notitia.ui.components.ActionCheck
 import com.example.notitia.ui.components.ContextMenu
 import com.example.notitia.ui.components.ContextMenuItem
@@ -32,7 +31,6 @@ import com.example.notitia.ui.components.StrikeText
 import com.example.notitia.ui.components.SwipeableAction
 import com.example.notitia.ui.meetings.shortDateLabel
 import com.example.notitia.ui.theme.NotitiaTheme
-import kotlinx.datetime.LocalDate
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.action_due
 import notitia.shared.generated.resources.action_due_today
@@ -61,7 +59,6 @@ private const val MAX_LINES = 3
 @Composable
 fun ActionCard(
     tracked: TrackedAction,
-    today: LocalDate,
     onToggle: () -> Unit,
     onSwipedDone: () -> Unit,
     onOpen: () -> Unit,
@@ -102,7 +99,7 @@ fun ActionCard(
                             style = NotitiaTheme.typography.body,
                             maxLines = MAX_LINES,
                         )
-                        OwnerAndDue(tracked, today)
+                        OwnerAndDue(tracked)
                     }
                 }
             }
@@ -156,7 +153,7 @@ internal fun dueWords(tracked: TrackedAction): DueWords {
 // "Clément · demain", or "Nathan · 2 j de retard" in red while it is not done. A bell follows when a reminder is set,
 // as in Reminders.
 @Composable
-private fun OwnerAndDue(tracked: TrackedAction, today: LocalDate) {
+private fun OwnerAndDue(tracked: TrackedAction) {
     val action = tracked.action
     val (due, late) = dueWords(tracked)
     Row(
@@ -169,7 +166,7 @@ private fun OwnerAndDue(tracked: TrackedAction, today: LocalDate) {
             style = NotitiaTheme.typography.caption,
             alert = late,
         )
-        if (action.hasReminder(today)) {
+        if (tracked.rings) {
             Icon(
                 painter = painterResource(Res.drawable.notifications),
                 contentDescription = stringResource(Res.string.action_reminder_set),

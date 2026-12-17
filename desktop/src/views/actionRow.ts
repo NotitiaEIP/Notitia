@@ -1,5 +1,5 @@
 import type { App } from "../app";
-import { clock, dueLabel, isLate } from "../format";
+import { clock, dayKey, dueLabel, isLate } from "../format";
 import { h } from "../dom";
 import { icon } from "../icons";
 import { titleOf } from "../state";
@@ -55,7 +55,8 @@ export function actionRow(app: App, meeting: Meeting, action: Action, options: A
     value: action.due ?? "",
     onchange: (event: Event) => {
       const value = (event.target as HTMLInputElement).value;
-      edit({ type: "edit", meeting: meeting.id, edit: value ? { type: "setDue", action: action.id, due: value } : { type: "setDue", action: action.id } });
+      const today = dayKey(new Date());
+      edit({ type: "edit", meeting: meeting.id, edit: value ? { type: "setDue", action: action.id, due: value, today } : { type: "setDue", action: action.id, today } });
     },
   });
 

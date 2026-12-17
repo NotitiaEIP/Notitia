@@ -5,7 +5,7 @@ use super::{
     Action, ActionId, ActionSource, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp,
     TranscriptLine, civil_date, key,
 };
-use crate::people;
+use crate::{actions, people};
 
 // Bounds on what the user retypes, longer than any minutes the core writes: a window gone wrong cannot fill the disk.
 const LONGEST_TEXT: usize = 20_000;
@@ -99,10 +99,13 @@ pub enum Edit {
         action: ActionId,
         owner: Option<String>,
     },
+    // `today` is the app's, as the board's: the last day an action may be due on counts from it.
     SetDue {
         action: ActionId,
         #[serde(default, with = "civil_date")]
         due: Option<Date>,
+        #[serde(with = "civil_date::required")]
+        today: Date,
     },
     SetReminder {
         action: ActionId,
@@ -196,11 +199,15 @@ impl Edit {
                 let owner = owner.map(|name| people::spelling(name, meeting, &action));
                 correct(meeting, &action, key::OWNER, stamp, |action| action.owner = owner)
             }
-            // A reminder has a day: it leaves with its date, and does not come back on its own with the next one.
-            Edit::SetDue { action, due } => correct(meeting, &action, key::DUE, stamp, |action| {
-                action.due = due;
-                action.reminder &= due.is_some();
-            }),
+            // A reminder has a day: it leaves with its date, and does not come back on its own with the next one. A day
+            // the board does not offer is refused; no day at all never is.
+            Edit::SetDue { action, due, today } => {
+                due.is_none_or(|due| actions::may_be_due(meeting, due, today))
+                    && correct(meeting, &action, key::DUE, stamp, |action| {
+                        action.due = due;
+                        action.reminder &= due.is_some();
+                    })
+            }
             Edit::SetReminder { action, on } => {
                 correct(meeting, &action, key::DUE, stamp, |action| action.reminder = on && action.due.is_some())
             }
@@ -500,6 +507,11 @@ mod tests {
         ActionId::of_rank(0)
     }
 
+    // The first action due on that day, or on none, asked on the day of NOW.
+    fn due(due: Option<Date>) -> Edit {
+        Edit::SetDue { action: first(), due, today: NOW.date() }
+    }
+
     fn actions(meeting: &Meeting) -> &[Action] {
         let MinutesState::Written { minutes } = &meeting.minutes else { panic!("not written") };
         &minutes.actions
@@ -600,7 +612,7 @@ mod tests {
         for edit in [
             Edit::SetDone { action: first(), done: true },
             Edit::SetOwner { action: first(), owner: Some(" Nathan ".into()) },
-            Edit::SetDue { action: first(), due: Some(day) },
+            due(Some(day)),
             Edit::SetReminder { action: first(), on: true },
         ] {
             assert!(edit.apply(&mut corrected, &here()));
@@ -629,7 +641,7 @@ mod tests {
         let stamped = |count| Here { now: NOW, stamp: stamp(NOW, count, "phone-2") };
         Edit::SetDone { action: first(), done: true }.apply(&mut corrected, &stamped(1));
         Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }.apply(&mut corrected, &stamped(2));
-        Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) }.apply(&mut corrected, &stamped(3));
+        due(Some(date!(2026 - 11 - 20))).apply(&mut corrected, &stamped(3));
         Edit::SetReminder { action: first(), on: true }.apply(&mut corrected, &stamped(4));
         let at = |count| mark(stamped(count).stamp, &[]);
         let expected = marks(&[(key::DONE, at(1)), (key::OWNER, at(2)), (key::DUE, at(4))]);
@@ -653,14 +665,31 @@ mod tests {
     fn a_reminder_goes_with_its_date() {
         let mut meeting = meeting("recorded-1");
         for edit in [
-            Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) },
+            due(Some(date!(2026 - 11 - 20))),
             Edit::SetReminder { action: first(), on: true },
-            Edit::SetDue { action: first(), due: None },
-            Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 27)) },
+            due(None),
+            due(Some(date!(2026 - 11 - 27))),
         ] {
             assert!(edit.apply(&mut meeting, &here()));
         }
         assert!(!actions(&meeting)[0].reminder);
+    }
+
+    // The meeting of `meeting()` is on 10 November, NOW on the 11th: a year after is 11 November 2027.
+    #[test]
+    fn a_due_date_out_of_the_days_the_board_offers_is_refused_and_none_never_is() {
+        let mut dated = meeting("recorded-1");
+        for day in [date!(2026 - 11 - 09), date!(2027 - 11 - 12)] {
+            assert!(!due(Some(day)).apply(&mut dated, &here()), "{day}");
+            assert_eq!(dated, meeting("recorded-1"));
+        }
+        for day in [date!(2026 - 11 - 10), date!(2027 - 11 - 11)] {
+            assert!(due(Some(day)).apply(&mut dated, &here()), "{day}");
+        }
+        // Whatever the day of the app, a date already out of bounds can always be taken off.
+        let long_ago = Edit::SetDue { action: first(), due: None, today: date!(2030 - 01 - 01) };
+        assert!(long_ago.apply(&mut dated, &here()));
+        assert_eq!(actions(&dated)[0].due, None);
     }
 
     #[test]
@@ -676,7 +705,7 @@ mod tests {
         for edit in [
             Edit::SetDone { action: first(), done: false },
             Edit::SetOwner { action: first(), owner: None },
-            Edit::SetDue { action: first(), due: None },
+            due(None),
             Edit::SetReminder { action: first(), on: false },
         ] {
             assert!(!edit.apply(&mut same, &here()));
@@ -775,8 +804,8 @@ mod tests {
             edit(Edit::SetDone { action: first(), done: true }),
             edit(Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }),
             edit(Edit::SetOwner { action: first(), owner: None }),
-            edit(Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) }),
-            edit(Edit::SetDue { action: first(), due: None }),
+            edit(due(Some(date!(2026 - 11 - 20)))),
+            edit(due(None)),
             edit(Edit::SetReminder { action: first(), on: true }),
             Change::Delete { meetings: vec![id("recorded-1"), id("recorded-3")] },
             Change::Rewrite { meeting: id("recorded-1") },
@@ -815,7 +844,11 @@ mod tests {
             "{\"type\":\"delete\",\"meetings\":[\"../recorded-1\"]}".into(),
             edit("{\"type\":\"rename\"}"),
             edit("{\"type\":\"setDone\",\"action\":\"0/1\",\"done\":true}"),
-            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"demain\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"demain\",\"today\":\"2026-11-11\"}"),
+            // The last day an action may be due on counts from the app's day, which the core never guesses.
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"2026-11-20\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"today\":\"11/11/2026\"}"),
         ] {
             assert!(serde_json::from_str::<Change>(&text).is_err(), "{text}");
         }

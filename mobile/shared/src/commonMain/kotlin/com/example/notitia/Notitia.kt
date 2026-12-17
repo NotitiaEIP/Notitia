@@ -29,7 +29,6 @@ import com.example.notitia.recording.Microphone
 import com.example.notitia.reminder.NoReminderScheduler
 import com.example.notitia.reminder.ReminderScheduler
 import com.example.notitia.reminder.ReminderSync
-import com.example.notitia.reminder.reminders
 import com.example.notitia.ui.meetings.sampleMeetings
 import com.example.notitia.ui.minutes.sampleBoard
 import com.example.notitia.ui.minutes.samplePeople
@@ -42,13 +41,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.meeting_file_name
 import notitia.shared.generated.resources.reminder_message
@@ -115,18 +110,10 @@ class Notitia(
         CoreFiles(it, fileShelf, name = { getString(Res.string.meeting_file_name) }, scope = scope)
     } ?: PreviewMeetingFiles
 
-    // The reminders follow the meetings: ticking, moving or removing an action moves its notification too. A new line
-    // of a transcription changes no reminder, so it schedules nothing.
+    // The reminders follow the board of the day shown: ticking, moving or removing an action moves its notification
+    // too, and so does a meeting put in the trash on another device.
     init {
         val sync = ReminderSync(reminderScheduler) { count -> getPluralString(Res.plurals.reminder_message, count, count) }
-        scope.launch {
-            meetings.meetings.filterNotNull()
-                .map { meetings ->
-                    val zone = TimeZone.currentSystemDefault()
-                    reminders(meetings, zone, clock.now().toLocalDateTime(zone).date)
-                }
-                .distinctUntilChanged()
-                .collect { sync.sync(it, clock.now()) }
-        }
+        scope.launch { sync.follow(meetings.board, { TimeZone.currentSystemDefault() }, clock::now) }
     }
 }

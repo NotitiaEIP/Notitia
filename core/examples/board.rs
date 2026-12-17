@@ -1,7 +1,8 @@
 // What the board of the actions costs (T-84): the meetings lent to a session, the board asked as an app asks it, and
 // the text it tells, as the bridge sends it. Then who is who (T-162): the table of the people made again, as a change
 // that moves a name makes it, and the text told; and a first synchronisation, which makes and tells it again after
-// each meeting received. At the scale of a user of a year, then ten times that.
+// each meeting received. At the scale of a user of a year, then ten times that. One action in four asks for a reminder
+// (T-163): drawn without the generator, so the meetings are the same as before it.
 // Optimised as an app is: cargo run --release --example board
 #![expect(clippy::print_stdout, clippy::disallowed_methods, reason = "a measure reads the clock and prints")]
 
@@ -79,7 +80,7 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                         owner: owned.then(|| NAMES[next(NAMES.len())].to_owned()),
                         due: dated.then(|| today + time::Duration::days(next(90) as i64 - 30)),
                         done: next(10) < 7,
-                        reminder: false,
+                        reminder: rank % 4 == 0,
                         source: None,
                         marks: Marks::default(),
                         extra: Extra::new(),

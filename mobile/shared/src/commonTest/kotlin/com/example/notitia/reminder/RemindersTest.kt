@@ -1,29 +1,20 @@
 package com.example.notitia.reminder
 
+import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
-import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MinutesAction
-import com.example.notitia.meeting.MinutesState
-import com.example.notitia.meeting.WrittenMinutes
-import com.example.notitia.meeting.meeting
+import com.example.notitia.meeting.DueReminder
 import com.example.notitia.ui.search.runNow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
 class RemindersTest {
 
     private val paris = TimeZone.of("Europe/Paris")
-    private val today = LocalDate(2026, 11, 11)
     private val now = Instant.parse("2026-11-11T10:00:00Z")
-
-    private fun action(due: LocalDate?, reminder: Boolean = true, done: Boolean = false) =
-        MinutesAction("0", "Préparer la démo", owner = null, due = due, done = done, reminder = reminder)
-
-    private fun meetingWith(id: String, vararg actions: MinutesAction): Meeting =
-        meeting(id, MinutesState.Written(WrittenMinutes("", emptyList(), actions.toList())))
 
     @Test
     fun aReminderRingsAtNineTheDayBefore() {
@@ -42,35 +33,18 @@ class RemindersTest {
         assertEquals(null, reminderAt("rappel", paris))
     }
 
+    // Which actions ring on which day is the core's (core/src/actions.rs): the phone rings each day at its own hour.
     @Test
-    fun theActionsDueTheSameDayShareOneReminder() {
-        val due = LocalDate(2026, 11, 14)
-        val meetings = listOf(
-            meetingWith("a", action(due), action(LocalDate(2026, 11, 20))),
-            meetingWith("b", action(due)),
-        )
-        val reminders = reminders(meetings, paris, today)
-        assertEquals(listOf("2026-11-14", "2026-11-20"), reminders.map { it.key })
-        assertEquals(listOf(ActionId("a", "0"), ActionId("b", "0")), reminders.first().actions)
-    }
-
-    @Test
-    fun aDoneLateOrUnaskedActionHasNoReminder() {
-        val meetings = listOf(
-            meetingWith(
-                "a",
-                action(LocalDate(2026, 11, 14), done = true),
-                action(LocalDate(2026, 11, 10)),
-                action(LocalDate(2026, 11, 14), reminder = false),
-                action(due = null),
+    fun eachDayTheCoreTellsRingsTheDayBeforeInThePhonesTimeZone() {
+        val actions = listOf(ActionId("a", "0"), ActionId("b", "0"))
+        val told = listOf(DueReminder(LocalDate(2026, 11, 14), actions), DueReminder(LocalDate(2026, 11, 20), actions.take(1)))
+        assertEquals(
+            listOf(
+                Reminder("2026-11-14", Instant.parse("2026-11-13T08:00:00Z"), actions),
+                Reminder("2026-11-20", Instant.parse("2026-11-19T08:00:00Z"), actions.take(1)),
             ),
+            told.inZone(paris),
         )
-        assertEquals(emptyList(), reminders(meetings, paris, today))
-    }
-
-    @Test
-    fun aReminderDueTodayStaysSoItsNotificationStaysUp() {
-        assertEquals(listOf("2026-11-11"), reminders(listOf(meetingWith("a", action(today))), paris, today).map { it.key })
     }
 
     private class FakeScheduler(private val left: Set<String> = emptySet()) : ReminderScheduler {
@@ -116,6 +90,19 @@ class RemindersTest {
 
         sync.syncNow(reminder(20, 0))
         assertEquals(listOf("cancel 2026-11-14", "schedule 2026-11-20: 1"), scheduler.calls)
+    }
+
+    // Closed, or told what this app cannot read, the core gives no board: the one made in its place, so that the screens
+    // open, must not take back the alarms an earlier run left.
+    @Test
+    fun aBoardTheCoreDidNotTellMovesNoAlarm() {
+        val scheduler = FakeScheduler(left = setOf("2026-11-14"))
+        val day = LocalDate(2026, 11, 11)
+        val told = ActionBoard.empty(day).copy(
+            reminders = listOf(14, 20).map { DueReminder(LocalDate(2026, 11, it), listOf(ActionId("a", "0"))) },
+        )
+        runNow { ReminderSync(scheduler) { "$it" }.follow(flowOf(null, ActionBoard.empty(day), told, told), { paris }, { now }) }
+        assertEquals(listOf("schedule 2026-11-14: 1", "schedule 2026-11-20: 1"), scheduler.calls)
     }
 
     @Test

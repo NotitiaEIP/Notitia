@@ -79,6 +79,8 @@ class CoreBoardTest {
         assertEquals(3, told(CoreEvent.Changed(meeting("recorded-2", written()).copy(title = "Point"), at = 1)))
         assertEquals(4, told(CoreEvent.Removed(setOf("recorded-2"))))
         assertEquals(5, told(CoreEvent.Listed(listOf(meeting("recorded-1")))))
+        // Put in the trash on the computer: its actions leave the board, and its reminders with them.
+        assertEquals(6, told(CoreEvent.Organisation))
     }
 
     // Whatever changes before the board leaves is in it: one is asked, after the last change.
@@ -120,7 +122,12 @@ class CoreBoardTest {
         val kept = meetings(core)
         kept.show(day)
         kept.show(nextDay)
-        core.tell(CoreEvent.Board(day, emptyList(), emptyList(), emptyList(), 0, 0, emptyList(), emptyMap()))
+        core.tell(
+            CoreEvent.Board(
+                day, emptyList(), emptyList(), emptyList(), 0, 0, emptyList(), emptyMap(),
+                reminders = emptyList(), dueFrom = emptyMap(), dueUntil = day,
+            ),
+        )
         assertEquals(nextDay, kept.board.value?.today)
     }
 

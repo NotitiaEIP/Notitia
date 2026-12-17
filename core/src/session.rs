@@ -652,18 +652,28 @@ mod tests {
         session.organise(serde_json::from_value(change).unwrap())
     }
 
+    // Nor a reminder: a meeting trashed on the computer stops ringing on the phone it syncs with.
     #[test]
     fn a_meeting_in_the_trash_has_no_action_on_the_board_and_goes_thirty_days_on() {
         let folder = tempfile::tempdir().unwrap();
-        kept(&folder, &[meeting("recorded-1"), meeting("recorded-2")]);
+        let mut ringing = meeting("recorded-1");
+        if let MinutesState::Written { minutes } = &mut ringing.minutes {
+            (minutes.actions[0].due, minutes.actions[0].reminder) = (Some(date!(2026 - 11 - 30)), true);
+        }
+        kept(&folder, &[ringing, meeting("recorded-2")]);
         let (app, session, today) = dated(&folder);
         let board = |session: &Session| {
             ask(session, r#"{"type":"board","today":"2026-11-27"}"#);
-            app.told().into_iter().rev().find(|event| event["type"] == "board").unwrap().to_string()
+            app.told().into_iter().rev().find(|event| event["type"] == "board").unwrap()
         };
-        assert!(board(&session).contains("recorded-1") && board(&session).contains("recorded-2"));
+        let reminders =
+            serde_json::json!([{"due": "2026-11-30", "actions": [{"meeting": "recorded-1", "action": "0"}]}]);
+        assert_eq!(board(&session)["reminders"], reminders);
+        assert!(board(&session).to_string().contains("recorded-2"));
         ask(&session, r#"{"type":"organise","change":{"type":"trash","meetings":["recorded-1"]}}"#);
-        assert!(!board(&session).contains("recorded-1") && board(&session).contains("recorded-2"));
+        let after = board(&session);
+        assert_eq!(after["reminders"], serde_json::json!([]));
+        assert!(!after.to_string().contains("recorded-1") && after.to_string().contains("recorded-2"));
 
         days_later(&today, 29);
         ask(&session, r#"{"type":"tidy"}"#);

@@ -41,7 +41,7 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
 
     override fun setOwner(id: ActionId, owner: String?) = edit(id.meetingId, MeetingEdit.SetOwner(id.actionId, owner))
 
-    override fun setDue(id: ActionId, due: LocalDate?) = edit(id.meetingId, MeetingEdit.SetDue(id.actionId, due))
+    override fun setDue(id: ActionId, due: LocalDate?) = session.setDue(id, due)
 
     override fun setReminder(id: ActionId, on: Boolean) = edit(id.meetingId, MeetingEdit.SetReminder(id.actionId, on))
 
