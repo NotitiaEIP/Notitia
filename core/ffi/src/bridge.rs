@@ -373,7 +373,10 @@ mod tests {
         ] {
             assert_eq!(bridge.apply(text.into()), Err(BridgeError::Invalid));
         }
-        assert_eq!(app.told(), ["people", "listed", "settings", "devices", "conflicts", "organisation", "engines"]);
+        assert_eq!(
+            app.told(),
+            ["people", "listed", "settings", "devices", "conflicts", "unopened", "organisation", "engines"]
+        );
         let meeting = recorded(&bridge, &app, sound(1_000, 5_000.0, 440.0));
         fs::write(folder.path().join(format!("{meeting}.notitia")), "{\"version\":").unwrap();
         assert_eq!(bridge.meeting(meeting), Err(BridgeError::Unreadable));
@@ -396,7 +399,8 @@ mod tests {
         bridge.hear(0, sound(1_000, 5_000.0, 440.0));
         bridge.session.settled();
         assert_eq!(app.last("recorder"), json!({"type": "recorder", "state": "failed", "problem": "storage"}));
-        let told = ["people", "listed", "settings", "devices", "conflicts", "organisation", "engines", "recorder"];
+        let told =
+            ["people", "listed", "settings", "devices", "conflicts", "unopened", "organisation", "engines", "recorder"];
         assert_eq!(app.told(), told);
     }
 

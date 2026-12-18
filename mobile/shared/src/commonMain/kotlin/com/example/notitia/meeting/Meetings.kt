@@ -26,6 +26,9 @@ interface Meetings {
     // The values of meetings this device and another both wrote, one version kept, until the user has read them.
     val conflicts: StateFlow<UnreadConflicts>
 
+    // The meetings that came from another device or a file and that the user has not opened here yet.
+    val unopened: StateFlow<Set<String>>
+
     // Who is who, as the core colours people for every app. null until it is there.
     val people: StateFlow<People?>
 
@@ -58,6 +61,9 @@ interface Meetings {
 
     // The user read the conflicts of a meeting that were shown, on this device only: one noted since stays.
     fun dismissConflicts(meeting: String, shown: List<MeetingConflict>)
+
+    // The user opened a meeting, on this device only: one that came from elsewhere is no longer unopened.
+    fun opened(meeting: String)
 }
 
 // For previews, which have no core: the meetings, the board, the conflicts and the people they are given, which nothing
@@ -74,6 +80,7 @@ class PreviewMeetings(
     override val board: StateFlow<ActionBoard?> = MutableStateFlow(placed)
     override val lingering: StateFlow<Set<ActionId>> = MutableStateFlow(emptySet())
     override val conflicts: StateFlow<UnreadConflicts> = MutableStateFlow(unread)
+    override val unopened: StateFlow<Set<String>> = MutableStateFlow(emptySet())
     override val people: StateFlow<People?> = MutableStateFlow(known)
 
     override fun showBoard(today: LocalDate) = Unit
@@ -99,6 +106,8 @@ class PreviewMeetings(
     override fun setReminder(id: ActionId, on: Boolean) = Unit
 
     override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = Unit
+
+    override fun opened(meeting: String) = Unit
 }
 
 // As the core tells it in its engines event: a kind of work no engine can do waits for a model, and nothing is marked.

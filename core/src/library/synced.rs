@@ -5,7 +5,7 @@ use time::UtcDateTime;
 
 use super::pairing::Standing;
 use super::store::{Decoded, Found};
-use super::{Event, Library, lock};
+use super::{Event, Library, Origin, lock};
 use crate::format::versioned;
 use crate::meeting::merge::Conflict;
 use crate::meeting::{ActionId, Extra, MeetingId, instant, key};
@@ -13,8 +13,9 @@ use crate::secret::noise::PublicKey;
 
 // What the synchronisations left on this device alone (docs/adr/0020-lien-entre-appareils.md, rule 34): when each
 // linked device last synced with it, and the values of a meeting two devices wrote of which it kept one, until the user
-// has read them; and the linked devices the user syncs with by hand (rule 41). Never sent: each device says what
-// happened to it, and chooses for itself. Sealed, as it names meetings and devices.
+// has read them; the linked devices the user syncs with by hand (rule 41); and the meetings that came new from elsewhere,
+// until the user opens them here (US-105). Never sent: each device says what happened to it, and chooses for itself.
+// Sealed, as it names meetings and devices.
 const VERSION: u32 = 1;
 // The longest name of a value: `actions/`, an identifier of an action and the name of its value.
 const MOST_WHAT: usize = 128;
@@ -36,6 +37,10 @@ pub(crate) struct Synced {
     // it may stop.
     #[serde(default, rename = "syncByHand", skip_serializing_if = "BTreeSet::is_empty")]
     pub by_hand: BTreeSet<PublicKey>,
+    // The meetings a linked device or a file brought here new, that the user has not opened here yet. Added to version
+    // 1 as the choice above was.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unopened: BTreeSet<MeetingId>,
     // What a newer app keeps here and this one does not know: written back as it was.
     #[serde(flatten)]
     pub extra: Extra,
@@ -164,10 +169,12 @@ impl Synced {
         changed
     }
 
-    fn keep_meetings(&mut self, kept: impl Fn(&MeetingId) -> bool) -> bool {
-        let before = self.conflicts.len();
+    // Whether the conflicts changed, and whether the meetings unopened did.
+    fn keep_meetings(&mut self, kept: impl Fn(&MeetingId) -> bool) -> (bool, bool) {
+        let before = (self.conflicts.len(), self.unopened.len());
         self.conflicts.retain(|meeting, told| !told.is_empty() && kept(meeting));
-        self.conflicts.len() != before
+        self.unopened.retain(|meeting| kept(meeting));
+        (self.conflicts.len() != before.0, self.unopened.len() != before.1)
     }
 
     fn keep_devices(&mut self, linked: impl Fn(&PublicKey) -> bool) -> bool {
@@ -278,24 +285,61 @@ impl Library {
         }
     }
 
-    // Under `behind`, once the meetings are gone: nothing is left to show their conflicts in.
-    pub(super) fn forget_conflicts(&self, meetings: &[MeetingId]) {
-        let mut notes = lock(&self.notes);
-        if notes.synced.keep_meetings(|meeting| !meetings.contains(meeting)) {
-            self.keep_notes(&notes);
-            self.tell_conflicts(&notes);
+    // What comes from a file always arrives. What a linked device sends arrives only once it has synced with this one:
+    // the first synchronisation copies its whole history, which is no news (US-105).
+    pub(super) fn arrives_from(&self, origin: &Origin) -> bool {
+        match origin {
+            Origin::File => true,
+            Origin::Link { key } => lock(&self.notes).synced.devices.contains_key(key),
         }
     }
 
-    // At launch: a meeting deleted while the notes could not be written takes its conflicts with it now.
+    // Under `behind`, once the change that brought it is told.
+    pub(super) fn note_unopened(&self, meeting: MeetingId) {
+        let mut notes = lock(&self.notes);
+        if notes.synced.unopened.insert(meeting) {
+            self.keep_notes(&notes);
+            self.tell_unopened(&notes);
+        }
+    }
+
+    // The user opened it here: a meeting that never arrived, or was opened already, changes nothing.
+    pub(crate) fn opened(&self, meeting: &MeetingId) {
+        let mut notes = lock(&self.notes);
+        if notes.synced.unopened.remove(meeting) {
+            self.keep_notes(&notes);
+            self.tell_unopened(&notes);
+        }
+    }
+
+    // Under `behind`, once the meetings are gone: nothing is left to show their conflicts in, nor to open.
+    pub(super) fn forget_notes(&self, meetings: &[MeetingId]) {
+        let mut notes = lock(&self.notes);
+        let (conflicts, unopened) = notes.synced.keep_meetings(|meeting| !meetings.contains(meeting));
+        if conflicts || unopened {
+            self.keep_notes(&notes);
+        }
+        if conflicts {
+            self.tell_conflicts(&notes);
+        }
+        if unopened {
+            self.tell_unopened(&notes);
+        }
+    }
+
+    // At launch: a meeting deleted while the notes could not be written takes its notes with it now.
     pub(super) fn tell_notes(&self) {
-        let noted: Vec<MeetingId> = lock(&self.notes).synced.conflicts.keys().cloned().collect();
+        let noted: Vec<MeetingId> = {
+            let synced = &lock(&self.notes).synced;
+            synced.conflicts.keys().chain(&synced.unopened).cloned().collect()
+        };
         let gone: Vec<MeetingId> = noted.into_iter().filter(|meeting| !self.keeps(meeting)).collect();
         let mut notes = lock(&self.notes);
-        if notes.synced.keep_meetings(|meeting| !gone.contains(meeting)) {
+        if notes.synced.keep_meetings(|meeting| !gone.contains(meeting)) != (false, false) {
             self.keep_notes(&notes);
         }
         self.tell_conflicts(&notes);
+        self.tell_unopened(&notes);
     }
 
     // When each linked device last synced, where it was reached, and those the user syncs with by hand, for the devices
@@ -315,6 +359,11 @@ impl Library {
         let device = self.device().to_owned();
         let conflicts = notes.synced.noted().into_iter().map(Unread::from).collect();
         self.listener.on_event(&Event::Conflicts { device, conflicts });
+    }
+
+    fn tell_unopened(&self, notes: &Notes) {
+        let meetings = notes.synced.unopened.iter().cloned().collect();
+        self.listener.on_event(&Event::Unopened { meetings });
     }
 
     // Without a key, or on a full disk, they live in memory until the next note: they are what a sync said, which

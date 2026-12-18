@@ -95,6 +95,7 @@ internal class CoreSession(
     private val keeping = MutableStateFlow<KeepAudio?>(null)
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
     private val noted = MutableStateFlow(UnreadConflicts.None)
+    private val notOpened = MutableStateFlow(emptySet<String>())
     private val changed = MutableStateFlow(0L)
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
@@ -158,6 +159,10 @@ internal class CoreSession(
 
     // The conflicts of the meetings the user has not read, as the core tells them: none until it has.
     val conflicts: StateFlow<UnreadConflicts> = noted.asStateFlow()
+
+    // The meetings that came from elsewhere and that the user has not opened here, as the core tells them: none until
+    // it has.
+    val unopened: StateFlow<Set<String>> = notOpened.asStateFlow()
 
     // How many times the core told of a change to what a link carries: a meeting, but the one being recorded, which no
     // link sends; a removal; the settings; the devices linked, by key or name, never by the time or the address of a
@@ -424,6 +429,7 @@ internal class CoreSession(
             // By key and name only: the time, the address and the sync by hand are this phone's, which no link carries.
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read.unread()
+            is CoreEvent.Unopened -> notOpened.value = read.meetings
             is CoreEvent.People -> known.value = read.toPeople()
             is CoreEvent.Organisation -> askBoard()
         }

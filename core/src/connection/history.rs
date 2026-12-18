@@ -30,17 +30,19 @@ impl Listener for Told {
 }
 
 impl Told {
-    // The last event of a kind, as the app read it.
-    pub fn last(&self, kind: &str) -> Option<serde_json::Value> {
+    // Every event of a kind, in order, as the app read them.
+    pub fn all(&self, kind: &str) -> Vec<serde_json::Value> {
         let told = self.0.lock().unwrap();
-        let mut events = told.iter().map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap());
-        events.rfind(|event| event["type"] == kind)
+        let events = told.iter().map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap());
+        events.filter(|event| event["type"] == kind).collect()
     }
 
-    // How many events of a kind the app was told.
+    pub fn last(&self, kind: &str) -> Option<serde_json::Value> {
+        self.all(kind).pop()
+    }
+
     pub fn count(&self, kind: &str) -> usize {
-        let told = self.0.lock().unwrap();
-        told.iter().filter(|text| serde_json::from_str::<serde_json::Value>(text).unwrap()["type"] == kind).count()
+        self.all(kind).len()
     }
 }
 

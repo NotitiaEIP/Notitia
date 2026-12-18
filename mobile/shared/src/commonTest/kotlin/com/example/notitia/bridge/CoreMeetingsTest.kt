@@ -131,6 +131,19 @@ class CoreMeetingsTest {
         assertEquals(listOf<CoreRequest>(DismissConflicts("recorded-1", listOf(Shown("title", "computer-1", "phone-2")))), core.applied)
     }
 
+    // The core keeps the meetings unopened: the app shows what it tells, and says when one is opened.
+    @Test
+    fun theMeetingsUnopenedAreShownAsTheCoreTellsThemAndOpeningOneIsSaid() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(emptySet(), kept.unopened.value)
+        core.tell(CoreEvent.Changed(meeting("recorded-2"), at = 0, arrived = Arrival.File))
+        core.tell(CoreEvent.Unopened(setOf("recorded-2")))
+        assertEquals(setOf("recorded-2"), kept.unopened.value)
+        kept.opened("recorded-2")
+        assertEquals(listOf<CoreRequest>(Opened("recorded-2")), core.applied)
+    }
+
     @Test
     fun aChangedMeetingIsShownAsTheCoreTellsIt() {
         val kept = meetings(FakeCore(meeting("recorded-1")))

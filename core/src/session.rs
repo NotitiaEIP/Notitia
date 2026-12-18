@@ -10,7 +10,7 @@ use crate::engine::compiled::Runtimes;
 use crate::engine::lent::{Lender, Offer};
 use crate::engine::{Catalogue, Engines};
 use crate::library::link::{Document, Received};
-use crate::library::{self, Address, Choice, Library, LibraryError, Organise, OrganiseError, Shown};
+use crate::library::{self, Address, Choice, Library, LibraryError, Organise, OrganiseError, Origin, Shown};
 use crate::meeting::{Change, Meeting, MeetingId};
 use crate::opening::{Opening, Scanned};
 use crate::pipeline::Pipeline;
@@ -41,6 +41,8 @@ pub enum Request {
     // The user read the conflicts of a meeting, on this device only: the ones the app showed, so that one noted since
     // stays unread, or all of them when it names none.
     DismissConflicts(MeetingId, Option<Vec<Shown>>),
+    // The user opened a meeting that came from elsewhere: it is no longer told as unopened, on this device only.
+    Opened(MeetingId),
     // The app reached a linked device at this address, by a connection that ended synced: kept on this device only,
     // for the next time it dials (docs/adr/0020-lien-entre-appareils.md, rule 37).
     Reached(PublicKey, Address),
@@ -68,6 +70,7 @@ enum Asked {
     ForgetDevice { key: PublicKey },
     // Without the conflicts shown, all of them.
     DismissConflicts { meeting: MeetingId, conflicts: Option<Vec<Shown>> },
+    Opened { meeting: MeetingId },
     Reached { key: PublicKey, address: Address },
     Organise { change: Organise },
     SyncByHand { key: PublicKey, on: bool },
@@ -89,6 +92,7 @@ impl Request {
                 Asked::Exited { cause } => Request::Exited(cause),
                 Asked::ForgetDevice { key } => Request::ForgetDevice(key),
                 Asked::DismissConflicts { meeting, conflicts } => Request::DismissConflicts(meeting, conflicts),
+                Asked::Opened { meeting } => Request::Opened(meeting),
                 Asked::Reached { key, address } => Request::Reached(key, address),
                 Asked::Organise { change } => Request::Organise(change),
                 Asked::SyncByHand { key, on } => Request::SyncByHand(key, on),
@@ -305,6 +309,7 @@ impl Session {
                 self.library.forget_linked(key);
             }
             Request::DismissConflicts(meeting, shown) => self.library.dismiss_conflicts(&meeting, shown.as_deref()),
+            Request::Opened(meeting) => self.library.opened(&meeting),
             Request::Reached(key, address) => self.library.note_reached(key, address),
             Request::SyncByHand(key, on) => self.library.choose_sync_by_hand(key, on),
             Request::Organise(change) => {
@@ -374,7 +379,7 @@ impl Session {
     // What a linked device sent, once the link has read it: merged with what this device holds, then written, the app
     // told as for a change made here. What was lost for it is said back, for the link to tell (US-103). Only the
     // device that recorded a meeting hears it: a meeting recorded elsewhere wakes no pipeline (T-133).
-    pub(crate) fn receive(&self, document: Document) -> Result<Received, LibraryError> {
+    pub(crate) fn receive(&self, document: Document, origin: &Origin) -> Result<Received, LibraryError> {
         if let Document::Deleted { meeting, .. } = &document
             && self.library.keeps(meeting)
         {
@@ -383,7 +388,7 @@ impl Session {
             self.recorder.forget(&meetings);
             self.pipeline.forget(&meetings);
         }
-        let received = self.library.receive(document)?;
+        let received = self.library.receive(document, origin)?;
         if received.shorter || received.erased {
             self.tidy();
         }
@@ -463,6 +468,7 @@ mod tests {
     const ENGINES: &str = include_str!("../tests/fixtures/bridge/engines.json");
     const DEVICES: &str = include_str!("../tests/fixtures/bridge/devices.json");
     const CONFLICTS: &str = include_str!("../tests/fixtures/bridge/conflicts.json");
+    const UNOPENED: &str = include_str!("../tests/fixtures/bridge/unopened.json");
     const SETTINGS: &str = include_str!("../tests/fixtures/bridge/settings.json");
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
     const ORGANISATION: &str = include_str!("../tests/fixtures/bridge/organisation.json");
@@ -630,6 +636,17 @@ mod tests {
     }
 
     #[test]
+    fn the_meetings_unopened_are_told_and_opened_as_the_apps_read_them() {
+        let fixture: Value = serde_json::from_str(UNOPENED).unwrap();
+        let told = library::Event::Unopened { meetings: vec![id("recorded-5"), id("recorded-6")] };
+        assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
+        let none = library::Event::Unopened { meetings: Vec::new() };
+        assert_eq!(serde_json::to_value(none).unwrap(), fixture["none"]);
+        assert_eq!(Request::read(&fixture["opened"].to_string()), Some(Request::Opened(id("recorded-5"))));
+        assert_eq!(Request::read(r#"{"type":"opened","meeting":"../recorded-5"}"#), None);
+    }
+
+    #[test]
     fn each_request_of_the_organisation_is_one_the_core_reads() {
         let fixture: Value = serde_json::from_str(ORGANISATION).unwrap();
         for request in fixture["requests"].as_array().unwrap() {
@@ -706,8 +723,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (app, session) = opened(&folder);
         let kinds: Vec<Value> = app.told().iter().map(|event| event["type"].clone()).collect();
-        assert_eq!(kinds, ["people", "listed", "settings", "devices", "conflicts", "organisation", "engines"]);
-        assert_eq!(app.told()[6], fixture["events"][0]);
+        assert_eq!(
+            kinds,
+            ["people", "listed", "settings", "devices", "conflicts", "unopened", "organisation", "engines"]
+        );
+        assert_eq!(app.told()[7], fixture["events"][0]);
         assert!(session.engines().speech().is_none());
 
         let offer = Offer::read(&fixture["offer"].to_string()).unwrap();
@@ -955,7 +975,9 @@ mod tests {
         let meeting = app.recorded();
         let deleted =
             Trace::of(&session.meeting(&meeting).unwrap(), stamp(utc_datetime!(2026-12-02 10:00), 0, "computer-1"));
-        let received = session.receive(Document::Deleted { meeting: meeting.clone(), trace: deleted }).unwrap();
+        let received = session
+            .receive(Document::Deleted { meeting: meeting.clone(), trace: deleted }, &Origin::first_sync())
+            .unwrap();
         assert!(received.deleted);
         assert_eq!((app.last_state()["state"].as_str(), files(&folder)), (Some("idle"), vec![]));
         session.hear(0, sound(1_200, 5_000.0, 440.0));
@@ -990,7 +1012,7 @@ mod tests {
             marks: asked_on_the_computer,
             ..failed
         };
-        let received = session.receive(Document::Meeting(again)).unwrap();
+        let received = session.receive(Document::Meeting(again), &Origin::first_sync()).unwrap();
         session.settled();
         assert!(received.ours);
         let MinutesState::Written { minutes } = session.meeting(&id("recorded-1")).unwrap().minutes else {
@@ -1009,10 +1031,10 @@ mod tests {
             recorded_on: Some("computer-1".into()),
             ..crate::meeting::testing::heard("recorded-9")
         };
-        session.receive(Document::Meeting(copy.clone())).unwrap();
+        session.receive(Document::Meeting(copy.clone()), &Origin::first_sync()).unwrap();
         fs::write(folder.path().join("recorded-9.audio"), b"as far as it has come").unwrap();
         let erased = Meeting { audio_erased_at: Some(utc_datetime!(2026-12-03 10:00)), ..copy };
-        let received = session.receive(Document::Meeting(erased)).unwrap();
+        let received = session.receive(Document::Meeting(erased), &Origin::first_sync()).unwrap();
         assert!(received.erased);
         assert_eq!(audios(&folder), 0);
     }
@@ -1173,7 +1195,9 @@ mod tests {
         days_later(&today, 2);
         let chosen =
             r#"{"version":1,"keepAudio":"day","marks":{"keepAudio":{"at":"2026-11-29T08:00:00.000Z/0/computer-1"}}}"#;
-        let received = session.receive(Document::read(&Name::Settings, chosen.as_bytes()).unwrap()).unwrap();
+        let received = session
+            .receive(Document::read(&Name::Settings, chosen.as_bytes()).unwrap(), &Origin::first_sync())
+            .unwrap();
         assert!(received.shorter);
         assert_eq!(audios(&folder), 0);
         assert_eq!(app.told().into_iter().rev().find(|event| event["type"] == "settings").unwrap()["keepAudio"], "day");

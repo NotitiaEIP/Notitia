@@ -340,6 +340,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use std::fs;
     use std::path::Path;
 
@@ -440,7 +441,7 @@ mod tests {
         let key = Identity::draw().unwrap().public();
         let mut received = Devices::default();
         received.link(key, &Card::new("device-2", "Bureau"), &crate::meeting::stamps::stamp(NOW, 0, "device-2"));
-        assert!(library.receive(super::super::link::Document::Devices(received)).is_err());
+        assert!(library.receive(super::super::link::Document::Devices(received), &Origin::first_sync()).is_err());
         assert_eq!(library.standing(&key), Standing::Locked);
         assert_eq!(files(folder.path()), ["device", "lock"]);
     }
@@ -669,7 +670,7 @@ mod tests {
         // The documents of the link are refused as long as the file is a newer app's.
         fn document_is_refused(&self) -> bool {
             let received = super::super::link::Document::Devices(Devices::default());
-            self.receive(received).is_err()
+            self.receive(received, &Origin::first_sync()).is_err()
         }
     }
 

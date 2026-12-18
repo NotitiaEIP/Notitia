@@ -117,6 +117,18 @@ describe("the examples of the core", () => {
     expect(conflicts.dismissShown).toEqual(shown);
   });
 
+  it("tell a meeting that arrived and the ones not opened yet, and open one as the window asks it", () => {
+    const arrived = fixture<CoreEvent[]>("events").flatMap((event) => (event.type === "changed" && event.arrived ? [event.arrived] : []));
+    expect(arrived).toEqual([{ type: "link", key: "d7".repeat(32) }, { type: "file" }]);
+    const unopened = fixture<{ event: CoreEvent; none: CoreEvent; opened: Change }>("unopened");
+    for (const told of [unopened.event, unopened.none]) expect(parseEvent(JSON.stringify(told))).toEqual(told);
+    const told = reduce(initial, unopened.event);
+    expect(told.unopened).toEqual(["recorded-5", "recorded-6"]);
+    expect(reduce(told, unopened.none).unopened).toEqual([]);
+    const opened: Change = { type: "opened", meeting: "recorded-5" };
+    expect(unopened.opened).toEqual(opened);
+  });
+
   it("end a connection as the window reads it, each end counted", () => {
     const ends = fixture<{ synced: ConnectionEnd; refused: ConnectionEnd[]; cut: ConnectionEnd[]; broken: ConnectionEnd; pairing: ConnectionEnd[] }>(
       "connection",
