@@ -128,6 +128,8 @@
     <string name="transcription_progress">Transcription %1$d&#160;%</string>
     <string name="transcription_remaining">environ %1$s</string>
     <string name="meeting_waiting">En attente d’un modèle</string>
+    <string name="meeting_elsewhere">En cours sur %1$s</string>
+    <string name="meeting_elsewhere_unnamed">En cours sur un autre appareil</string>
     <string name="meeting_to_check">À vérifier</string>
     <string name="meeting_unopened">Nouvelle</string>
     <string name="arrival_from_device">De %1$s</string>
@@ -221,6 +223,10 @@
     <string name="minutes_waiting_transcription">La transcription attend un modèle sur ce téléphone.</string>
     <string name="minutes_waiting">Le compte rendu attend un modèle sur ce téléphone.</string>
     <string name="minutes_unheard">Aucun passage n’a pu être transcrit.</string>
+    <string name="minutes_elsewhere_transcript">%1$s termine la transcription. Elle arrivera à la prochaine synchronisation.</string>
+    <string name="minutes_elsewhere_transcript_unnamed">L’appareil qui l’a enregistrée termine la transcription. Elle arrivera à la prochaine synchronisation.</string>
+    <string name="minutes_elsewhere_minutes">%1$s rédige le compte rendu. Il arrivera à la prochaine synchronisation.</string>
+    <string name="minutes_elsewhere_minutes_unnamed">L’appareil qui l’a enregistrée rédige le compte rendu. Il arrivera à la prochaine synchronisation.</string>
     <string name="minutes_rewrite">Rédiger à nouveau</string>
     <string name="minutes_write">Rédiger le compte rendu</string>
     <string name="minutes_no_decisions">Aucune décision.</string>

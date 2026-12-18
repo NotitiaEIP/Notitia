@@ -27,6 +27,10 @@ export const fr = {
     pending: "Compte rendu à venir",
     failed: "Compte rendu en échec",
     unavailable: "Sans compte rendu",
+    hearing: (percent: number, left?: string) => `Transcription ${percent}\u00a0%${left ? ` · environ ${left}` : ""}`,
+    waiting: "En attente d’un modèle",
+    elsewhere: (device?: string) => (device ? `En cours sur ${device}` : "En cours sur un autre appareil"),
+    nothingHeard: "Rien n’a pu être transcrit",
     unsaved: "Écriture en cours…",
   },
 
@@ -74,6 +78,12 @@ export const fr = {
     writingNoEngine:
       "La transcription est faite sur cet ordinateur. Le résumé, les décisions et les actions arriveront avec une prochaine version.",
     writingEngine: "Le compte rendu s’écrit sur cet ordinateur.",
+    // The device that recorded it, named while it is linked to this computer.
+    heardElsewhere: (device?: string) =>
+      `${device ?? "L’appareil qui l’a enregistrée"} termine la transcription. Elle arrivera à la prochaine synchronisation.`,
+    writtenElsewhere: (device?: string) =>
+      `${device ?? "L’appareil qui l’a enregistrée"} rédige le compte rendu. Il arrivera à la prochaine synchronisation.`,
+    nothingHeard: "Aucun passage n’a pu être transcrit.",
     failed: "Le compte rendu n’a pas pu être écrit.",
     unavailable: "Cette réunion n’a pas de compte rendu.",
     rewrite: "Écrire le compte rendu",

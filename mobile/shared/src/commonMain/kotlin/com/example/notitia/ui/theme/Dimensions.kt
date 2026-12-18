@@ -134,6 +134,14 @@ object NotitiaMotion {
     const val ARRIVAL_GLOW_PEAK = 0.4f
     const val ARRIVAL_LINE_MS = 3000
     const val REVEAL_STAGGER_MS = 60
+    // A meeting heard glides to its new share instead of jumping a window at a time, as a download in Safari.
+    const val PROGRESS_GLIDE_MS = 600
+    // While it moves, a light crosses the part heard, then rests: the light of the search's loader, on one bar.
+    const val PROGRESS_LIGHT_MS = 1400
+    const val PROGRESS_LIGHT_REST_MS = 1000
+    // Of the part heard, and of the colour on the accent at its brightest.
+    const val PROGRESS_LIGHT_WIDTH = 0.4f
+    const val PROGRESS_LIGHT_ALPHA = 0.35f
     val easeOut: Easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
     private val emphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     // The curve of UIKit's cross-dissolve.

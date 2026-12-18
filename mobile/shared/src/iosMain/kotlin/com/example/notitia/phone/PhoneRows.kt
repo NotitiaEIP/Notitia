@@ -3,6 +3,7 @@ package com.example.notitia.phone
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.TranscriptLine
@@ -112,11 +113,13 @@ internal fun row(meeting: Meeting, late: Int): MeetingRow {
         summary = written?.minutes?.summary?.takeIf { it.isNotBlank() },
         speakers = meeting.speakers,
         late = late,
-        progress = when {
-            meeting.transcribed != null -> MeetingProgress.Transcribing
-            meeting.minutes is MinutesState.Writing -> MeetingProgress.Writing
-            meeting.minutes is MinutesState.Failed -> MeetingProgress.Failed
-            else -> MeetingProgress.Done
+        // As the core says it: a copy the device that recorded it finishes waits here, as one without a model.
+        progress = when (meeting.stage) {
+            is MeetingStage.Hearing -> MeetingProgress.Transcribing
+            MeetingStage.Writing -> MeetingProgress.Writing
+            MeetingStage.WaitingToHear, MeetingStage.WaitingToWrite, is MeetingStage.Elsewhere -> MeetingProgress.Waiting
+            MeetingStage.Failed -> MeetingProgress.Failed
+            MeetingStage.NeverWritten, MeetingStage.NothingHeard, MeetingStage.Ready -> MeetingProgress.Done
         },
     )
 }

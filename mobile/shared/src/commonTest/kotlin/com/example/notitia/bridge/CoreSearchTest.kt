@@ -189,7 +189,7 @@ class CoreSearchTest {
             key = { key },
             engines = flowOf(lent),
             calls = Dispatchers.Unconfined,
-        ).abilities.value.ask
+        ).canAsk.value
 
         assertTrue(asks(ByteArray(KEY_BYTES), engines))
         assertFalse(asks(key = null, engines), "the core writes no index without a key")

@@ -16,9 +16,11 @@ import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.Owes
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecordingProblem
@@ -107,10 +109,25 @@ class BridgeContractTest {
                     meeting("recorded-3", MinutesState.Failed).copy(audioErasedAt = Instant.parse("2026-12-10T08:00:00Z")),
                     meeting("recorded-4", MinutesState.Unavailable),
                 ),
+                stages = mapOf(
+                    "recorded-2" to MeetingStage.Hearing(10.minutes, left = 2.minutes),
+                    "recorded-3" to MeetingStage.Failed,
+                    "recorded-4" to MeetingStage.NeverWritten,
+                ),
             ),
             CoreEvent.Changed(reviewed, at = 1),
-            CoreEvent.Changed(meeting("recorded-5", MinutesState.Unavailable), at = 0, arrived = Arrival.Link("d7".repeat(32))),
-            CoreEvent.Changed(meeting("recorded-6", MinutesState.Unavailable), at = 0, arrived = Arrival.File),
+            CoreEvent.Changed(
+                meeting("recorded-5", MinutesState.Unavailable),
+                at = 0,
+                arrived = Arrival.Link("d7".repeat(32)),
+                stage = MeetingStage.NeverWritten,
+            ),
+            CoreEvent.Changed(
+                meeting("recorded-6", MinutesState.Unavailable),
+                at = 0,
+                arrived = Arrival.File,
+                stage = MeetingStage.NeverWritten,
+            ),
             CoreEvent.Removed(setOf("recorded-1", "recorded-3")),
             CoreEvent.Unsaved(setOf("recorded-1")),
             CoreEvent.Unsaved(emptySet()),
@@ -335,6 +352,20 @@ class BridgeContractTest {
     fun theFilingOfTheMeetingsIsReadAsTheCoreWritesIt() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("organisation.json").readText()).jsonObject
         assertEquals(CoreEvent.Organisation, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
+    }
+
+    // Each stage, read as the core writes it, and written back the same: none is lost to a name that drifted.
+    @Test
+    fun theStagesAreReadAsTheCoreWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("stages.json").readText()).jsonObject
+        for (example in listOf("event", "ready")) {
+            val told = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(example))
+            assertEquals(fixture.getValue(example), CoreJson.encodeToJsonElement(CoreEvent.serializer(), told), example)
+        }
+        val told = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")) as CoreEvent.Stages
+        assertEquals(MeetingStage.Hearing(10.minutes, left = 2.minutes), told.meetings.getValue("recorded-1"))
+        assertEquals(MeetingStage.Elsewhere("computer-1", Owes.Minutes), told.meetings.getValue("recorded-7"))
+        assertEquals(MeetingStage.NothingHeard, told.meetings.getValue("recorded-10"))
     }
 
     // Who is who, read as the core writes it: each spelling with its place, each meeting with its people, and the other

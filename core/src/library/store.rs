@@ -18,6 +18,7 @@ use crate::format::{self, versioned};
 use crate::meeting::{Meeting, MeetingId, Trace};
 use crate::secret::Key;
 use crate::secret::noise::Identity;
+use crate::stage::every_passage_failed;
 
 // The names the Kotlin app gave: the core takes over the folder of a phone as it stands.
 const EXTENSION: &str = ".notitia";
@@ -91,6 +92,8 @@ pub(super) enum Found<T> {
 pub(super) struct Loaded {
     // Without their lines.
     pub meetings: Vec<Meeting>,
+    // Those whose every passage failed, read in their lines before these were left out (src/stage.rs).
+    pub unheard: HashSet<MeetingId>,
     // The index to keep, when the folder no longer says what the last one did.
     pub index: Option<Index>,
     // Read from a file written in clear, before the files were sealed: to be written again, sealed.
@@ -245,7 +248,7 @@ impl Store {
         let unusable = file.is_some() && known.is_none();
         let known = known.unwrap_or_default();
         let mut index = Index::read_at(now);
-        let (mut meetings, mut clear) = (Vec::new(), Vec::new());
+        let (mut meetings, mut clear, mut unheard) = (Vec::new(), Vec::new(), HashSet::new());
         let mut trusted = 0;
         let (mut audios, mut files, mut unfinished) = (Vec::new(), HashSet::new(), Vec::new());
         let mut searches = Vec::new();
@@ -273,23 +276,29 @@ impl Store {
                 // Its size and date before its words: a file that changes in between is kept newer than its date
                 // says, and the next launch reads it again. The other way round would hide the change.
                 let file = fs::metadata(self.directory.join(name)).ok().as_ref().and_then(Stat::of);
-                let (meeting, sealed) = match file.and_then(|file| known.trusted(&id, file)) {
-                    Some(kept) => {
+                let (meeting, failed, sealed) = match file.and_then(|file| known.trusted(&id, file)) {
+                    Some((kept, failed)) => {
                         trusted += 1;
-                        (kept.clone(), true)
+                        (kept.clone(), failed, true)
                     }
                     None => match self.decode(&id) {
                         // Under another name, deleting the meeting would miss its file and bring it back at each
                         // launch.
-                        Ok((read, sealed)) if read.id == id => (Meeting { transcript: Vec::new(), ..read }, sealed),
+                        Ok((read, sealed)) if read.id == id => {
+                            let failed = every_passage_failed(&read.transcript);
+                            (Meeting { transcript: Vec::new(), ..read }, failed, sealed)
+                        }
                         _ => continue,
                     },
                 };
                 // Never in the index while in clear: an index that trusted it would keep it so for ever.
                 if !sealed {
-                    clear.push(id);
+                    clear.push(id.clone());
                 } else if let Some(file) = file {
-                    index.keep(file, meeting.clone());
+                    index.keep(file, meeting.clone(), failed);
+                }
+                if failed {
+                    unheard.insert(id);
                 }
                 meetings.push(meeting);
             }
@@ -307,7 +316,7 @@ impl Store {
             let _ = fs::remove_file(self.directory.join(name));
         }
         let unchanged = !unusable && trusted == known.len() && trusted == index.len();
-        Ok(Loaded { meetings, index: (!unchanged).then_some(index), clear, deleted, unfinished })
+        Ok(Loaded { meetings, unheard, index: (!unchanged).then_some(index), clear, deleted, unfinished })
     }
 
     // A cache: when it cannot be written, or without a key, the next launch reads the files again.
@@ -974,7 +983,7 @@ mod tests {
         fs::write(store.directory.join(FILE), V1_BY_KOTLIN).unwrap();
         let mut before = Index::read_at(BEFORE);
         let file = Stat::of(&fs::metadata(store.directory.join(FILE)).unwrap()).unwrap();
-        before.keep(file, store.read(&id("recorded-1")).unwrap());
+        before.keep(file, store.read(&id("recorded-1")).unwrap(), false);
         fs::write(store.directory.join(INDEX), before.encode().unwrap()).unwrap();
         assert!(holds(store.directory.join(INDEX), "Revue de sprint"));
         assert_eq!(ids(&store), ["recorded-1"]);
@@ -1028,7 +1037,8 @@ mod tests {
             |file, _| Some(file[..20].into()),
             // As the app wrote it before the seal: it trusted files in clear.
             |_, json| Some(json.into_bytes()),
-            |_, json| resealed(key(1), json.replace("\"version\":1,", "\"version\":2,")),
+            // Before it kept which meetings nothing was heard of.
+            |_, json| resealed(key(1), json.replace("\"version\":2,", "\"version\":1,")),
             |_, json| resealed(key(1), json.replace("\"format\":2,", "\"format\":1,")),
             |_, json| resealed(key(2), json),
         ];

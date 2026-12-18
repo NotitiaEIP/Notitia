@@ -4,9 +4,9 @@ import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
 import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
-import { type Owed, isRecording, owedMinutes, placeOf, speechStatus, titleOf } from "../state";
+import { isRecording, owedBy, placeOf, stageOf, titleOf } from "../state";
 import { t } from "../strings";
-import type { Edit, Line, Meeting } from "../wire";
+import type { Edit, Line, Meeting, Stage } from "../wire";
 import { actionRow } from "./actionRow";
 import { sendMeeting } from "./meetingFile";
 import { openSettings } from "./settings";
@@ -45,6 +45,26 @@ function field(value: string, label: string, save: (text: string) => void, rows 
   area.addEventListener("change", () => save(area.value));
   queueMicrotask(fit);
   return area;
+}
+
+// What the minutes block says of minutes there is nothing to read of, as the phone's screen says it. owedBy names the
+// device that recorded it, while it is linked to this computer.
+function notice(stage: Stage | undefined, owedBy: string | undefined): string {
+  switch (stage?.type) {
+    case "hearing":
+    case "waitingToHear":
+      return t.detail.writingAfterTranscript;
+    case "writing":
+      return t.detail.writingEngine;
+    case "waitingToWrite":
+      return t.detail.writingNoEngine;
+    case "elsewhere":
+      return stage.owes === "transcript" ? t.detail.heardElsewhere(owedBy) : t.detail.writtenElsewhere(owedBy);
+    case "failed":
+      return t.detail.failed;
+    default:
+      return t.detail.unavailable;
+  }
 }
 
 export function detailPane(app: App): HTMLElement {
@@ -172,6 +192,7 @@ export function detailPane(app: App): HTMLElement {
 
     const sections: HTMLElement[] = [];
     const minutes = meeting.minutes;
+    const stage = stageOf(state, meeting.id);
     const shown = minutesShown(meeting);
     if (minutes.type === "written" && shown) {
       const { summary: text, decisions, actions } = shown;
@@ -190,7 +211,7 @@ export function detailPane(app: App): HTMLElement {
                 h("p", { class: "muted small-text" }, t.edit.summaryHelp),
                 summaryEdited && h("button", { class: "link", type: "button", onclick: () => retype({ type: "retypeSummary" }) }, t.edit.revert),
               )
-            : h("p", { class: "summary" }, text || t.detail.noSummary),
+            : h("p", { class: "summary" }, text || (stage?.type === "nothingHeard" ? t.detail.nothingHeard : t.detail.noSummary)),
         ),
         h(
           "section",
@@ -218,12 +239,10 @@ export function detailPane(app: App): HTMLElement {
         ),
       );
     } else {
-      const owed = owedMinutes(meeting, state.engines);
-      const waiting: Record<Owed, string> = { transcript: t.detail.writingAfterTranscript, writer: t.detail.writingNoEngine, writing: t.detail.writingEngine };
-      const message = minutes.type === "writing" ? waiting[owed] : minutes.type === "failed" ? t.detail.failed : t.detail.unavailable;
-      const again = minutes.type !== "writing" && !live && !trashed;
+      const message = notice(stage, owedBy(stage, state.devices));
+      const again = (stage?.type === "failed" || stage?.type === "neverWritten") && !live && !trashed;
       // The transcript comes first: while no model hears it, the way to the engines is shown where the user looks.
-      const noEar = minutes.type === "writing" && !live && owed === "transcript" && speechStatus(state.engines).kind !== "ready";
+      const noEar = stage?.type === "waitingToHear" && !live;
       sections.push(
         h(
           "section",
@@ -235,7 +254,7 @@ export function detailPane(app: App): HTMLElement {
             h(
               "button",
               { class: "button", type: "button", onclick: () => void app.change({ type: "rewrite", meeting: meeting.id }) },
-              minutes.type === "failed" ? t.retry : t.detail.rewrite,
+              stage?.type === "failed" ? t.retry : t.detail.rewrite,
             ),
         ),
       );
@@ -404,6 +423,7 @@ export function detailPane(app: App): HTMLElement {
       state.detailError === previous.detailError &&
       meetingOf(state) === meetingOf(previous) &&
       state.engines === previous.engines &&
+      stageOf(state, state.selectedId ?? "") === stageOf(previous, previous.selectedId ?? "") &&
       state.organisation === previous.organisation &&
       state.conflicts === previous.conflicts &&
       state.devices === previous.devices &&

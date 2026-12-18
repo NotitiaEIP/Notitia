@@ -18,6 +18,7 @@ pub mod search;
 pub mod secret;
 pub mod session;
 pub mod speech;
+pub mod stage;
 #[cfg(test)]
 mod testing;
 

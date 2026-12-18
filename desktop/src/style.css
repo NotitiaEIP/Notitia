@@ -491,6 +491,7 @@ ol {
 }
 
 .meeting-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -550,6 +551,68 @@ ol {
 .meeting-row.selected .meeting-meta,
 .meeting-row.selected .meeting-sub {
   color: color-mix(in srgb, var(--on-accent) 82%, transparent);
+}
+
+/* What the core says of a meeting that is not ready: its figures keep their width as they change. */
+.meeting-sub.stage {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- A meeting heard: the bar at the foot of its row, in its margins, as a page loading under Safari's address bar.
+   It keeps the height of the row. list.ts glides it to each window; while it moves, a light crosses the part heard
+   in 1.4 s then rests 1 s (LIGHT_MS), the light of the phone's card and of the search's loader. --light, a negative
+   delay, lets a row drawn again light where it was. */
+.progress {
+  position: absolute;
+  right: var(--space-m);
+  bottom: 3px;
+  left: var(--space-m);
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--separator);
+}
+
+.progress-fill {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.progress-fill::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 35%), transparent);
+  transform: translateX(-100%);
+  animation: progress-light 2400ms var(--light, 0ms) infinite;
+  content: "";
+}
+
+@keyframes progress-light {
+  0% {
+    transform: translateX(-100%);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.58, 1);
+  }
+  58.33% {
+    transform: translateX(250%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.meeting-row.selected .progress {
+  background: color-mix(in srgb, var(--on-accent) 30%, transparent);
+}
+
+.meeting-row.selected .progress-fill {
+  background: var(--on-accent);
 }
 
 /* ---- A meeting arrived from another device or a file */
@@ -1339,6 +1402,9 @@ body.floating {
   .live-dot,
   .arrivals-pill {
     animation: none;
+  }
+  .progress-fill::after {
+    display: none;
   }
   .meter-fill {
     transition: none;

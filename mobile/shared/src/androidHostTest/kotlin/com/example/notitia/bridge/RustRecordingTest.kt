@@ -1,6 +1,6 @@
 package com.example.notitia.bridge
 
-import com.example.notitia.meeting.Abilities
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.recording.FakeMicrophone
@@ -46,11 +46,11 @@ class RustRecordingTest {
             assertEquals(listOf("$meeting.audio", "$meeting.notitia"), files())
             recording.stop()
             recording.state.first { it == RecorderState.Idle }
-            // No engine lent: the meeting waits for a model, not heard yet, its minutes owed.
+            // No engine lent: the meeting waits for a model, not heard yet, its minutes owed, as the core says it.
             val kept = meetings.meetings.first { listed -> listed.orEmpty().any { it.id == meeting && it.duration == 2.seconds } }
             val waiting = kept.orEmpty().single { it.id == meeting }
             assertEquals(Pair(Duration.ZERO, MinutesState.Writing), waiting.transcribed to waiting.minutes)
-            assertEquals(Abilities.None, meetings.abilities.value)
+            assertEquals(MeetingStage.WaitingToHear, waiting.stage)
             assertEquals(64_000, core.sound(meeting, fromMs = 0, lengthMs = 2_000).pcm?.size)
             meetings.delete(setOf(meeting))
             meetings.meetings.first { listed -> listed.orEmpty().none { it.id == meeting } }

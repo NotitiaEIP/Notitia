@@ -2,7 +2,6 @@ package com.example.notitia.bridge
 
 import com.example.notitia.ai.Engine
 import com.example.notitia.ai.OfferedModel
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
@@ -10,6 +9,7 @@ import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
@@ -93,7 +93,7 @@ internal class CoreSession(
     // changes by compare-and-set, so no change is lost between two threads.
     private val told = MutableStateFlow(emptyList<Meeting>())
     private val recording = MutableStateFlow<RecorderState>(RecorderState.Idle)
-    private val able = MutableStateFlow(Abilities.None)
+    private val asking = MutableStateFlow(false)
     private val keeping = MutableStateFlow<KeepAudio?>(null)
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
     private val noted = MutableStateFlow(UnreadConflicts.None)
@@ -153,7 +153,7 @@ internal class CoreSession(
 
     val recorderChanges: Flow<RecorderState> = recorderSteps.asSharedFlow()
 
-    val abilities: StateFlow<Abilities> = able.asStateFlow()
+    val canAsk: StateFlow<Boolean> = asking.asStateFlow()
 
     // null until the core has said, and for good when it could not open.
     val keepAudio: StateFlow<KeepAudio?> = keeping.asStateFlow()
@@ -405,7 +405,7 @@ internal class CoreSession(
         when (val read = readEvent(event)) {
             null -> Unit
             is CoreEvent.Listed -> {
-                list { read.meetings }
+                list { read.staged() }
                 askBoard()
             }
             is CoreEvent.Changed -> {
@@ -415,7 +415,7 @@ internal class CoreSession(
                     told.filterNot { it.id == read.meeting.id }.toMutableList().apply {
                         // Bounded: after an event this app could not read, a place past the end must not throw into
                         // the core.
-                        add(read.at.coerceIn(0, size), read.meeting)
+                        add(read.at.coerceIn(0, size), read.meeting.copy(stage = read.stage))
                     }
                 }
                 if (was?.holdsActions() == true || read.meeting.holdsActions()) askBoard()
@@ -424,6 +424,13 @@ internal class CoreSession(
                     val arrived = Arrived(read.meeting.id, arrival.origin())
                     notSeen.update { it + (arrived.meeting to arrived.origin) }
                     arrivedSteps.tryEmit(arrived)
+                }
+            }
+            // The same meetings, kept as they are when their stage is: a card moved by nothing is not drawn again.
+            is CoreEvent.Stages -> list { told ->
+                told.map { meeting ->
+                    val stage = read.meetings[meeting.id] ?: MeetingStage.Ready
+                    if (stage == meeting.stage) meeting else meeting.copy(stage = stage)
                 }
             }
             is CoreEvent.Removed -> {
@@ -436,11 +443,7 @@ internal class CoreSession(
             is CoreEvent.Board -> if (read.today == day.value) placed.value = read.among(told.value)
             is CoreEvent.Unsaved -> behind.value = read.meetings
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
-            is CoreEvent.Engines -> able.value = Abilities(
-                hear = read.speech.isNotEmpty(),
-                write = read.text.isNotEmpty(),
-                ask = keyed && read.embedding.isNotEmpty() && read.text.isNotEmpty(),
-            )
+            is CoreEvent.Engines -> asking.value = keyed && read.embedding.isNotEmpty() && read.text.isNotEmpty()
             is CoreEvent.Found -> tellSearch(read.search, read.toReply())
             is CoreEvent.Answer -> tellSearch(read.search, read.toReply())
             is CoreEvent.Suggestions -> suggested.value = read.words

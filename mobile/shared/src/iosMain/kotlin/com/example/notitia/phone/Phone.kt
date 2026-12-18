@@ -111,7 +111,7 @@ class Watch internal constructor(private val job: Job) {
     fun cancel() = job.cancel()
 }
 
-enum class MeetingProgress { Transcribing, Writing, Failed, Done }
+enum class MeetingProgress { Transcribing, Writing, Waiting, Failed, Done }
 
 // title is null until the user names it, summary until the minutes are written.
 data class MeetingRow(

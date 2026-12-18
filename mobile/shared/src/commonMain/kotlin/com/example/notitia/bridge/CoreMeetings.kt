@@ -1,6 +1,5 @@
 package com.example.notitia.bridge
 
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
@@ -20,7 +19,7 @@ import kotlinx.datetime.LocalDate
 internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override val meetings: StateFlow<List<Meeting>?> = session.meetings
     override val unsaved: StateFlow<Set<String>> = session.unsaved
-    override val abilities: StateFlow<Abilities> = session.abilities
+    override val canAsk: StateFlow<Boolean> = session.canAsk
     override val board: StateFlow<ActionBoard?> = session.board
     override val lingering: StateFlow<Set<ActionId>> = session.lingering
     override val conflicts: StateFlow<UnreadConflicts> = session.conflicts

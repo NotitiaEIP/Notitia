@@ -43,8 +43,8 @@ import com.example.notitia.ui.actions.lists
 import com.example.notitia.ui.components.CenteredContent
 import com.example.notitia.ui.components.NotitiaTabBar
 import com.example.notitia.ui.components.offerUndo
-import com.example.notitia.ui.components.rememberToday
 import com.example.notitia.ui.components.rememberMicrophoneAccess
+import com.example.notitia.ui.components.rememberToday
 import com.example.notitia.ui.meetings.FollowArrivals
 import com.example.notitia.ui.meetings.MeetingSelection
 import com.example.notitia.ui.meetings.MeetingsScreen
@@ -53,7 +53,7 @@ import com.example.notitia.ui.meetings.OpenFileSheet
 import com.example.notitia.ui.meetings.SelectionToolbar
 import com.example.notitia.ui.meetings.label
 import com.example.notitia.ui.meetings.listItem
-import com.example.notitia.ui.meetings.status
+import com.example.notitia.ui.meetings.owedBy
 import com.example.notitia.ui.minutes.MinutesRoute
 import com.example.notitia.ui.minutes.toMinutes
 import com.example.notitia.ui.navigation.Tab
@@ -67,11 +67,11 @@ import com.example.notitia.ui.search.SearchState
 import com.example.notitia.ui.search.move
 import com.example.notitia.ui.settings.SettingsRoute
 import com.example.notitia.ui.theme.NotitiaTheme
+import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.theme.SelectionStyle
 import com.example.notitia.ui.theme.SystemBarsFollow
 import com.example.notitia.ui.theme.ThemeChoice
 import com.example.notitia.ui.theme.isDark
-import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.theme.reducedMotion
 import com.example.notitia.ui.theme.selectionStyle
 import kotlinx.coroutines.launch
@@ -100,12 +100,11 @@ fun App(
     val darkTheme = theme.isDark()
     SystemBarsFollow(darkTheme)
     val meetingsModel = viewModel {
-        MeetingsViewModel(notitia.meetings, notitia.recording, notitia.clock)
+        MeetingsViewModel(notitia.meetings, notitia.recording)
     }
     val kept = meetingsModel.meetings.collectAsStateWithLifecycle()
     val recorder = meetingsModel.recording.collectAsStateWithLifecycle()
-    val abilities by meetingsModel.abilities.collectAsStateWithLifecycle()
-    val pace by meetingsModel.pace.collectAsStateWithLifecycle()
+    val canAsk by meetingsModel.canAsk.collectAsStateWithLifecycle()
     val board by meetingsModel.board.collectAsStateWithLifecycle()
     val lingering by meetingsModel.lingering.collectAsStateWithLifecycle()
     val conflicts by meetingsModel.conflicts.collectAsStateWithLifecycle()
@@ -137,7 +136,8 @@ fun App(
         @Composable
         fun Meeting.item() =
             listItem(
-                status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)),
+                late = placed.lateByMeeting[id] ?: 0,
+                owedBy = stage.owedBy(devices),
                 toCheck = id in conflicts,
                 unopened = id in unopened,
             )
@@ -278,7 +278,6 @@ fun App(
                             MinutesRoute(
                                 meeting = openedMeeting.first,
                                 item = openedMeeting.second,
-                                abilities = abilities,
                                 transcript = { meetingsModel.transcript(openedMeeting.first.id) },
                                 onSetDone = meetingsModel::setDone,
                                 onRewrite = { meetingsModel.rewrite(openedMeeting.first.id) },
@@ -357,7 +356,7 @@ fun App(
                                 Tab.Search -> SearchScreen(
                                     meetings = meetings,
                                     state = search,
-                                    canAsk = abilities.ask,
+                                    canAsk = canAsk,
                                     historyOpen = historyDrawer.isOpen,
                                     onOpenHistory = { scope.launch { historyDrawer.move(open = true, reduced) } },
                                     onOpenMeeting = { openedMeetingId = it },

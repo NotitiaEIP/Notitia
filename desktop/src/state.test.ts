@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owedMinutes, placeOf, reduce, speechStatus, unfinished } from "./state";
-import type { ConnectionEnd, CoreEvent, Engines, Meeting, People, Refusal } from "./wire";
+import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owed, owedBy, placeOf, reduce, speechStatus } from "./state";
+import type { ConnectionEnd, CoreEvent, Engines, Meeting, People, Refusal, Stage } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
   return {
@@ -143,22 +143,31 @@ describe("what the settings say of the transcription", () => {
   });
 });
 
-describe("what minutes still owed wait for", () => {
-  const engines = (text: number): Engines => ({
-    speech: [{ name: "whisper-small-q8_0", remote: false }],
-    text: Array.from({ length: text }, () => ({ name: "writer", remote: false })),
-    embedding: [],
-    refused: [],
+describe("the stage of each meeting, as the core tells it", () => {
+  const heard: Stage = { type: "hearing", heardMs: 600_000, leftMs: 120_000 };
+  const told = (events: CoreEvent[]) => events.reduce(reduce, initial).stages;
+
+  it("comes with its meeting, and goes with it", () => {
+    const listed: CoreEvent = { type: "listed", meetings: [meeting("a"), meeting("b")], stages: { a: heard } };
+    expect(told([listed])).toEqual({ a: heard });
+    expect(told([listed, { type: "changed", meeting: meeting("b"), at: 1, stage: { type: "writing" } }])).toEqual({ a: heard, b: { type: "writing" } });
+    expect(told([listed, { type: "changed", meeting: meeting("a"), at: 0 }])).toEqual({});
+    expect(told([listed, { type: "removed", meetings: ["a"] }])).toEqual({});
   });
 
-  it("is the transcript first, whatever the writer", () => {
-    expect(owedMinutes(meeting("a", { transcribedMs: 0 }), engines(0))).toBe("transcript");
-    expect(owedMinutes(meeting("a", { transcribedMs: 30_000 }), engines(1))).toBe("transcript");
+  it("is the table the engines move, whole", () => {
+    const listed: CoreEvent = { type: "listed", meetings: [meeting("a")], stages: { a: heard } };
+    expect(told([listed, { type: "stages", meetings: { a: { type: "waitingToHear" } } }])).toEqual({ a: { type: "waitingToHear" } });
+    expect(told([listed, { type: "stages", meetings: {} }])).toEqual({});
+    expect(told([{ type: "listed", meetings: [meeting("a")] }])).toEqual({});
   });
 
-  it("is a writer once the transcript is whole, unless there is one", () => {
-    expect(owedMinutes(meeting("a"), engines(0))).toBe("writer");
-    expect(owedMinutes(meeting("a"), engines(1))).toBe("writing");
+  it("names the device that owes the rest while it is linked", () => {
+    const away: Stage = { type: "elsewhere", device: "phone-1", owes: "minutes" };
+    const devices = [{ key: "k", device: "phone-1", name: "Pixel 10" }];
+    expect(owedBy(away, devices)).toBe("Pixel 10");
+    expect(owedBy(away, [])).toBeUndefined();
+    expect(owedBy(heard, devices)).toBeUndefined();
   });
 });
 
@@ -192,10 +201,16 @@ describe("the small window of a recording", () => {
 
 describe("a meeting sent as a file", () => {
   it("warns that it leaves unfinished while its transcript or its minutes are owed", () => {
-    expect(unfinished(meeting("a", { transcribedMs: 30_000 }))).toBe(true);
-    expect(unfinished(meeting("a"))).toBe(true);
-    expect(unfinished(meeting("a", { minutes: { type: "failed" } }))).toBe(false);
-    expect(unfinished(meeting("a", { minutes: { type: "written", minutes: { summary: "", decisions: [], actions: [] } } }))).toBe(false);
+    const owing: Stage[] = [
+      { type: "hearing", heardMs: 0 },
+      { type: "waitingToHear" },
+      { type: "writing" },
+      { type: "waitingToWrite" },
+      { type: "elsewhere", device: "phone-1", owes: "transcript" },
+    ];
+    for (const stage of owing) expect(owed(stage)).toBe(true);
+    const settled: (Stage | undefined)[] = [{ type: "failed" }, { type: "neverWritten" }, { type: "nothingHeard" }, undefined];
+    for (const stage of settled) expect(owed(stage)).toBe(false);
   });
 
   it("says a meeting deleted here rather than nothing, and a file of nothing is damaged", () => {

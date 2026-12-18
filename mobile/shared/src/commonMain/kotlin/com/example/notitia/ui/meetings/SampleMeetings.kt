@@ -1,6 +1,7 @@
 package com.example.notitia.ui.meetings
 
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.ui.minutes.Minutes
@@ -45,6 +46,8 @@ fun sampleMeetings(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefa
             transcript = (written.actions.mapNotNull { it.source }.map { TranscriptLine(it.at, it.quote, it.speaker) } +
                 sampleSaid(id)).sortedBy { it.at },
             minutes = if (writing) MinutesState.Writing else MinutesState.Written(written),
+            // As the core tells it once lent, for the previews that have no core.
+            stage = if (writing) MeetingStage.Writing else MeetingStage.Ready,
         )
     }
     val (lucas, clement, nathan) = sampleSpeakers
@@ -96,7 +99,7 @@ private fun sampleSaid(id: String): List<TranscriptLine> {
 fun sampleItems(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefault()): List<MeetingListItem> {
     val late = sampleBoard(now, timeZone).lateByMeeting
     return sampleMeetings(now, timeZone).map { meeting ->
-        meeting.listItem(checkNotNull(meeting.title), meeting.minutes.status(late[meeting.id] ?: 0))
+        meeting.listItem(checkNotNull(meeting.title), late = late[meeting.id] ?: 0)
     }
 }
 

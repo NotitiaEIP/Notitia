@@ -1,9 +1,9 @@
 package com.example.notitia.ui.meetings
 
 import androidx.compose.runtime.Composable
-import com.example.notitia.meeting.Abilities
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingStatus
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -21,7 +21,14 @@ data class MeetingListItem(
     val duration: Duration,
     // In the order they first spoke, which gives each one its colour.
     val speakers: List<String>,
-    val status: MeetingStatus,
+    // Where it stands, as the core says.
+    val stage: MeetingStage = MeetingStage.Ready,
+    // Opens the card, as a mail's first lines in Gmail.
+    val summary: String? = null,
+    // What the core's board counts late in it, said in red on its line.
+    val late: Int = 0,
+    // The name of the device that owes the rest of it, while it is linked to this one.
+    val owedBy: String? = null,
     // A value of it this device and another both wrote, which the user has not read yet.
     val toCheck: Boolean = false,
     // Came from another device or a file, and not opened here yet.
@@ -31,43 +38,39 @@ data class MeetingListItem(
     val participants: Int get() = speakers.size.coerceAtLeast(1)
 }
 
-// From what the core holds of the meeting and what the engines of this device can do now. late is what the core's
-// board counts late in it, remaining the time left to hear it, once the pace of the core is seen.
-fun Meeting.status(abilities: Abilities, late: Int = 0, remaining: Duration? = null): MeetingStatus {
-    val heard = transcribed
-    return when {
-        heard != null -> if (abilities.hear) MeetingStatus.Transcribing(share(heard, duration), remaining) else MeetingStatus.Waiting
-        minutes == MinutesState.Writing -> if (abilities.write) MeetingStatus.WritingMinutes else MeetingStatus.Waiting
-        else -> minutes.status(late)
-    }
-}
+fun Meeting.listItem(
+    title: String,
+    late: Int = 0,
+    owedBy: String? = null,
+    toCheck: Boolean = false,
+    unopened: Boolean = false,
+) = MeetingListItem(
+    id = id,
+    title = title,
+    startedAt = startedAt,
+    duration = duration,
+    speakers = speakers,
+    stage = stage,
+    summary = (minutes as? MinutesState.Written)?.minutes?.summary?.ifBlank { null },
+    late = late,
+    owedBy = owedBy,
+    toCheck = toCheck,
+    unopened = unopened,
+)
 
-// While it is recorded the core may have heard past the duration it last told (ADR 0012): never past the end.
-private fun share(heard: Duration, of: Duration): Float =
-    if (of <= Duration.ZERO) 0f else (heard / of).toFloat().coerceIn(0f, 1f)
-
-fun MinutesState.status(late: Int): MeetingStatus = when (this) {
-    MinutesState.Writing -> MeetingStatus.WritingMinutes
-    is MinutesState.Written -> MeetingStatus.Ready(summary = minutes.summary.ifBlank { null }, late = late)
-    MinutesState.Failed, MinutesState.Unavailable -> MeetingStatus.Ready()
-}
-
-fun Meeting.listItem(title: String, status: MeetingStatus, toCheck: Boolean = false, unopened: Boolean = false) =
-    MeetingListItem(
-        id = id,
-        title = title,
-        startedAt = startedAt,
-        duration = duration,
-        speakers = speakers,
-        status = status,
-        toCheck = toCheck,
-        unopened = unopened,
-    )
+// The name of the device a meeting waits for, while it is linked to this one.
+fun MeetingStage.owedBy(devices: List<LinkedDevice>): String? =
+    (this as? MeetingStage.Elsewhere)?.let { away -> devices.firstOrNull { it.device == away.device }?.name }
 
 // A meeting the user has not named is called after the moment it was recorded.
 @Composable
-fun Meeting.listItem(status: MeetingStatus, toCheck: Boolean = false, unopened: Boolean = false): MeetingListItem {
+fun Meeting.listItem(
+    late: Int = 0,
+    owedBy: String? = null,
+    toCheck: Boolean = false,
+    unopened: Boolean = false,
+): MeetingListItem {
     val start = startedAt.toLocalDateTime(TimeZone.currentSystemDefault())
     val shown = title ?: stringResource(Res.string.recording_title, shortDateLabel(start.date), clockTime(start.time))
-    return listItem(shown, status, toCheck, unopened)
+    return listItem(shown, late, owedBy, toCheck, unopened)
 }

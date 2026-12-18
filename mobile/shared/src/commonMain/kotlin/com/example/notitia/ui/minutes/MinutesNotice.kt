@@ -1,11 +1,13 @@
 package com.example.notitia.ui.minutes
 
-import com.example.notitia.meeting.Abilities
-import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MinutesState
-import com.example.notitia.meeting.TranscriptLine
-import com.example.notitia.meeting.WrittenMinutes
+import androidx.compose.runtime.Composable
+import com.example.notitia.meeting.MeetingStage
+import com.example.notitia.meeting.Owes
 import notitia.shared.generated.resources.Res
+import notitia.shared.generated.resources.minutes_elsewhere_minutes
+import notitia.shared.generated.resources.minutes_elsewhere_minutes_unnamed
+import notitia.shared.generated.resources.minutes_elsewhere_transcript
+import notitia.shared.generated.resources.minutes_elsewhere_transcript_unnamed
 import notitia.shared.generated.resources.minutes_failed
 import notitia.shared.generated.resources.minutes_rewrite
 import notitia.shared.generated.resources.minutes_transcribing
@@ -16,32 +18,46 @@ import notitia.shared.generated.resources.minutes_waiting_transcription
 import notitia.shared.generated.resources.minutes_write
 import notitia.shared.generated.resources.minutes_writing
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // What the minutes screen says in place of minutes there is nothing to read of, and the button that asks for them
-// again, when there is one.
-enum class MinutesNotice(val text: StringResource, val rewrite: StringResource? = null) {
+// again, when there is one. unnamed for a meeting owed by a device no longer linked, whose name this one forgot.
+enum class MinutesNotice(
+    val text: StringResource,
+    val rewrite: StringResource? = null,
+    val unnamed: StringResource? = null,
+) {
     Hearing(Res.string.minutes_transcribing),
     WaitingToHear(Res.string.minutes_waiting_transcription),
     Writing(Res.string.minutes_writing),
     WaitingToWrite(Res.string.minutes_waiting),
+    HeardElsewhere(Res.string.minutes_elsewhere_transcript, unnamed = Res.string.minutes_elsewhere_transcript_unnamed),
+    WrittenElsewhere(Res.string.minutes_elsewhere_minutes, unnamed = Res.string.minutes_elsewhere_minutes_unnamed),
     Failed(Res.string.minutes_failed, Res.string.minutes_rewrite),
     NeverWritten(Res.string.minutes_unavailable, Res.string.minutes_write),
     NothingHeard(Res.string.minutes_unheard),
 }
 
-// From what the core holds of the meeting and what the engines of this device can do now. everyPassageFailed is read
-// in the lines, only for minutes written empty: an engine that failed on each passage is not a meeting where nothing
-// was said.
-fun Meeting.minutesNotice(abilities: Abilities, everyPassageFailed: Boolean): MinutesNotice? {
-    if (transcribed != null) return if (abilities.hear) MinutesNotice.Hearing else MinutesNotice.WaitingToHear
-    return when (val state = minutes) {
-        MinutesState.Writing -> if (abilities.write) MinutesNotice.Writing else MinutesNotice.WaitingToWrite
-        MinutesState.Failed -> MinutesNotice.Failed
-        MinutesState.Unavailable -> MinutesNotice.NeverWritten
-        is MinutesState.Written -> MinutesNotice.NothingHeard.takeIf { everyPassageFailed && state.minutes.isEmpty() }
+// None for minutes there is something to read of.
+fun MeetingStage.notice(): MinutesNotice? = when (this) {
+    is MeetingStage.Hearing -> MinutesNotice.Hearing
+    MeetingStage.WaitingToHear -> MinutesNotice.WaitingToHear
+    MeetingStage.Writing -> MinutesNotice.Writing
+    MeetingStage.WaitingToWrite -> MinutesNotice.WaitingToWrite
+    is MeetingStage.Elsewhere -> when (owes) {
+        Owes.Transcript -> MinutesNotice.HeardElsewhere
+        Owes.Minutes -> MinutesNotice.WrittenElsewhere
     }
+    MeetingStage.Failed -> MinutesNotice.Failed
+    MeetingStage.NeverWritten -> MinutesNotice.NeverWritten
+    MeetingStage.NothingHeard -> MinutesNotice.NothingHeard
+    MeetingStage.Ready -> null
 }
 
-fun WrittenMinutes.isEmpty(): Boolean = summary.isBlank() && decisions.isEmpty() && actions.isEmpty()
-
-fun everyPassageFailed(lines: List<TranscriptLine>): Boolean = lines.isNotEmpty() && lines.all { it.text.isNullOrBlank() }
+// owedBy: the name of the device the meeting waits for, when it is linked.
+@Composable
+fun MinutesNotice.said(owedBy: String?): String = when {
+    unnamed == null -> stringResource(text)
+    owedBy == null -> stringResource(unnamed)
+    else -> stringResource(text, owedBy)
+}

@@ -1,8 +1,6 @@
 package com.example.notitia.ui.meetings
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
@@ -14,24 +12,18 @@ import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.Recording
 import com.example.notitia.meeting.UnreadConflicts
-import kotlin.time.Clock
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.runningFold
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.datetime.LocalDate
 
 // What the screens ask of the meetings. The recording itself lives beyond any screen.
 class MeetingsViewModel(
     private val kept: Meetings,
     private val recorder: Recording,
-    clock: Clock = Clock.System,
 ) : ViewModel() {
     val meetings: StateFlow<List<Meeting>?> = kept.meetings
     val recording: StateFlow<RecorderState> = recorder.state
-    val abilities: StateFlow<Abilities> = kept.abilities
+    val canAsk: StateFlow<Boolean> = kept.canAsk
     val board: StateFlow<ActionBoard?> = kept.board
     val lingering: StateFlow<Set<ActionId>> = kept.lingering
     val conflicts: StateFlow<UnreadConflicts> = kept.conflicts
@@ -39,12 +31,6 @@ class MeetingsViewModel(
     val unopened: StateFlow<Set<String>> = kept.unopened
     val fresh: StateFlow<Map<String, Origin>> = kept.fresh
     val arrivals: Flow<Arrived> = kept.arrivals
-
-    // Seen as the meetings change, from the first list on, whichever screen shows them.
-    val pace: StateFlow<TranscriptionPace> = kept.meetings
-        .filterNotNull()
-        .runningFold(TranscriptionPace()) { pace, meetings -> pace.next(meetings, clock.now()) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TranscriptionPace())
 
     suspend fun transcript(id: String) = kept.transcript(id)
 

@@ -28,6 +28,10 @@ export const en: Strings = {
     pending: "Minutes to come",
     failed: "Minutes failed",
     unavailable: "No minutes",
+    hearing: (percent: number, left?: string) => `Transcribing ${percent}%${left ? ` · about ${left}` : ""}`,
+    waiting: "Waiting for a model",
+    elsewhere: (device?: string) => (device ? `Under way on ${device}` : "Under way on another device"),
+    nothingHeard: "Nothing could be transcribed",
     unsaved: "Saving…",
   },
 
@@ -75,6 +79,11 @@ export const en: Strings = {
     writingNoEngine:
       "The transcript is made on this computer. The summary, the decisions and the actions will come with a later version.",
     writingEngine: "The minutes are being written on this computer.",
+    heardElsewhere: (device?: string) =>
+      `${device ?? "The device that recorded it"} is finishing the transcript. It will arrive at the next sync.`,
+    writtenElsewhere: (device?: string) =>
+      `${device ?? "The device that recorded it"} is writing the minutes. They will arrive at the next sync.`,
+    nothingHeard: "No passage could be transcribed.",
     failed: "The minutes could not be written.",
     unavailable: "This meeting has no minutes.",
     rewrite: "Write the minutes",

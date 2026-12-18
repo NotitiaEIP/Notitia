@@ -1,10 +1,14 @@
 package com.example.notitia.ui.meetings
 
-import com.example.notitia.meeting.MeetingStatus
+import com.example.notitia.meeting.LinkedDevice
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.Owes
 import com.example.notitia.meeting.WrittenMinutes
+import com.example.notitia.meeting.meeting as stored
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -28,7 +32,7 @@ class MeetingFormatTest {
         LocalDateTime(year, month, day, hour, minute).toInstant(paris)
 
     private fun meeting(id: String, startedAt: Instant) =
-        MeetingListItem(id, id, startedAt, 30.minutes, emptyList(), MeetingStatus.Ready())
+        MeetingListItem(id, id, startedAt, 30.minutes, emptyList())
 
     @Test
     fun sameDayIsTodayWithItsTime() {
@@ -117,12 +121,25 @@ class MeetingFormatTest {
         assertEquals("14:30", clockTime(LocalTime(14, 30)))
     }
 
-    // What is late is the core's count, from its board; a blank summary opens nothing.
+    // What is late is the core's count, from its board; a blank summary opens nothing; the stage is the core's.
     @Test
-    fun aReadyMeetingGivesItsSummaryAndWhatIsLate() {
-        val minutes = MinutesState.Written(WrittenMinutes("Démo validée.", decisions = emptyList(), actions = emptyList()))
-        assertEquals(MeetingStatus.Ready(summary = "Démo validée.", late = 1), minutes.status(late = 1))
+    fun aMeetingGivesItsSummaryWhatIsLateAndTheStageTheCoreTold() {
+        val written = MinutesState.Written(WrittenMinutes("Démo validée.", decisions = emptyList(), actions = emptyList()))
+        val heard = stored("recorded-1", written).copy(stage = MeetingStage.Hearing(10.minutes))
+        val item = heard.listItem("Point produit", late = 1)
+        assertEquals("Démo validée.", item.summary)
+        assertEquals(1 to MeetingStage.Hearing(10.minutes), item.late to item.stage)
         val blank = MinutesState.Written(WrittenMinutes(" ", decisions = emptyList(), actions = emptyList()))
-        assertEquals(MeetingStatus.Ready(), blank.status(late = 0))
+        assertNull(stored("recorded-1", blank).listItem("Point produit").summary)
+    }
+
+    // Named while it is linked, and only for a meeting another device owes.
+    @Test
+    fun theDeviceAMeetingWaitsForIsNamedWhileItIsLinked() {
+        val laptop = LinkedDevice(key = "k1", device = "computer-1", name = "MacBook de Clément")
+        val away = MeetingStage.Elsewhere("computer-1", Owes.Transcript)
+        assertEquals("MacBook de Clément", away.owedBy(listOf(laptop)))
+        assertNull(away.owedBy(emptyList()))
+        assertNull(MeetingStage.Writing.owedBy(listOf(laptop)))
     }
 }

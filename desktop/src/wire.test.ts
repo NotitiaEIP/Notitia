@@ -66,6 +66,19 @@ describe("the examples of the core", () => {
     for (const type of written) expect(asked).toContain(type);
   });
 
+  it("tell where each meeting stands, as the window shows it", () => {
+    const { event, ready } = fixture<{ event: CoreEvent; ready: CoreEvent }>("stages");
+    for (const told of [event, ready]) expect(parseEvent(JSON.stringify(told))).toEqual(told);
+    const { stages } = reduce(initial, event);
+    expect(stages["recorded-1"]).toEqual({ type: "hearing", heardMs: 600_000, leftMs: 120_000 });
+    expect(stages["recorded-7"]).toEqual({ type: "elsewhere", device: "computer-1", owes: "minutes" });
+    expect(Object.keys(stages)).toHaveLength(10);
+    expect(reduce(reduce(initial, event), ready).stages).toEqual({});
+    const listed = fixture<CoreEvent[]>("events").reduce(reduce, initial);
+    expect(listed.stages["recorded-2"]).toEqual({ type: "hearing", heardMs: 600_000, leftMs: 120_000 });
+    expect(listed.stages["recorded-3"], "removed with its meeting").toBeUndefined();
+  });
+
   it("tell who is who, as the window colours a name in its meeting", () => {
     const { event, nobody } = fixture<{ event: CoreEvent; nobody: CoreEvent }>("people");
     for (const told of [event, nobody]) expect(parseEvent(JSON.stringify(told))).toEqual(told);

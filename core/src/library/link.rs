@@ -378,6 +378,7 @@ mod tests {
     use crate::meeting::testing::{heard, id, line, meeting};
     use crate::meeting::{ActionId, Change, Edit, KeepAudio, MinutesState, key};
     use crate::secret::testing::key as sealing;
+    use crate::stage::Stage;
     use crate::testing::each_damaged;
 
     pub(super) const NOW: UtcDateTime = utc_datetime!(2026-12-02 10:00);
@@ -532,6 +533,30 @@ mod tests {
         });
     }
 
+    // The lines of a meeting change only in memory, a copy received included: what they say is never stale.
+    #[test]
+    fn a_copy_that_brings_lines_said_is_no_longer_a_meeting_nothing_was_heard_of() {
+        let unheard = Meeting {
+            recorded_on: Some(Device::called(2)),
+            transcript: vec![line(0, " ")],
+            minutes: crate::meeting::testing::written(&[]),
+            ..meeting("recorded-1")
+        };
+        let heard_again =
+            Meeting { transcript: vec![line(0, " "), line(30_000, "Bonjour à tous.")], ..unheard.clone() };
+        let (phone, computer) = (Device::new(1, NOW, &[unheard]), Device::new(2, NOW, &[heard_again]));
+        let Some(Event::Listed { stages, .. }) =
+            phone.told().into_iter().find(|event| matches!(event, Event::Listed { .. }))
+        else {
+            panic!("listed")
+        };
+        assert_eq!(Vec::from_iter(stages.into_values()), [Stage::NothingHeard]);
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        assert_eq!(phone.library.receive(copy, &Origin::first_sync()), Ok(Received::default()));
+        let Some(Event::Changed { stage, .. }) = phone.told().pop() else { panic!("changed") };
+        assert_eq!(stage, Stage::Ready);
+    }
+
     #[test]
     fn a_meeting_received_is_listed_at_its_place_written_sealed_and_sent_on() {
         let later = Meeting {
@@ -544,7 +569,10 @@ mod tests {
         let copy = computer.sent(&named("recorded-1")).unwrap();
         assert_eq!(phone.library.receive(copy.clone(), &Origin::first_sync()), Ok(Received::default()));
         let listed = Meeting { transcript: Vec::new(), ..later.clone() };
-        assert_eq!(phone.told().last(), Some(&Event::Changed { meeting: listed, at: 0, arrived: None }));
+        assert_eq!(
+            phone.told().last(),
+            Some(&Event::Changed { meeting: listed, at: 0, arrived: None, stage: Stage::Ready })
+        );
         assert_eq!(
             (phone.ids(), phone.library.meeting(&id("recorded-1"))),
             (vec!["recorded-1".into(), "recorded-2".into()], Ok(later.clone()))

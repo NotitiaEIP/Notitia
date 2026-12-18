@@ -6,6 +6,7 @@
 | Proposée par | Clément |
 | Relue par | Alexandre |
 | Modifiée | Le 28 novembre 2026 par T-83 (#248) : le C++ de whisper.cpp entre dans le cœur par une crate à part, seule à tenir du code `unsafe` ([ADR 0018](0018-modeles-du-coeur.md), [ADR 0019](0019-whisper.md)) |
+| Modifiée | Le 18 décembre 2026 par T-164 (#418) : `Library::open` lit aussi l'horloge qui ne recule jamais, et `Instant::elapsed` et `SystemTime::elapsed` sont refusés ([ADR 0025](0025-etat-d-une-reunion.md)) |
 | Tâche d'origine | T-88 (#254) |
 
 ## Contexte
@@ -26,7 +27,7 @@ Ce qu'un outil peut vérifier, un outil le vérifie, à chaque PR.
 | Le cœur ne panique jamais | `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `exit` et `abort` refusés. Chaque décodeur lit des milliers de fichiers abîmés | clippy, `cargo test` |
 | Un secret ne s'affiche jamais | `Key` n'a pas `Debug`, comme `Meeting` : un doctest le prouve | `cargo test` |
 | Un format est pour toujours | `audio-v1.audio` rejoint les témoins, et l'empreinte SHA-256 de chaque témoin est épinglée. Une réunion lue se réécrit à l'identique | `cargo test` |
-| L'heure est donnée au cœur, jamais lue | `Instant::now`, `SystemTime::now`, `UtcDateTime::now` et `OffsetDateTime::now_utc` refusés, sauf l'horloge de `Library::open`. La feature `local-offset` de `time` refusée | clippy, `./notitia check` |
+| L'heure est donnée au cœur, jamais lue | `Instant::now`, `SystemTime::now`, `UtcDateTime::now` et `OffsetDateTime::now_utc` refusés, sauf les deux horloges de `Library::open` : l'heure, et le temps écoulé depuis l'ouverture, qui mesure le rythme d'une transcription (ADR 0025). `Instant::elapsed` et `SystemTime::elapsed` aussi, car ils relisent une horloge sans la nommer. Un test ou un exemple qui chronomètre le déclare. La feature `local-offset` de `time` refusée | clippy, `./notitia check` |
 | Une mémoire sûre | `#![forbid(unsafe_code)]` dans le cœur. Le pont, que UniFFI écrit, est une crate à part. Le C++ des modèles aussi (`notitia-ggml`), où chaque bloc `unsafe` dit pourquoi il tient (`clippy::undocumented_unsafe_blocks`), et que seul `notitia` peut prendre (`wrappers` dans `deny.toml`) | Compilateur, clippy, `./notitia check` |
 | Une source hors de crates.io, épinglée | whisper.cpp est un sous-module épinglé sur le commit de sa version (`core/ggml/whisper.cpp`), récupéré en partie par `core/ggml/fetch.sh` : cargo-deny ne le voit pas, la relecture de la PR qui déplace l'épingle le voit, et un test refuse une version autre que celle écrite dans `notitia-ggml` | `cargo test` |
 

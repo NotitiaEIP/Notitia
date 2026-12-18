@@ -7,6 +7,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -34,6 +35,8 @@ data class Meeting(
     val minutes: MinutesState,
     // Empty in the list of meetings, which the core tells without their lines: Meetings.transcript reads them.
     val transcript: List<TranscriptLine> = emptyList(),
+    // Told by the core beside the meeting, never inside it: the bridge sets it with the meeting it goes with.
+    @Transient val stage: MeetingStage = MeetingStage.Ready,
 )
 
 // The format counts time in whole milliseconds, which every language reads.
