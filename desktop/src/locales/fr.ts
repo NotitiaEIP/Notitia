@@ -30,6 +30,24 @@ export const fr = {
     unsaved: "Écriture en cours…",
   },
 
+  arrival: {
+    unopened: "Nouvelle",
+    fromDevice: (name: string) => `De ${name}`,
+    fromAnother: "D’un autre appareil",
+    fromFile: "Depuis un fichier",
+    received: (count: number, name?: string) =>
+      count === 1
+        ? name === undefined
+          ? "Réunion reçue d’un autre appareil"
+          : `Réunion reçue de ${name}`
+        : name === undefined
+          ? `${count} réunions reçues d’un autre appareil`
+          : `${count} réunions reçues de ${name}`,
+    open: "Ouvrir",
+    show: "Voir",
+    waiting: (count: number) => (count === 1 ? "1 nouvelle réunion" : `${count} nouvelles réunions`),
+  },
+
   detail: {
     noSelectionTitle: "Aucune réunion sélectionnée",
     noSelectionBody: "Choisissez une réunion dans la liste, ou enregistrez-en une.",

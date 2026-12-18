@@ -1,9 +1,11 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.UnreadConflicts
@@ -15,7 +17,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 class CoreMeetingsTest {
@@ -142,6 +146,27 @@ class CoreMeetingsTest {
         assertEquals(setOf("recorded-2"), kept.unopened.value)
         kept.opened("recorded-2")
         assertEquals(listOf<CoreRequest>(Opened("recorded-2")), core.applied)
+    }
+
+    // Fresh until its card shows, or until it is gone; each arrival heard once, a meeting changed again never.
+    @Test
+    fun aMeetingThatArrivesIsHeardOnceAndStaysFreshUntilItsCardShows() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        val heard = mutableListOf<Arrived>()
+        val following = CoroutineScope(Dispatchers.Unconfined).launch { kept.arrivals.collect { heard += it } }
+        core.tell(CoreEvent.Changed(meeting("recorded-2"), at = 0, arrived = Arrival.Link("d7")))
+        core.tell(CoreEvent.Changed(meeting("recorded-3"), at = 0, arrived = Arrival.File))
+        core.tell(CoreEvent.Changed(meeting("recorded-2").copy(title = "Point produit"), at = 0))
+        core.tell(CoreEvent.Changed(meeting("recorded-1").copy(title = "Revue"), at = 0))
+        following.cancel()
+        assertEquals(listOf(Arrived("recorded-2", Origin.Device("d7")), Arrived("recorded-3", Origin.File)), heard)
+        assertEquals(mapOf("recorded-2" to Origin.Device("d7"), "recorded-3" to Origin.File), kept.fresh.value)
+        kept.seen(setOf("recorded-2"))
+        assertEquals(mapOf("recorded-3" to Origin.File), kept.fresh.value)
+        core.tell(CoreEvent.Removed(setOf("recorded-3")))
+        assertEquals(emptyMap(), kept.fresh.value)
+        assertTrue(core.applied.isEmpty())
     }
 
     @Test

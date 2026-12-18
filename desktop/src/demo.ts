@@ -419,5 +419,7 @@ export function createDemo(): Backend {
     },
 
     async forgetFile(): Promise<void> {},
+
+    async requestAttention(): Promise<void> {},
   };
 }

@@ -45,6 +45,9 @@ export interface Backend {
   // The file waiting, read with the code typed. It waits on after a wrong code, to be typed again.
   openFile(code: string): Promise<FileEnd>;
   forgetFile(): Promise<void>;
+  // The window, behind others, asks to be looked at the way its system does: the icon in the taskbar flashes, or
+  // bounces in the Dock. No notification: nothing of the meeting leaves the window.
+  requestAttention(): Promise<void>;
 }
 
 export const SOUND_RATE = 16_000;

@@ -3,12 +3,15 @@ package com.example.notitia.bridge
 import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
+import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.UnreadConflicts
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.LocalDate
 
@@ -22,6 +25,8 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override val lingering: StateFlow<Set<ActionId>> = session.lingering
     override val conflicts: StateFlow<UnreadConflicts> = session.conflicts
     override val unopened: StateFlow<Set<String>> = session.unopened
+    override val fresh: StateFlow<Map<String, Origin>> = session.fresh
+    override val arrivals: Flow<Arrived> = session.arrivals
     override val people: StateFlow<People?> = session.people
 
     override fun showBoard(today: LocalDate) = session.showBoard(today)
@@ -50,6 +55,8 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
         session.send(DismissConflicts(meeting, shown.map { Shown(it.what, it.kept, it.lost) }))
 
     override fun opened(meeting: String) = session.send(Opened(meeting))
+
+    override fun seen(meetings: Set<String>) = session.seen(meetings)
 
     private fun edit(meeting: String, edit: MeetingEdit) = session.send(Change.Edit(meeting, edit))
 }

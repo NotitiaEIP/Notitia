@@ -9,6 +9,7 @@ import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.Milliseconds
 import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecorderState
@@ -229,6 +230,11 @@ internal sealed interface Arrival {
     @Serializable
     @SerialName("file")
     data object File : Arrival
+
+    fun origin(): Origin = when (this) {
+        is Link -> Origin.Device(key)
+        File -> Origin.File
+    }
 }
 
 // A meeting comes without its lines.

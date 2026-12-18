@@ -40,6 +40,19 @@ describe("the events of the core, applied", () => {
     expect(reduce(open, { type: "removed", meetings: ["a"] }).selectedId).toBe("b");
   });
 
+  // Fresh until its row shows, or until it is gone; a meeting changed again never arrives.
+  it("keeps a meeting that arrived fresh, and forgets it once removed", () => {
+    const link = { type: "link", key: "d7" } as const;
+    const arrived = reduce(listed, { type: "changed", meeting: meeting("new"), at: 0, arrived: link });
+    expect(arrived.fresh).toEqual({ new: link });
+    expect(reduce(arrived, { type: "changed", meeting: meeting("new", { title: "Revue" }), at: 0 }).fresh).toEqual({ new: link });
+    expect(reduce(listed, { type: "changed", meeting: meeting("a", { title: "Revue" }), at: 0 }).fresh).toEqual({});
+    const glowing = { ...arrived, glowing: { b: { arrived: link, since: 0 } } };
+    const removed = reduce(glowing, { type: "removed", meetings: ["new", "b"] });
+    expect(removed.fresh).toEqual({});
+    expect(removed.glowing).toEqual({});
+  });
+
   it("keeps the state of the recorder without its type", () => {
     const after = reduce(listed, { type: "recorder", state: "recording", startedAt: "2026-11-10T09:30:00Z", recordedMs: 1200, level: 0.4 });
     expect(after.recorder).toEqual({ state: "recording", startedAt: "2026-11-10T09:30:00Z", recordedMs: 1200, level: 0.4 });

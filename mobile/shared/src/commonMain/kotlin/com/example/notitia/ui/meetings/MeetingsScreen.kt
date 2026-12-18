@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,9 @@ fun MeetingsScreen(
     onSettings: () -> Unit,
     onDelete: (Set<String>) -> Unit,
     modifier: Modifier = Modifier,
+    arrivals: Map<String, String> = emptyMap(),
+    shown: Boolean = true,
+    onSeen: (Set<String>) -> Unit = {},
 ) {
     val ids = remember(meetings) { meetings.map { it.id } }
     val chosen = selection.chosen
@@ -80,7 +84,7 @@ fun MeetingsScreen(
         if (meetings.isEmpty()) {
             EmptyMeetings(onSettings)
         } else {
-            MeetingList(meetings, selection, onOpen, onSettings)
+            MeetingList(meetings, selection, onOpen, onSettings, arrivals, shown, onSeen)
         }
         AnimatedVisibility(
             visible = chosen != null,
@@ -152,40 +156,67 @@ private fun EmptyMeetings(onSettings: () -> Unit) {
     }
 }
 
+// arrivals: the meetings arrived whose card has not shown yet, with the line it says where it came from.
 @Composable
 private fun MeetingList(
     meetings: List<MeetingListItem>,
     selection: MeetingSelection,
     onOpen: (MeetingListItem) -> Unit,
     onSettings: () -> Unit,
+    arrivals: Map<String, String>,
+    shown: Boolean,
+    onSeen: (Set<String>) -> Unit,
 ) {
     val chosen = selection.chosen
     val today = rememberToday()
     val now = remember(meetings, today) { Clock.System.now() }
     val groups = remember(meetings, now) { groupByDay(meetings, now, TimeZone.currentSystemDefault()) }
+    // In the order of the items below: the header, then each day's title before its cards.
+    val places = remember(groups) {
+        buildMap {
+            var place = 1
+            groups.forEach { (_, inGroup) ->
+                place++
+                inGroup.forEach { put(it.id, place++) }
+            }
+        }
+    }
+    val list = rememberLazyListState()
+    val glowing = glowOnceSeen(list, arrivals, shown, onSeen)
     val spacing = NotitiaTheme.spacing
-    LazyColumn(
-        // Room under the last card, so the record button never hides it.
-        contentPadding = PaddingValues(
-            start = spacing.l,
-            end = spacing.l,
-            bottom = NotitiaTheme.sizes.recordButton + spacing.xl * 2,
-        ),
-    ) {
-        item(key = "header") {
-            Header(
-                onSettings = onSettings,
-                onSelect = if (selectionStyle == SelectionStyle.Toolbar && chosen == null) ({ selection.start() }) else null,
-            )
-        }
-        groups.forEach { (group, inGroup) ->
-            item(key = group.toString()) {
-                GroupTitle(group.label(), listMotion().padding(top = spacing.xl, bottom = spacing.s))
+    Box {
+        LazyColumn(
+            state = list,
+            // Room under the last card, so the record button never hides it.
+            contentPadding = PaddingValues(
+                start = spacing.l,
+                end = spacing.l,
+                bottom = NotitiaTheme.sizes.recordButton + spacing.xl * 2,
+            ),
+        ) {
+            item(key = "header") {
+                Header(
+                    onSettings = onSettings,
+                    onSelect = if (selectionStyle == SelectionStyle.Toolbar && chosen == null) ({ selection.start() }) else null,
+                )
             }
-            items(inGroup, key = { it.id }) { meeting ->
-                MeetingRow(meeting, now, selection, onOpen, listMotion().padding(bottom = spacing.s))
+            groups.forEach { (group, inGroup) ->
+                item(key = group.toString()) {
+                    GroupTitle(group.label(), listMotion().padding(top = spacing.xl, bottom = spacing.s))
+                }
+                items(inGroup, key = { it.id }) { meeting ->
+                    MeetingRow(meeting, now, selection, onOpen, glowing[meeting.id], listMotion().padding(bottom = spacing.s))
+                }
             }
         }
+        ArrivalsPill(
+            list = list,
+            fresh = arrivals,
+            places = places,
+            // Never over the bar of a choice.
+            shown = shown && chosen == null,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = spacing.s),
+        )
     }
 }
 
@@ -198,6 +229,7 @@ private fun MeetingRow(
     now: Instant,
     selection: MeetingSelection,
     onOpen: (MeetingListItem) -> Unit,
+    arrival: String?,
     modifier: Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -222,6 +254,7 @@ private fun MeetingRow(
                 }
             },
             longClickLabel = stringResource(if (selects) Res.string.meetings_select else Res.string.search_options),
+            arrival = arrival,
         )
         if (!selects) {
             ContextMenu(menu) {

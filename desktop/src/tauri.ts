@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { UserAttentionType, getCurrentWindow } from "@tauri-apps/api/window";
 
 import { BackendError, type Backend, type RecordingCommand } from "./backend";
 import { type Change, type CoreEvent, type FileEnd, type FileSent, type Info, type Meeting, type OrganisationChange, parseEvent } from "./wire";
@@ -88,6 +89,10 @@ export const tauri: Backend = {
 
   async forgetFile(): Promise<void> {
     await call("file_forget");
+  },
+
+  async requestAttention(): Promise<void> {
+    await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
   },
 };
 

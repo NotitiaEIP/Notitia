@@ -129,6 +129,24 @@
     <string name="transcription_remaining">environ %1$s</string>
     <string name="meeting_waiting">En attente d’un modèle</string>
     <string name="meeting_to_check">À vérifier</string>
+    <string name="meeting_unopened">Nouvelle</string>
+    <string name="arrival_from_device">De %1$s</string>
+    <string name="arrival_from_another">D’un autre appareil</string>
+    <string name="arrival_from_file">Depuis un fichier</string>
+    <string name="arrival_open">Ouvrir</string>
+    <string name="arrival_show">Voir</string>
+    <plurals name="arrival_received">
+        <item quantity="one">Réunion reçue de %2$s</item>
+        <item quantity="other">%1$d&#160;réunions reçues de %2$s</item>
+    </plurals>
+    <plurals name="arrival_received_elsewhere">
+        <item quantity="one">Réunion reçue d’un autre appareil</item>
+        <item quantity="other">%1$d&#160;réunions reçues d’un autre appareil</item>
+    </plurals>
+    <plurals name="arrivals_waiting">
+        <item quantity="one">%1$d&#160;nouvelle réunion</item>
+        <item quantity="other">%1$d&#160;nouvelles réunions</item>
+    </plurals>
     <string name="recording_collapse">Réduire</string>
     <string name="recording_in_progress">Enregistrement</string>
     <string name="recording_paused">En pause</string>
