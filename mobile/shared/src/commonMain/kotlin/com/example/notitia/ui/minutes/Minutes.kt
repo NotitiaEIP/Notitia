@@ -21,9 +21,9 @@ data class Minutes(
     val audioErasedAt: Instant? = null,
 )
 
-// The colours of this meeting: an owner who did not speak keeps their own.
+// The colours of this meeting, owners who did not speak included.
 val Minutes.people: PersonColors
-    @Composable get() = NotitiaTheme.people.inMeeting(speakers)
+    @Composable get() = NotitiaTheme.people.inMeeting(meeting.id)
 
 // Minutes not written yet are empty: the screen shows a notice in their place.
 fun Meeting.toMinutes(item: MeetingListItem): Minutes {

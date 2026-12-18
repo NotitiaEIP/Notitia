@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.notitia.bridge.receivedFile
+import com.example.notitia.meeting.ReceivedFile
 import com.example.notitia.reminder.EXTRA_REMINDER_ACTIONS
 import com.example.notitia.reminder.ReminderTap
 import com.example.notitia.widget.ACTION_RECORD
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
     // Counts the touches on the widget, also those that come while the app is already open.
     private var recordRequests by mutableIntStateOf(0)
     private var reminderTap by mutableStateOf<ReminderTap?>(null)
+    private var received by mutableStateOf<ReceivedFile?>(null)
     private var meetingsLoaded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 notitia = notitia,
                 recordRequests = recordRequests,
                 reminderTap = reminderTap,
+                receivedFile = received,
                 onLoaded = { meetingsLoaded = true },
             )
         }
@@ -76,6 +80,7 @@ class MainActivity : ComponentActivity() {
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         if (intent.action == ACTION_RECORD) recordRequests++
         intent.getStringArrayExtra(EXTRA_REMINDER_ACTIONS)?.let { reminderTap = ReminderTap(it.toList()) }
+        receivedFile(intent)?.let { received = it }
     }
 }
 

@@ -1,16 +1,15 @@
 import type { App } from "../app";
+import { conflictLines, conflictText, conflictsOf } from "../conflicts";
 import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
 import { daysLeft, editedLine, entryOf, hasEdits, minutesShown } from "../organisation";
-import { type Owed, isRecording, owedMinutes, speechStatus, titleOf } from "../state";
+import { type Owed, isRecording, owedMinutes, placeOf, speechStatus, titleOf } from "../state";
 import { t } from "../strings";
-import type { Line, Meeting } from "../wire";
+import type { Edit, Line, Meeting } from "../wire";
 import { actionRow } from "./actionRow";
+import { sendMeeting } from "./meetingFile";
 import { openSettings } from "./settings";
-
-// One colour per voice in a meeting, next to the name (the colour carries a meaning, never decoration).
-const voices = ["blue", "orange", "green", "pink", "teal", "yellow", "red"] as const;
 
 function emptyState(title: string, body: string): HTMLElement {
   return h("div", { class: "empty" }, h("h2", {}, title), h("p", {}, body));
@@ -87,6 +86,7 @@ export function detailPane(app: App): HTMLElement {
       void app.player.play(atMs);
     };
     const ask = (change: Parameters<typeof app.organise>[0]) => void app.organise(change);
+    const retype = (edit: Edit) => void app.change({ type: "edit", meeting: meeting.id, edit });
 
     const title = h("input", {
       class: "title-input",
@@ -167,16 +167,16 @@ export function detailPane(app: App): HTMLElement {
       tagInput,
     );
 
-    const edited = hasEdits(organisation, meeting.id);
+    const edited = hasEdits(meeting);
     const badge = (shown: boolean) => shown && h("span", { class: "chip edited" }, t.edit.byHand);
 
     const sections: HTMLElement[] = [];
     const minutes = meeting.minutes;
-    const shown = minutesShown(meeting, organisation);
+    const shown = minutesShown(meeting);
     if (minutes.type === "written" && shown) {
       const { summary: text, decisions, actions } = shown;
-      const summaryEdited = entry.edits?.summary !== undefined;
-      const decisionsEdited = entry.edits?.decisions !== undefined;
+      const summaryEdited = meeting.edited?.summary !== undefined;
+      const decisionsEdited = meeting.edited?.decisions !== undefined;
       sections.push(
         h(
           "section",
@@ -186,9 +186,9 @@ export function detailPane(app: App): HTMLElement {
             ? h(
                 "div",
                 { class: "edit-block" },
-                field(text, t.detail.summary, (value) => ask({ type: "summary", meeting: meeting.id, text: value }), 6),
+                field(text, t.detail.summary, (value) => retype({ type: "retypeSummary", text: value }), 6),
                 h("p", { class: "muted small-text" }, t.edit.summaryHelp),
-                summaryEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "summary", meeting: meeting.id, text: null }) }, t.edit.revert),
+                summaryEdited && h("button", { class: "link", type: "button", onclick: () => retype({ type: "retypeSummary" }) }, t.edit.revert),
               )
             : h("p", { class: "summary" }, text || t.detail.noSummary),
         ),
@@ -200,9 +200,9 @@ export function detailPane(app: App): HTMLElement {
             ? h(
                 "div",
                 { class: "edit-block" },
-                field(decisions.join("\n"), t.detail.decisions, (value) => ask({ type: "decisions", meeting: meeting.id, decisions: value.split("\n").map((line) => line.trim()).filter(Boolean) }), 4),
+                field(decisions.join("\n"), t.detail.decisions, (value) => retype({ type: "retypeDecisions", decisions: value.split("\n").map((line) => line.trim()).filter(Boolean) }), 4),
                 h("p", { class: "muted small-text" }, t.edit.decisionsHelp),
-                decisionsEdited && h("button", { class: "link", type: "button", onclick: () => ask({ type: "decisions", meeting: meeting.id, decisions: null }) }, t.edit.revert),
+                decisionsEdited && h("button", { class: "link", type: "button", onclick: () => retype({ type: "retypeDecisions" }) }, t.edit.revert),
               )
             : decisions.length > 0
               ? h("ul", { class: "decisions" }, ...decisions.map((decision) => h("li", {}, decision)))
@@ -242,16 +242,15 @@ export function detailPane(app: App): HTMLElement {
     }
 
     const behind = meeting.transcribedMs !== undefined && meeting.transcribedMs < meeting.durationMs;
-    const transcriptList = (all: Line[]) => {
-      const order = [...(meeting.speakers ?? [])];
-      for (const line of all) if (line.speaker && !order.includes(line.speaker)) order.push(line.speaker);
-      return h(
+    const transcriptList = (all: Line[]) =>
+      h(
         "ol",
         { class: "transcript" },
         ...all.map((line) => {
-          const retyped = editedLine(organisation, meeting.id, line.atMs);
+          const retyped = editedLine(meeting, line.atMs);
           const said = (retyped ?? line.text)?.trim();
-          const color = line.speaker ? voices[order.indexOf(line.speaker) % voices.length] : undefined;
+          // The person's colour in the meeting, next to the name: the colour carries a meaning, never decoration.
+          const place = line.speaker ? placeOf(state.people, meeting.id, line.speaker) : undefined;
           return h(
             "li",
             { class: said ? "line" : "line muted" },
@@ -259,20 +258,19 @@ export function detailPane(app: App): HTMLElement {
             h(
               "div",
               { class: "line-body" },
-              line.speaker && h("span", { class: `speaker voice-${color}` }, line.speaker),
+              line.speaker && h("span", { class: place === undefined ? "speaker" : `speaker person-${place}` }, line.speaker),
               retyping
                 ? h(
                     "div",
                     { class: "edit-block" },
-                    field(retyped ?? line.text ?? "", t.edit.editLine, (value) => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: value === (line.text ?? "") ? null : value }), 2),
-                    retyped !== undefined && h("button", { class: "link", type: "button", title: line.text ?? "", onclick: () => ask({ type: "line", meeting: meeting.id, atMs: line.atMs, text: null }) }, t.edit.revert),
+                    field(retyped ?? line.text ?? "", t.edit.editLine, (value) => retype(value === (line.text ?? "") ? { type: "retypeLine", atMs: line.atMs } : { type: "retypeLine", atMs: line.atMs, text: value }), 2),
+                    retyped !== undefined && h("button", { class: "link", type: "button", title: line.text ?? "", onclick: () => retype({ type: "retypeLine", atMs: line.atMs }) }, t.edit.revert),
                   )
                 : h("p", { class: retyped !== undefined ? "retyped" : "", title: retyped !== undefined ? `${t.edit.original} : ${line.text ?? ""}` : "" }, said || t.detail.silent),
             ),
           );
         }),
       );
-    };
     sections.push(
       h(
         "section",
@@ -315,12 +313,46 @@ export function detailPane(app: App): HTMLElement {
           retyping ? t.edit.finish : t.edit.edit,
         ),
       !trashed &&
+        !live &&
+        h("button", { class: "icon-button", type: "button", "aria-label": t.file.send, title: t.file.send, onclick: () => sendMeeting(app, meeting) }, icon("share", 18)),
+      !trashed &&
         h(
           "button",
           { class: "icon-button danger-icon", type: "button", "aria-label": t.org.trash, title: t.org.trash, disabled: live, onclick: () => void app.trash([meeting.id]) },
           icon("trash", 18),
         ),
     );
+
+    // The version kept is the one shown, and the other is said: never lost without a word. Closing it dismisses the
+    // ones shown, not one a sync noted since.
+    const unread = conflictsOf(state, meeting.id);
+    const conflictNotice =
+      unread.length > 0 &&
+      h(
+        "div",
+        { class: "conflict-notice", role: "status" },
+        icon("alert", 18),
+        h(
+          "div",
+          { class: "conflict-lines" },
+          h("p", { class: "conflict-title" }, t.conflicts.title),
+          ...conflictLines(meeting, unread, state.conflicts?.device, state.devices).map((line) => h("p", {}, conflictText(line))),
+        ),
+        h(
+          "button",
+          {
+            class: "button",
+            type: "button",
+            onclick: () =>
+              void app.change({
+                type: "dismissConflicts",
+                meeting: meeting.id,
+                conflicts: unread.map(({ what, kept, lost }) => ({ what, kept, lost })),
+              }),
+          },
+          t.conflicts.close,
+        ),
+      );
 
     const trashNotice =
       trashed &&
@@ -343,6 +375,7 @@ export function detailPane(app: App): HTMLElement {
         "div",
         { class: "readable" },
         trashNotice,
+        conflictNotice,
         h(
           "header",
           { class: "detail-head" },
@@ -372,6 +405,8 @@ export function detailPane(app: App): HTMLElement {
       meetingOf(state) === meetingOf(previous) &&
       state.engines === previous.engines &&
       state.organisation === previous.organisation &&
+      state.conflicts === previous.conflicts &&
+      state.devices === previous.devices &&
       liveOf(state) === liveOf(previous);
     if (same) return;
     const active = document.activeElement;

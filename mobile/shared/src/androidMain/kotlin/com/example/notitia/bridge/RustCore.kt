@@ -66,6 +66,13 @@ class RustCore : NotitiaCore {
 
     override fun answer(): CoreConnection? = opened { RustConnection(it.answer()) }.value
 
+    override fun drawCode(): String? = opened { it.drawCode() }.value
+
+    override fun exportFile(meeting: String, code: String): CoreConnection? =
+        opened { RustConnection(it.exportFile(meeting, code)) }.value
+
+    override fun importFile(code: String): CoreConnection? = opened { RustConnection(it.importFile(code)) }.value
+
     private class Answer<T>(val value: T?, val failure: CoreFailure?)
 
     private inline fun <T> opened(ask: (Bridge) -> T): Answer<T> {

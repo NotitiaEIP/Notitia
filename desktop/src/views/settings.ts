@@ -159,6 +159,8 @@ export function openSettings(app: App, tab: Tab = "general"): void {
     devices: t.settingsTabs.devices,
   };
   const body = h("div", { class: "settings-body" });
+  // What the panel shown needs to stop when it goes: the QR of « Appareils », which the computer listens for.
+  let leave = () => {};
   const nav = h("div", { class: "settings-tabs", role: "tablist", "aria-orientation": "vertical" });
 
   const draw = () => {
@@ -168,8 +170,17 @@ export function openSettings(app: App, tab: Tab = "general"): void {
         h("button", { class: value === current ? "settings-tab selected" : "settings-tab", type: "button", role: "tab", "aria-selected": value === current ? "true" : "false", onclick: () => ((current = value), draw()) }, names[value]),
       ),
     );
-    const panel =
-      current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "recording" ? recording(app) : current === "engines" ? engines(app) : current === "privacy" ? privacy(app, () => opened.close()) : linkDevicePanel();
+    leave();
+    leave = () => {};
+    let panel: HTMLElement;
+    if (current === "devices") {
+      const devices = linkDevicePanel(app);
+      panel = devices.element;
+      leave = devices.dispose;
+    } else {
+      panel =
+        current === "general" ? general(app, draw, () => (opened.close(), openSettings(app, current))) : current === "recording" ? recording(app) : current === "engines" ? engines(app) : privacy(app, () => opened.close());
+    }
     replace(body, h("h2", { class: "panel-title" }, names[current]), panel);
   };
 
@@ -187,7 +198,7 @@ export function openSettings(app: App, tab: Tab = "general"): void {
     // A keyboard user who pressed « Réessayer » keeps the focus on what took its place.
     if (focused) (body.querySelector<HTMLElement>("button") ?? nav.querySelector<HTMLElement>(".selected"))?.focus();
   });
-  const opened = sheet(t.settingsView.title, content, stop, true);
+  const opened = sheet(t.settingsView.title, content, () => (stop(), leave()), true);
   draw();
 }
 

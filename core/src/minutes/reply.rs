@@ -117,7 +117,7 @@ fn quoted(time: &str, lines: &[TranscriptLine]) -> Option<ActionSource> {
 }
 
 // What the model weighed is not its answer. A reasoning never closed, cut by the length of the reply, holds none.
-fn without_reasoning(reply: &str) -> String {
+pub(crate) fn without_reasoning(reply: &str) -> String {
     // In lower case for ASCII alone, every byte stays where it was: a place found in one is a place in the other,
     // and at an ASCII mark, never inside a letter.
     let lower = reply.to_ascii_lowercase();

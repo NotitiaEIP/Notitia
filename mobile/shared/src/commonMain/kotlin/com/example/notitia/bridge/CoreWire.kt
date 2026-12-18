@@ -2,14 +2,23 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.Milliseconds
+import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
+import com.example.notitia.ui.search.Answer as Answered
+import com.example.notitia.ui.search.AnswerPart
+import com.example.notitia.ui.search.FoundMeeting
+import com.example.notitia.ui.search.Passage
+import com.example.notitia.ui.search.SearchReply
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
@@ -33,10 +42,6 @@ internal fun readEvent(event: String): CoreEvent? = try {
 } catch (_: IllegalArgumentException) {
     null
 }
-
-// A device the user linked to this one: its key says which to call.
-@Serializable
-internal data class LinkedDevice(val key: String, val device: String, val name: String)
 
 @Serializable
 internal data class EngineAbout(val name: String, val remote: Boolean)
@@ -83,11 +88,55 @@ enum class ExitCause {
 @SerialName("forgetDevice")
 internal data class ForgetDevice(val key: String) : CoreRequest
 
+// This app reached a linked device at this address, ip:port, by a connection that ended synced: the core keeps it,
+// sealed and on this device only, and tells it back in the devices event for the next time this app dials it.
+@Serializable
+@SerialName("reached")
+internal data class Reached(val key: String, val address: String) : CoreRequest
+
+// The user turned the automatic sync with a linked device off, or on again: kept by the core on this phone only, and
+// told back with that device in the devices event (docs/adr/0020, rule 41).
+@Serializable
+@SerialName("syncByHand")
+internal data class SyncByHand(val key: String, val on: Boolean) : CoreRequest
+
+// The user read the conflicts of a meeting, on this device only: the ones shown, so that one noted since stays unread,
+// or all of them when none is named.
+@Serializable
+@SerialName("dismissConflicts")
+internal data class DismissConflicts(val meeting: String, val conflicts: List<Shown>? = null) : CoreRequest
+
+// The user opened a meeting that came from elsewhere: the core no longer tells it as unopened.
+@Serializable
+@SerialName("opened")
+internal data class Opened(val meeting: String) : CoreRequest
+
+// A conflict shown to the user, named as the core told it.
+@Serializable
+internal data class Shown(val what: String, val kept: String, val lost: String)
+
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
 @Serializable
 @SerialName("board")
 internal data class BoardAsk(val today: LocalDate, val lingering: List<ActionId> = emptyList()) : CoreRequest
+
+// What the user typed in the search, in place of the search before: the core finds words at once and answers a
+// question step by step, as events that name the search (docs/adr/0023-recherche.md). search is this app's, 1 to 64
+// characters, and text at most 1,000.
+@Serializable
+@SerialName("search")
+internal data class SearchAsk(val search: String, val text: String) : CoreRequest
+
+// Nothing more is told of the question under way.
+@Serializable
+@SerialName("stopSearch")
+internal data object StopSearch : CoreRequest
+
+// The words to offer above the search field: the user's own, those that come back the most (docs/adr/0023-recherche.md).
+@Serializable
+@SerialName("suggest")
+internal data object Suggest : CoreRequest
 
 @Serializable
 internal sealed interface Change : CoreRequest {
@@ -130,9 +179,10 @@ internal sealed interface MeetingEdit {
     @SerialName("setOwner")
     data class SetOwner(val action: String, val owner: String?) : MeetingEdit
 
+    // today is the day of the board, whose bounds the screen offered: the core refuses a date out of them.
     @Serializable
     @SerialName("setDue")
-    data class SetDue(val action: String, val due: LocalDate?) : MeetingEdit
+    data class SetDue(val action: String, val due: LocalDate?, val today: LocalDate) : MeetingEdit
 
     @Serializable
     @SerialName("setReminder")
@@ -170,6 +220,23 @@ internal sealed interface Command : CoreRequest {
     data object Dismiss : Command
 }
 
+// Where a meeting new here came from: a linked device, by its key, or a file read.
+@Serializable
+internal sealed interface Arrival {
+    @Serializable
+    @SerialName("link")
+    data class Link(val key: String) : Arrival
+
+    @Serializable
+    @SerialName("file")
+    data object File : Arrival
+
+    fun origin(): Origin = when (this) {
+        is Link -> Origin.Device(key)
+        File -> Origin.File
+    }
+}
+
 // A meeting comes without its lines.
 @Serializable
 internal sealed interface CoreEvent {
@@ -178,10 +245,11 @@ internal sealed interface CoreEvent {
     @SerialName("listed")
     data class Listed(val meetings: List<Meeting>) : CoreEvent
 
-    // New when the app does not know it yet. at is its place in the list once changed: the core alone sorts.
+    // New when the app does not know it yet. at is its place in the list once changed: the core alone sorts. arrived
+    // once, when it came new from another device or a file.
     @Serializable
     @SerialName("changed")
-    data class Changed(val meeting: Meeting, val at: Int) : CoreEvent
+    data class Changed(val meeting: Meeting, val at: Int, val arrived: Arrival? = null) : CoreEvent
 
     @Serializable
     @SerialName("removed")
@@ -204,6 +272,32 @@ internal sealed interface CoreEvent {
     @SerialName("devices")
     data class Devices(val devices: List<LinkedDevice>) : CoreEvent
 
+    // The values of meetings two devices wrote, of which this one kept one, until the user reads them: once the meetings
+    // are listed, then at each change. device is this one, as kept and lost name it.
+    @Serializable
+    @SerialName("conflicts")
+    data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
+
+    // The meetings that came from elsewhere and that the user has not opened here yet: once the meetings are listed,
+    // then after the change that brought one or the request that opened it.
+    @Serializable
+    @SerialName("unopened")
+    data class Unopened(val meetings: Set<String>) : CoreEvent
+
+    // How the user files the meetings, at launch and at each change, made on the computer and received here. Only
+    // what it changes is read: a meeting put in the trash leaves the board, and its reminders with it.
+    @Serializable
+    @SerialName("organisation")
+    data object Organisation : CoreEvent
+
+    // Who is who, as every app colours people: before the meetings at launch, then before a change of the meetings that
+    // moves a name or a colour, and after a removal, so that no name shows without its colour.
+    @Serializable
+    @SerialName("people")
+    data class People(val colours: Map<String, Int>, val meetings: Map<String, List<Named>>) : CoreEvent {
+        fun toPeople() = com.example.notitia.meeting.People(colours, meetings)
+    }
+
     // The board of the day asked, told to the one who asked. A group this app does not know makes it unreadable, so
     // it is skipped and the board shown before stays.
     @Serializable
@@ -217,10 +311,48 @@ internal sealed interface CoreEvent {
         val late: Int,
         val people: List<PlacedPerson>,
         val lateByMeeting: Map<String, Int>,
+        val reminders: List<DueReminder>,
+        val dueFrom: Map<String, LocalDate>,
+        val dueUntil: LocalDate,
     ) : CoreEvent {
         // With the meetings it is read in, which the screens take its actions from.
-        fun among(meetings: List<Meeting>) =
-            ActionBoard(today, toComplete, groups, done, open, late, people, lateByMeeting, meetings)
+        fun among(meetings: List<Meeting>) = ActionBoard(
+            today, toComplete, groups, done, open, late, people, lateByMeeting, reminders, dueFrom, dueUntil, meetings,
+        )
+    }
+
+    // The lines that say every word searched, the most recent meeting first: told once, to the one who searched.
+    @Serializable
+    @SerialName("found")
+    data class Found(val search: String, val count: Int, val meetings: List<FoundMeeting>) : CoreEvent {
+        fun toReply() = SearchReply.Found(count, meetings)
+    }
+
+    // The words the user says most, the best first, at most eight: none until the user has meetings of their own.
+    @Serializable
+    @SerialName("suggestions")
+    data class Suggestions(val words: List<String>) : CoreEvent
+
+    // A question, told at each step, each time whole. state is read as a text: a step this app does not know is one it
+    // cannot show, so it shows as failed rather than leave the screen waiting.
+    @Serializable
+    @SerialName("answer")
+    data class Answer(
+        val search: String,
+        val state: String,
+        val sources: List<Passage> = emptyList(),
+        val parts: List<AnswerPart> = emptyList(),
+        val followUps: List<String> = emptyList(),
+        val waiting: Int = 0,
+    ) : CoreEvent {
+        fun toReply(): SearchReply = when (state) {
+            "looking" -> SearchReply.Looking
+            "writing" -> SearchReply.Writing(sources.size)
+            "answered" -> SearchReply.Answered(Answered(parts, sources, followUps))
+            "nothing" -> SearchReply.Unanswered(waiting)
+            "unavailable" -> SearchReply.Unavailable
+            else -> SearchReply.Failed
+        }
     }
 
     // The engines the core knows, by kind, the one it chose first: once the meetings are listed, then at each offer.
@@ -326,13 +458,82 @@ internal sealed interface ConnectionEnd {
     }
 }
 
-// A value two devices wrote and one lost: meeting is null for the settings and for the devices.
+// A value two devices wrote and one lost: meeting is null for the settings and for the devices. The conflicts event
+// reads its name for the apps: field, the value's own name, and action, the action it is of.
 @Serializable
-internal data class Conflict(val meeting: String? = null, val what: String, val kept: String, val lost: String)
+internal data class Conflict(
+    val meeting: String? = null,
+    val what: String,
+    val kept: String,
+    val lost: String,
+    val field: String? = null,
+    val action: String? = null,
+)
 
 // null for a text this app cannot read, which the screens then show as any fault of the connection.
 internal fun readConnectionEnd(text: String): ConnectionEnd? = try {
     CoreJson.decodeFromString<ConnectionEnd>(text)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+// How the writing or the reading of a file ended (core/tests/fixtures/bridge/file.json): a file is a connection with
+// nobody on the other side (docs/adr/0020-lien-entre-appareils.md, rule 40), so its ends are its own.
+@Serializable
+internal sealed interface FileEnd {
+    // Every byte is in the file: it can be shared.
+    @Serializable
+    @SerialName("written")
+    data class Written(val meetings: Int, val audios: Int) : FileEnd
+
+    // meetings: those of the file this device holds now, to open. deleted: those the user deleted here, which the file
+    // does not bring back. The conflicts are noted on their meetings, as after a sync.
+    @Serializable
+    @SerialName("imported")
+    data class Imported(
+        val meetings: List<String>,
+        val audios: Int,
+        val conflicts: List<Conflict> = emptyList(),
+        val deleted: List<String> = emptyList(),
+    ) : FileEnd
+
+    @Serializable
+    @SerialName("refused")
+    data class Refused(val why: Why) : FileEnd
+
+    // The writing stopped before the end: the file is not to be shared.
+    @Serializable
+    @SerialName("cut")
+    data object Cut : FileEnd
+
+    // Code: not the code of this file. Foreign: not a file of a meeting sent. Newer: of a newer app, this one is to be
+    // updated. Broken: damaged or incomplete. Locked: this device could not seal or open it now. Absent: the meeting
+    // cannot leave, gone or being recorded.
+    @Serializable
+    enum class Why {
+        @SerialName("code")
+        Code,
+
+        @SerialName("foreign")
+        Foreign,
+
+        @SerialName("newer")
+        Newer,
+
+        @SerialName("broken")
+        Broken,
+
+        @SerialName("locked")
+        Locked,
+
+        @SerialName("absent")
+        Absent,
+    }
+}
+
+// null for a text this app cannot read, which the screens then show as a fault of ours.
+internal fun readFileEnd(text: String): FileEnd? = try {
+    CoreJson.decodeFromString<FileEnd>(text)
 } catch (_: IllegalArgumentException) {
     null
 }

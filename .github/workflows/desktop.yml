@@ -204,7 +204,7 @@ jobs:
       - name: Build the installers
         run: npm run tauri -- build --config src-tauri/tauri.models.conf.json
 
-      # Each installer brings the model at its size, and the notices of its licenses.
+      # Each installer brings the model at its size, the notices of its licenses, and on Linux what a .notitia file is.
       - name: Check the installers bring the model
         if: runner.os == 'Linux'
         shell: bash
@@ -215,6 +215,7 @@ jobs:
             grep -E "[[:space:]]$bytes[[:space:]].*/models/$file\$" <<< "$listing"
             grep -E '/notices/whisper\.cpp\.txt$' <<< "$listing"
             grep -E '/notices/openai-whisper\.txt$' <<< "$listing"
+            grep -E '/usr/share/mime/packages/notitia\.xml$' <<< "$listing"
           done
           ls -l target/release/bundle/*/*
 

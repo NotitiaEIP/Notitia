@@ -26,3 +26,11 @@ unreachable = "deny"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
+
+# A key drawn from the code of a meeting sent as a file fills 64 MiB three times over (core/src/secret/code.rs): seconds
+# unoptimised, in `tauri dev` and in the tests, for each file written or read.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

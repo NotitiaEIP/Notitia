@@ -1,70 +1,47 @@
 package com.example.notitia.ui.theme
 
-import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MinutesAction
-import com.example.notitia.meeting.MinutesState
-import com.example.notitia.meeting.WrittenMinutes
+import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.People
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Instant
+import kotlin.test.assertNull
 
+// Who takes which colour is the core's rule, tested in Rust (core/src/people.rs). What stays here is reading its table.
 class PersonColorsTest {
 
-    private fun meeting(day: Int, speakers: List<String>, owners: List<String> = emptyList()): Meeting {
-        val startedAt = Instant.parse("2026-10-${day}T10:00:00Z")
-        val actions = owners.map { MinutesAction("0", "Relire", it, due = null, done = false) }
-        return Meeting(
-            id = "m$day",
-            startedAt = startedAt,
-            duration = 30.minutes,
-            modifiedAt = startedAt,
-            device = "test",
-            speakers = speakers,
-            minutes = MinutesState.Written(WrittenMinutes("", emptyList(), actions)),
-        )
-    }
-
-    private val ten = List(PERSON_COLORS + 1) { "Personne $it" }
+    // Past nine people, Zoé shares Clément's place: in m2, where both are, Clément takes the next one free.
+    private val colors = PersonColors(
+        People(
+            colours = mapOf("Clément" to 0, "Clement" to 0, "Lucas" to 1, "Zoé" to 0),
+            meetings = mapOf(
+                "m1" to listOf(Named("Clément", 0), Named("Lucas", 1)),
+                "m2" to listOf(Named("Zoé", 0), Named("Clément", 1, otherSpellings = listOf("Clement")), Named("Lucas", 2)),
+            ),
+        ),
+    )
 
     @Test
-    fun peopleTakeTheColoursInTheOrderTheyFirstAppearOldestMeetingFirst() {
-        val newer = meeting(20, listOf("Lucas", "Nathan", "Adam"))
-        val older = meeting(10, listOf("Clément", "Lucas"))
-        val colors = personColors(listOf(newer, older))
-        assertEquals(listOf(0, 1, 2, 3), listOf("Clément", "Lucas", "Nathan", "Adam").map(colors::of))
+    fun inAMeetingEachSpellingOfAPersonTakesTheirColourThere() {
+        val inMeeting = colors.inMeeting("m2")
+        assertEquals(listOf(0, 1, 1, 2), listOf("Zoé", "Clément", "Clement", "Lucas").map(inMeeting::of))
     }
 
     @Test
-    fun aNameKeepsItsColourWhateverItsCaseAccentsOrSpaces() {
-        val colors = personColors(listOf(meeting(10, listOf("Lucas", "Clément"))))
-        assertEquals(1, colors.of("  clement "))
-        assertEquals(1, colors.of("CLÉMENT"))
+    fun someoneOutsideTheMeetingKeepsTheirOwnColour() {
+        assertEquals(0, colors.inMeeting("m9").of("Clément"))
+        assertEquals(0, colors.inMeeting("m1").of("Zoé"))
     }
 
     @Test
-    fun anOwnerNamedByTheMinutesGetsAColourToo() {
-        val colors = personColors(listOf(meeting(10, listOf("Clément"), owners = listOf("Zoé"))))
-        assertEquals(1, colors.of("Zoé"))
+    fun aNameTheCoreHasNotToldHasNoPlace() {
+        assertNull(colors.of("Sophie"))
+        assertNull(colors.inMeeting("m1").of("Sophie"))
     }
 
     @Test
-    fun theTenthPersonStartsTheColoursAgain() {
-        assertEquals(0, personColors(listOf(meeting(10, ten))).of(ten.last()))
-    }
-
-    @Test
-    fun inAMeetingTheSecondOfTwoAlikeTakesTheNextColourThereOnly() {
-        val colors = personColors(listOf(meeting(10, ten)))
-        val inMeeting = colors.inMeeting(listOf(ten.first(), ten.last()))
-        assertEquals(listOf(0, 1), listOf(ten.first(), ten.last()).map(inMeeting::of))
-        assertEquals(0, colors.of(ten.last()))
-    }
-
-    @Test
-    fun someoneWhoDidNotSpeakKeepsTheirOwnColourInAMeeting() {
-        val colors = personColors(listOf(meeting(10, ten)))
-        assertEquals(2, colors.inMeeting(listOf(ten[1])).of(ten[2]))
+    fun theNamesOfferedAreThoseOfTheMeetingEachOnce() {
+        assertEquals(listOf("Clément", "Lucas"), colors.named("m1"))
+        assertEquals(emptyList(), colors.named("m9"))
     }
 
     @Test

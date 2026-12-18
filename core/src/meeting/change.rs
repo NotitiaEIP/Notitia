@@ -2,9 +2,15 @@ use serde::Deserialize;
 use time::{Date, UtcDateTime};
 
 use super::{
-    Action, ActionId, ActionSource, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp, TranscriptLine,
-    civil_date, key,
+    Action, ActionId, ActionSource, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState, Stamp,
+    TranscriptLine, civil_date, key,
 };
+use crate::{actions, people};
+
+// Bounds on what the user retypes, longer than any minutes the core writes: a window gone wrong cannot fill the disk.
+const LONGEST_TEXT: usize = 20_000;
+const MOST_DECISIONS: usize = 50;
+const MOST_LINES: usize = 20_000;
 
 // What an app or the recorder asks of the meetings. A value, never a function: it crosses the bridge as text, and
 // is read here as it stands. tests/fixtures/bridge/changes.json holds one of each kind, which every app writes in
@@ -93,14 +99,30 @@ pub enum Edit {
         action: ActionId,
         owner: Option<String>,
     },
+    // `today` is the app's, as the board's: the last day an action may be due on counts from it.
     SetDue {
         action: ActionId,
         #[serde(default, with = "civil_date")]
         due: Option<Date>,
+        #[serde(with = "civil_date::required")]
+        today: Date,
     },
     SetReminder {
         action: ActionId,
         on: bool,
+    },
+    // What the user retyped over the minutes or a line, laid over them (Meeting::edited). None shows the core's text
+    // again. One that passes the bounds changes nothing.
+    RetypeSummary {
+        text: Option<String>,
+    },
+    RetypeDecisions {
+        decisions: Option<Vec<String>>,
+    },
+    RetypeLine {
+        #[serde(rename = "atMs")]
+        at_ms: u64,
+        text: Option<String>,
     },
 }
 
@@ -142,6 +164,21 @@ impl Here {
 }
 
 impl Edit {
+    // The name of the value it writes, as a mark holds it: `title`, `actions/<id>/done`, `edited/lines/724000`.
+    pub(crate) fn key(&self) -> String {
+        match self {
+            Edit::Rename { .. } => key::TITLE.to_owned(),
+            Edit::SetDone { action, .. } => format!("{}{}", key::action(action.as_str()), key::DONE),
+            Edit::SetOwner { action, .. } => format!("{}{}", key::action(action.as_str()), key::OWNER),
+            Edit::SetDue { action, .. } | Edit::SetReminder { action, .. } => {
+                format!("{}{}", key::action(action.as_str()), key::DUE)
+            }
+            Edit::RetypeSummary { .. } => key::edited(key::SUMMARY),
+            Edit::RetypeDecisions { .. } => key::edited(key::DECISIONS),
+            Edit::RetypeLine { at_ms, .. } => key::edited_line(*at_ms),
+        }
+    }
+
     // false when the meeting is left as it was: nothing is then dated, told or written.
     pub(crate) fn apply(self, meeting: &mut Meeting, here: &Here) -> bool {
         let stamp = &here.stamp;
@@ -159,22 +196,91 @@ impl Edit {
             Edit::SetDone { action, done } => correct(meeting, &action, key::DONE, stamp, |action| action.done = done),
             Edit::SetOwner { action, owner } => {
                 let owner = owner.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+                let owner = owner.map(|name| people::spelling(name, meeting, &action));
                 correct(meeting, &action, key::OWNER, stamp, |action| action.owner = owner)
             }
-            // A reminder has a day: it leaves with its date, and does not come back on its own with the next one.
-            Edit::SetDue { action, due } => correct(meeting, &action, key::DUE, stamp, |action| {
-                action.due = due;
-                action.reminder &= due.is_some();
-            }),
+            // A reminder has a day: it leaves with its date, and does not come back on its own with the next one. A day
+            // the board does not offer is refused; no day at all never is.
+            Edit::SetDue { action, due, today } => {
+                due.is_none_or(|due| actions::may_be_due(meeting, due, today))
+                    && correct(meeting, &action, key::DUE, stamp, |action| {
+                        action.due = due;
+                        action.reminder &= due.is_some();
+                    })
+            }
             Edit::SetReminder { action, on } => {
                 correct(meeting, &action, key::DUE, stamp, |action| action.reminder = on && action.due.is_some())
             }
+            Edit::RetypeSummary { text } => match fitting(text, bounded) {
+                Some(text) => retype(meeting, &key::edited(key::SUMMARY), stamp, |edited| &mut edited.summary, text),
+                None => false,
+            },
+            Edit::RetypeDecisions { decisions } => match fitting(decisions, listed) {
+                Some(decisions) => {
+                    retype(meeting, &key::edited(key::DECISIONS), stamp, |edited| &mut edited.decisions, decisions)
+                }
+                None => false,
+            },
+            Edit::RetypeLine { at_ms, text } => match fitting(text, bounded) {
+                Some(text) => retype_line(meeting, at_ms, stamp, text),
+                None => false,
+            },
         };
         if changed {
             here.changed(meeting);
         }
         changed
     }
+}
+
+// What a retyped value becomes: Some(None) puts the core's text back, None is refused.
+fn fitting<T>(value: Option<T>, fits: impl FnOnce(T) -> Option<T>) -> Option<Option<T>> {
+    value.map_or(Some(None), |value| fits(value).map(Some))
+}
+
+fn bounded(text: String) -> Option<String> {
+    (text.chars().count() <= LONGEST_TEXT).then_some(text)
+}
+
+// Each decision keeps only its words, and none is blank.
+fn listed(decisions: Vec<String>) -> Option<Vec<String>> {
+    if decisions.len() > MOST_DECISIONS {
+        return None;
+    }
+    let cleaned = decisions.iter().map(|decision| decision.trim()).map(|decision| {
+        let fits = !decision.is_empty() && decision.chars().count() <= LONGEST_TEXT;
+        fits.then(|| decision.to_owned())
+    });
+    cleaned.collect()
+}
+
+fn retype<T: PartialEq>(
+    meeting: &mut Meeting,
+    key: &str,
+    stamp: &Stamp,
+    slot: impl FnOnce(&mut Edited) -> &mut Option<T>,
+    value: Option<T>,
+) -> bool {
+    let held = slot(&mut meeting.edited);
+    if *held == value {
+        return false;
+    }
+    *held = value;
+    meeting.marks.wrote(key, stamp);
+    true
+}
+
+fn retype_line(meeting: &mut Meeting, at_ms: u64, stamp: &Stamp, text: Option<String>) -> bool {
+    let lines = &mut meeting.edited.lines;
+    if lines.get(&at_ms) == text.as_ref() || (!lines.contains_key(&at_ms) && lines.len() >= MOST_LINES) {
+        return false;
+    }
+    match text {
+        Some(text) => lines.insert(at_ms, text),
+        None => lines.remove(&at_ms),
+    };
+    meeting.marks.wrote(&key::edited_line(at_ms), stamp);
+    true
 }
 
 // Minutes not written yet have no action to correct.
@@ -271,6 +377,7 @@ impl Meeting {
             marks: Marks::default(),
             title: None,
             speakers: Vec::new(),
+            edited: Edited::default(),
             minutes: MinutesState::Writing,
             transcript: Vec::new(),
             extra: Extra::new(),
@@ -400,6 +507,11 @@ mod tests {
         ActionId::of_rank(0)
     }
 
+    // The first action due on that day, or on none, asked on the day of NOW.
+    fn due(due: Option<Date>) -> Edit {
+        Edit::SetDue { action: first(), due, today: NOW.date() }
+    }
+
     fn actions(meeting: &Meeting) -> &[Action] {
         let MinutesState::Written { minutes } = &meeting.minutes else { panic!("not written") };
         &minutes.actions
@@ -411,6 +523,61 @@ mod tests {
             summary: String::new(),
             decisions: Vec::new(),
             actions: texts.iter().map(action).collect(),
+        }
+    }
+
+    #[test]
+    fn what_the_user_retypes_is_laid_over_the_minutes_marked_and_put_back_keeps_its_mark() {
+        let mut retyped = meeting("recorded-1");
+        let before = retyped.minutes.clone();
+        assert!(Edit::RetypeSummary { text: Some("Mon résumé".into()) }.apply(&mut retyped, &here()));
+        let decisions = Some(vec!["  Une ".into(), "Deux".into()]);
+        assert!(Edit::RetypeDecisions { decisions }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeLine { at_ms: 724_000, text: Some("Bonjour".into()) }.apply(&mut retyped, &here()));
+        assert_eq!(retyped.edited.summary.as_deref(), Some("Mon résumé"));
+        assert_eq!(retyped.edited.decisions, Some(vec!["Une".to_owned(), "Deux".to_owned()]));
+        assert_eq!(retyped.edited.lines[&724_000], "Bonjour");
+        assert_eq!(retyped.minutes, before, "never written into the minutes");
+        assert_eq!(keys(&retyped.marks), ["edited/decisions", "edited/lines/724000", "edited/summary"]);
+        assert_eq!((retyped.modified_at, retyped.device.as_str()), (NOW, "phone-2"));
+
+        assert!(Edit::RetypeSummary { text: None }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeDecisions { decisions: None }.apply(&mut retyped, &here()));
+        assert!(Edit::RetypeLine { at_ms: 724_000, text: None }.apply(&mut retyped, &here()));
+        assert!(retyped.edited.is_empty());
+        assert_eq!(keys(&retyped.marks).len(), 3, "put back is a value too, which the other devices must learn");
+    }
+
+    #[test]
+    fn a_retyped_value_past_its_bounds_or_unchanged_changes_nothing() {
+        let mut retyped = meeting("recorded-1");
+        let long = "x".repeat(20_001);
+        let many: Vec<String> = (0..51).map(|n| n.to_string()).collect();
+        for edit in [
+            Edit::RetypeSummary { text: Some(long.clone()) },
+            Edit::RetypeLine { at_ms: 0, text: Some(long) },
+            Edit::RetypeDecisions { decisions: Some(many) },
+            Edit::RetypeDecisions { decisions: Some(vec!["Une".into(), "   ".into()]) },
+            Edit::RetypeSummary { text: None },
+            Edit::RetypeLine { at_ms: 0, text: None },
+        ] {
+            assert!(!edit.apply(&mut retyped, &here()));
+        }
+        assert_eq!(retyped, meeting("recorded-1"));
+    }
+
+    #[test]
+    fn each_edit_names_the_value_it_writes_as_its_mark_does() {
+        let action = || first();
+        let named = [
+            (Edit::Rename { title: "x".into() }, "title"),
+            (Edit::SetDone { action: action(), done: true }, "actions/0/done"),
+            (Edit::SetOwner { action: action(), owner: None }, "actions/0/owner"),
+            (Edit::SetReminder { action: action(), on: true }, "actions/0/due"),
+            (Edit::RetypeLine { at_ms: 12, text: None }, "edited/lines/12"),
+        ];
+        for (edit, key) in named {
+            assert_eq!(edit.key(), key);
         }
     }
 
@@ -445,7 +612,7 @@ mod tests {
         for edit in [
             Edit::SetDone { action: first(), done: true },
             Edit::SetOwner { action: first(), owner: Some(" Nathan ".into()) },
-            Edit::SetDue { action: first(), due: Some(day) },
+            due(Some(day)),
             Edit::SetReminder { action: first(), on: true },
         ] {
             assert!(edit.apply(&mut corrected, &here()));
@@ -458,13 +625,23 @@ mod tests {
         assert_eq!((action.text.as_str(), corrected.modified_at), ("Préparer la démo", NOW));
     }
 
+    // As every app types it: the meeting's spelling wins, so that one person is never two (docs/adr/0024-personnes.md).
+    #[test]
+    fn an_owner_typed_takes_the_spelling_the_meeting_knows() {
+        let mut corrected = Meeting { speakers: vec!["Clément".into()], ..meeting("recorded-1") };
+        assert!(Edit::SetOwner { action: first(), owner: Some(" clement ".into()) }.apply(&mut corrected, &here()));
+        assert_eq!(actions(&corrected)[0].owner.as_deref(), Some("Clément"));
+        let unchanged = Edit::SetOwner { action: first(), owner: Some("CLÉMENT".into()) };
+        assert!(!unchanged.apply(&mut corrected, &here()), "the same person, the same spelling: nothing changed");
+    }
+
     #[test]
     fn each_correction_marks_its_own_value_and_a_reminder_its_date() {
         let mut corrected = meeting("recorded-1");
         let stamped = |count| Here { now: NOW, stamp: stamp(NOW, count, "phone-2") };
         Edit::SetDone { action: first(), done: true }.apply(&mut corrected, &stamped(1));
         Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }.apply(&mut corrected, &stamped(2));
-        Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) }.apply(&mut corrected, &stamped(3));
+        due(Some(date!(2026 - 11 - 20))).apply(&mut corrected, &stamped(3));
         Edit::SetReminder { action: first(), on: true }.apply(&mut corrected, &stamped(4));
         let at = |count| mark(stamped(count).stamp, &[]);
         let expected = marks(&[(key::DONE, at(1)), (key::OWNER, at(2)), (key::DUE, at(4))]);
@@ -488,14 +665,31 @@ mod tests {
     fn a_reminder_goes_with_its_date() {
         let mut meeting = meeting("recorded-1");
         for edit in [
-            Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) },
+            due(Some(date!(2026 - 11 - 20))),
             Edit::SetReminder { action: first(), on: true },
-            Edit::SetDue { action: first(), due: None },
-            Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 27)) },
+            due(None),
+            due(Some(date!(2026 - 11 - 27))),
         ] {
             assert!(edit.apply(&mut meeting, &here()));
         }
         assert!(!actions(&meeting)[0].reminder);
+    }
+
+    // The meeting of `meeting()` is on 10 November, NOW on the 11th: a year after is 11 November 2027.
+    #[test]
+    fn a_due_date_out_of_the_days_the_board_offers_is_refused_and_none_never_is() {
+        let mut dated = meeting("recorded-1");
+        for day in [date!(2026 - 11 - 09), date!(2027 - 11 - 12)] {
+            assert!(!due(Some(day)).apply(&mut dated, &here()), "{day}");
+            assert_eq!(dated, meeting("recorded-1"));
+        }
+        for day in [date!(2026 - 11 - 10), date!(2027 - 11 - 11)] {
+            assert!(due(Some(day)).apply(&mut dated, &here()), "{day}");
+        }
+        // Whatever the day of the app, a date already out of bounds can always be taken off.
+        let long_ago = Edit::SetDue { action: first(), due: None, today: date!(2030 - 01 - 01) };
+        assert!(long_ago.apply(&mut dated, &here()));
+        assert_eq!(actions(&dated)[0].due, None);
     }
 
     #[test]
@@ -511,7 +705,7 @@ mod tests {
         for edit in [
             Edit::SetDone { action: first(), done: false },
             Edit::SetOwner { action: first(), owner: None },
-            Edit::SetDue { action: first(), due: None },
+            due(None),
             Edit::SetReminder { action: first(), on: false },
         ] {
             assert!(!edit.apply(&mut same, &here()));
@@ -610,8 +804,8 @@ mod tests {
             edit(Edit::SetDone { action: first(), done: true }),
             edit(Edit::SetOwner { action: first(), owner: Some("Nathan".into()) }),
             edit(Edit::SetOwner { action: first(), owner: None }),
-            edit(Edit::SetDue { action: first(), due: Some(date!(2026 - 11 - 20)) }),
-            edit(Edit::SetDue { action: first(), due: None }),
+            edit(due(Some(date!(2026 - 11 - 20)))),
+            edit(due(None)),
             edit(Edit::SetReminder { action: first(), on: true }),
             Change::Delete { meetings: vec![id("recorded-1"), id("recorded-3")] },
             Change::Rewrite { meeting: id("recorded-1") },
@@ -650,7 +844,11 @@ mod tests {
             "{\"type\":\"delete\",\"meetings\":[\"../recorded-1\"]}".into(),
             edit("{\"type\":\"rename\"}"),
             edit("{\"type\":\"setDone\",\"action\":\"0/1\",\"done\":true}"),
-            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"demain\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"demain\",\"today\":\"2026-11-11\"}"),
+            // The last day an action may be due on counts from the app's day, which the core never guesses.
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"due\":\"2026-11-20\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\"}"),
+            edit("{\"type\":\"setDue\",\"action\":\"0\",\"today\":\"11/11/2026\"}"),
         ] {
             assert!(serde_json::from_str::<Change>(&text).is_err(), "{text}");
         }

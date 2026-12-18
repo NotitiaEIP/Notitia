@@ -9,6 +9,8 @@ use super::{Action, Extra, Meeting, MinutesState, instant};
 // The values a device writes on its own, each marked apart, so that two devices that changed two of them keep both
 // (docs/adr/0020-lien-entre-appareils.md).
 pub(crate) mod key {
+    use crate::meeting::ActionId;
+
     // Of a meeting. The recording is what the device that records writes of it: its start, its length, its lines and
     // how far they are heard.
     pub(crate) const TITLE: &str = "title";
@@ -22,14 +24,47 @@ pub(crate) mod key {
     pub(crate) const DUE: &str = "due";
     // Of the settings.
     pub(crate) const KEEP_AUDIO: &str = "keepAudio";
-    // Of a linked device: the name its owner gave it.
+    // Of a linked device: the name its owner gave it. Of a folder too.
     pub(crate) const NAME: &str = "name";
+    // Of how the user files a meeting, on their own devices only (src/library/organisation.rs).
+    pub(crate) const PINNED: &str = "pinned";
+    pub(crate) const FOLDER: &str = "folder";
+    pub(crate) const TAGS: &str = "tags";
+    pub(crate) const TRASHED: &str = "trashed";
 
     // Where the values of the actions are named, in a conflict or a trace: `actions/<id>/done`.
     pub(crate) const ACTIONS: &str = "actions/";
+    // What the user retyped over the minutes and the lines: `edited/summary`, `edited/decisions`, `edited/lines/<ms>`.
+    pub(crate) const EDITED: &str = "edited/";
+    pub(crate) const SUMMARY: &str = "summary";
+    pub(crate) const DECISIONS: &str = "decisions";
+    pub(crate) const LINES: &str = "lines/";
+
+    pub(crate) fn edited(value: &str) -> String {
+        format!("{EDITED}{value}")
+    }
+
+    pub(crate) fn edited_line(at_ms: u64) -> String {
+        format!("{EDITED}{LINES}{at_ms}")
+    }
 
     pub(crate) fn action(id: &str) -> String {
         format!("{ACTIONS}{id}/")
+    }
+
+    // The action a value is of, and the value's own name: `actions/<id>/done` is the `done` of the action `<id>`, and
+    // every value under `edited/` is `edited`, what the user retyped. Any other name, a value of the meeting or one a
+    // newer app wrote, is kept whole.
+    pub(crate) fn split(what: &str) -> (Option<ActionId>, &str) {
+        if what.starts_with(EDITED) {
+            return (None, &what[..EDITED.len() - 1]);
+        }
+        let of_action = what
+            .strip_prefix(ACTIONS)
+            .and_then(|rest| rest.split_once('/'))
+            .filter(|(_, value)| !value.is_empty())
+            .and_then(|(id, value)| Some((ActionId::new(id).ok()?, value)));
+        of_action.map_or((None, what), |(id, value)| (Some(id), value))
     }
 }
 
@@ -140,7 +175,6 @@ impl From<Read> for Mark {
 }
 
 impl Mark {
-    #[cfg(test)]
     pub(crate) fn at(&self) -> &Stamp {
         &self.at
     }
@@ -282,6 +316,17 @@ pub(crate) mod register {
 
         pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
             self.0.retain(|key, _| keep(key));
+        }
+
+        // The marks named under `prefix`, taken out and named without it: the values of a part, merged on their own.
+        pub(crate) fn take_within(&mut self, prefix: &str) -> Marks {
+            let within = self.0.extract_if(.., |key, _| key.starts_with(prefix));
+            Marks(within.map(|(key, mark)| (key[prefix.len()..].to_owned(), mark)).collect())
+        }
+
+        // Back under `prefix`, once merged.
+        pub(crate) fn put_within(&mut self, prefix: &str, marks: Marks) {
+            self.0.extend(marks.0.into_iter().map(|(key, mark)| (format!("{prefix}{key}"), mark)));
         }
     }
 
@@ -468,6 +513,7 @@ mod tests {
 
     use super::testing::{mark, marks, stamp};
     use super::*;
+    use crate::meeting::ActionId;
     use crate::meeting::testing::meeting;
     use crate::testing::each_damaged;
 
@@ -678,6 +724,23 @@ mod tests {
         given.sort();
         given.dedup();
         assert_eq!(given.len(), 8_000);
+    }
+
+    #[test]
+    fn the_name_of_a_value_says_the_action_it_is_of_and_its_own_name() {
+        let action = |id: &str| Some(ActionId::new(id).unwrap());
+        assert_eq!(key::split(key::TITLE), (None, key::TITLE));
+        assert_eq!(key::split("actions/0/done"), (action("0"), key::DONE));
+        let uuid = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+        assert_eq!(key::split(&format!("actions/{uuid}/due")), (action(uuid), key::DUE));
+        // What a newer app wrote of an action keeps its own name, slashes and all.
+        assert_eq!(key::split("actions/0/later/one"), (action("0"), "later/one"));
+        // Neither an action nor its value: the name is kept whole, as an unknown value of the meeting.
+        for whole in
+            ["agenda", "actions/", "actions/0", "actions/0/", "actions//done", "actions/../done", "actions/A/done"]
+        {
+            assert_eq!(key::split(whole), (None, whole), "{whole}");
+        }
     }
 
     #[test]

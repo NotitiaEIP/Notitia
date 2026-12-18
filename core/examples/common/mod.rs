@@ -2,6 +2,7 @@
 // reads of the process.
 #![allow(dead_code, reason = "each example takes what it needs of it")]
 
+pub mod meetings;
 pub mod words;
 
 use std::error::Error;

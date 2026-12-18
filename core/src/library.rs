@@ -2,10 +2,13 @@ pub(crate) mod devices;
 mod identity;
 mod index;
 pub(crate) mod link;
+mod organisation;
 pub(crate) mod pairing;
 mod sealed;
+mod searches;
 mod settings;
 mod store;
+mod synced;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -20,11 +23,18 @@ use crate::audio::{self, AudioError};
 use crate::meeting::{
     self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
 };
+use crate::people::{People, Roster};
+use crate::search::Suggestions;
 use crate::secret::Key;
+use crate::secret::noise::PublicKey;
+use organisation::Kept;
+pub use organisation::{Filing, Organise, OrganiseError};
 use pairing::{Invitation, Known, Own};
 pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
+use synced::Notes;
+pub use synced::{Address, Noted, Shown, Unread};
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -41,26 +51,87 @@ pub trait Listener: Send + Sync {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
     // Every meeting, the latest first: once the folder is read, and again when samples are lent.
-    Listed { meetings: Vec<Meeting> },
-    // New when the app does not know it yet. `at` is its place in the list once changed: no app sorts.
-    Changed { meeting: Meeting, at: usize },
-    Removed { meetings: Vec<MeetingId> },
+    Listed {
+        meetings: Vec<Meeting>,
+    },
+    // New when the app does not know it yet. `at` is its place in the list once changed: no app sorts. `arrived` once,
+    // when it came new from elsewhere, for the app to show it coming (US-105); absent for any other change.
+    Changed {
+        meeting: Meeting,
+        at: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arrived: Option<Origin>,
+    },
+    Removed {
+        meetings: Vec<MeetingId>,
+    },
     // The meetings whose file is behind what the app shows. Empty once every one is written.
-    Unsaved { meetings: Vec<MeetingId> },
+    Unsaved {
+        meetings: Vec<MeetingId>,
+    },
     // Every choice of the user, as the core applies it: once the meetings are listed, and again at each change.
-    Settings { keep_audio: KeepAudio },
+    Settings {
+        keep_audio: KeepAudio,
+    },
     // The devices linked to this one, "My devices" without this device: at launch, and when one is linked, renamed or
     // forgotten. Empty while the list cannot be read: nobody is to be called then.
-    Devices { devices: Vec<Linked> },
+    Devices {
+        devices: Vec<Linked>,
+    },
+    // The values of meetings that two devices wrote and this one kept of only one, until the user reads them: at
+    // launch, and at each change. `device` is this one, as `kept` and `lost` name it.
+    Conflicts {
+        device: String,
+        conflicts: Vec<Unread>,
+    },
+    // The meetings that came new from elsewhere and that the user has not opened here yet: at launch, and after the
+    // change that brought one or the request that opened it. Kept on this device alone.
+    Unopened {
+        meetings: Vec<MeetingId>,
+    },
+    // How the user files the meetings: at launch, and at each change, made here or received.
+    Organisation(Filing),
+    // Who is who, as the apps colour people: before the meetings at launch, then before any change of the meetings that
+    // moves a name or a colour, and after a removal, so that no app shows a name without its colour
+    // (docs/adr/0024-personnes.md).
+    People(People),
+}
+
+// Where a document received comes from: a linked device, by its key, or a file read. Told as the meeting arrives, with
+// nothing of the meeting: a key is all the app needs to name the device.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Origin {
+    Link { key: PublicKey },
+    File,
+}
+
+#[cfg(test)]
+impl Origin {
+    // A device this one never synced with: nothing it sends is told as arrived.
+    pub(crate) fn first_sync() -> Self {
+        Self::Link { key: PublicKey::parse(&"5a".repeat(32)).unwrap() }
+    }
 }
 
 // A device the user linked to this one: its key says which to call, which is all a connection needs.
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(rename_all = "camelCase")]
 pub struct Linked {
     pub key: String,
     pub device: String,
     pub name: String,
+    // When it last synced with this device. Absent until it has.
+    #[serde(with = "meeting::instant::option", skip_serializing_if = "Option::is_none")]
+    pub synced_at: Option<UtcDateTime>,
+    // Where the app that dials reached it last, as that app said. Absent until it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    // This device syncs with it only when the user asks (rule 41). Absent while it syncs on its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sync_by_hand: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -119,6 +190,18 @@ pub(crate) type Clock = Box<dyn Fn() -> UtcDateTime + Send + Sync>;
 struct Told {
     event: Option<Event>,
     files: Vec<MeetingId>,
+    // The meeting it brought new from elsewhere: unopened, told after the change so that the app knows it already.
+    arrived: Option<MeetingId>,
+}
+
+impl Told {
+    // The meeting it tells came new from `origin`.
+    fn arrived(&mut self, origin: &Origin) {
+        if let Some(Event::Changed { meeting, arrived, .. }) = &mut self.event {
+            *arrived = Some(origin.clone());
+            self.arrived = Some(meeting.id.clone());
+        }
+    }
 }
 
 // The choices of the user, and whether their file is behind them: a full disk, say.
@@ -151,11 +234,20 @@ pub struct Library {
     identity: Mutex<Own>,
     // "My devices", shared by the devices that are linked. Same.
     devices: Mutex<Known>,
+    // What the synchronisations left on this device: taken after `behind` or `announcing`, never with another.
+    notes: Mutex<Notes>,
+    // How the user files the meetings, shared by the devices that are linked: taken after `behind`, never with another.
+    organisation: Mutex<Kept>,
+    // Who is who, as the apps last heard it: taken after `behind`, never with another.
+    people: Mutex<Roster>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
     // before the others, never with one held.
     announcing: Mutex<()>,
+    // The words offered last, with what they were counted from: a count reads every meeting. Held for an instant,
+    // never with another lock.
+    suggested: Mutex<Option<(searches::Counted, Suggestions)>>,
     // The audios a connection is receiving, so that one writes each. Held for an instant, never with another lock; a
     // claim lets its audio go when it is dropped, which holds the registry on its own.
     receiving: Arc<Mutex<BTreeSet<MeetingId>>>,
@@ -190,9 +282,12 @@ impl Library {
         // A file this app cannot read is not rewritten until the user chooses: a newer app may have written it.
         let settings = store.settings().unwrap_or_default();
         let known = Known::read(store.devices());
+        let notes = Notes::read(store.synced());
+        let organisation = Kept::read(store.organisation());
         // From where the files say the clock was: nothing else is kept of it, so a launch never sets it back.
         let stamper = Stamper::new(device);
         let ticks = stored.iter().flat_map(Meeting::ticks).chain(settings.marks.ticks()).chain(known.devices.ticks());
+        let ticks = ticks.chain(organisation.organisation.ticks());
         stamper.saw(ticks, now);
         // A recording the app did not live to stop lasts as long as its audio, when it is its own: the audio of a copy
         // is partly received, and says nothing of how long it lasted. Only an audio whose size tells another length
@@ -227,7 +322,12 @@ impl Library {
             behind.extend(clear);
         }
         behind.extend(unfinished);
-        listener.on_event(&Event::Listed { meetings: meetings.list() });
+        let listed = meetings.list();
+        let mut people = Roster::default();
+        if let Some(table) = people.listed(&listed) {
+            listener.on_event(&Event::People(table));
+        }
+        listener.on_event(&Event::Listed { meetings: listed });
         listener.on_event(&Event::Settings { keep_audio: settings.keep_audio });
         // After the list: the first screen does not wait for a cache, nor for the meetings that lasted, to reach the
         // disk.
@@ -245,11 +345,17 @@ impl Library {
             settings: Mutex::new(Chosen { settings, unwritten: false }),
             identity: Mutex::new(Own::Unread),
             devices: Mutex::new(known),
+            notes: Mutex::new(notes),
+            organisation: Mutex::new(organisation),
+            people: Mutex::new(people),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
+            suggested: Mutex::new(None),
             receiving: Arc::default(),
         };
         library.tell_devices();
+        library.tell_notes();
+        library.tell_filing();
         library.catch_up(&mut lock(&library.behind), &BTreeSet::new());
         Ok(library)
     }
@@ -275,7 +381,7 @@ impl Library {
             let now = self.now();
             let changed = lock(&self.meetings).apply(change, &Here { now, stamp: self.stamper.next(now) });
             let Some((event, files)) = changed else { return false };
-            *told = Told { event: Some(event), files };
+            *told = Told { event: Some(event), files, ..Told::default() };
             true
         })
     }
@@ -290,10 +396,40 @@ impl Library {
         // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
         behind.extend(told.files);
         if let Some(event) = told.event {
-            self.listener.on_event(&event);
+            let people = self.people_after(&event).map(Event::People);
+            // A name comes with its colour, and a meeting goes before the colours of its people.
+            let order = match &event {
+                Event::Removed { .. } => [Some(&event), people.as_ref()],
+                _ => [people.as_ref(), Some(&event)],
+            };
+            order.into_iter().flatten().for_each(|told| self.listener.on_event(told));
+            if let Event::Removed { meetings } = &event {
+                self.forget_notes(meetings);
+                self.forget_filed(meetings);
+            }
+        }
+        if let Some(meeting) = told.arrived {
+            self.note_unopened(meeting);
         }
         self.catch_up(&mut behind, &were_behind);
         made
+    }
+
+    // Who is who once the meetings told by `event` have changed, when it is not what the apps last heard.
+    fn people_after(&self, event: &Event) -> Option<People> {
+        let mut people = lock(&self.people);
+        match event {
+            Event::Listed { meetings } => people.listed(meetings),
+            Event::Changed { meeting, .. } => people.changed(meeting),
+            Event::Removed { meetings } => people.removed(meetings),
+            Event::Unsaved { .. }
+            | Event::Settings { .. }
+            | Event::Devices { .. }
+            | Event::Conflicts { .. }
+            | Event::Unopened { .. }
+            | Event::Organisation(_)
+            | Event::People(_) => None,
+        }
     }
 
     // Heard lines are added to those of the file, never to a copy the pipeline read before: a line corrected meanwhile
@@ -709,7 +845,7 @@ impl Entry {
     }
 
     fn told(&self, at: usize) -> (Event, Vec<MeetingId>) {
-        (Event::Changed { meeting: self.meeting.clone(), at }, Vec::from_iter(self.file()))
+        (Event::Changed { meeting: self.meeting.clone(), at, arrived: None }, Vec::from_iter(self.file()))
     }
 
     // Heard whole, kept in a file, its minutes writing: what the core's writer may settle.
@@ -759,6 +895,19 @@ pub(crate) mod testing {
         let mut writer = Writer::open(store.audio(meeting, true).unwrap(), &key(key_byte), tracks).unwrap();
         (0..seconds).for_each(|second| writer.append(&packets(second, tracks)).unwrap());
     }
+
+    // What the folder keeps of its syncs, as its file says it.
+    pub fn synced_file(folder: &Path, key_byte: u8) -> serde_json::Value {
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        let store::Found::Read(synced) = store.synced().unwrap() else { panic!("the notes are read") };
+        serde_json::to_value(synced).unwrap()
+    }
+
+    // In place of what the folder keeps of its syncs, as a newer app could write it.
+    pub fn keep_synced_file(folder: &Path, key_byte: u8, file: serde_json::Value) {
+        let store = Store::open(folder.into(), Some(key(key_byte))).unwrap();
+        store.keep_synced(&serde_json::from_value(file).unwrap()).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -785,8 +934,9 @@ mod tests {
     const V2_BY_THE_CORE: &str = include_str!("../tests/fixtures/meeting-v2.notitia");
     // One event of each kind, as the apps read them.
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/events.json");
-    // What a launch tells: the list, the choices of the user, then the devices linked.
-    const AT_LAUNCH: usize = 3;
+    // What a launch tells: who is who, the list, the choices of the user, the devices linked, the conflicts noted, the
+    // meetings unopened, then how the meetings are filed.
+    const AT_LAUNCH: usize = 7;
 
     // The side of the app, in a few lines: its list is rebuilt from the events alone, and never sorted.
     #[derive(Default)]
@@ -812,7 +962,7 @@ mod tests {
                     self.index_when_listed.lock().unwrap().push(self.folder.join("index").exists());
                     list.clone_from(meetings);
                 }
-                Event::Changed { meeting, at } => {
+                Event::Changed { meeting, at, .. } => {
                     self.files_when_told.lock().unwrap().push(on_disk(&self.folder, &meeting.id));
                     list.retain(|known| known.id != meeting.id);
                     list.insert(*at, meeting.clone());
@@ -820,7 +970,11 @@ mod tests {
                 Event::Removed { meetings } => list.retain(|known| !meetings.contains(&known.id)),
                 Event::Unsaved { meetings } => self.unsaved.lock().unwrap().clone_from(meetings),
                 Event::Settings { keep_audio } => self.kept_audio.lock().unwrap().push(*keep_audio),
-                Event::Devices { .. } => {}
+                Event::Devices { .. }
+                | Event::Conflicts { .. }
+                | Event::Unopened { .. }
+                | Event::Organisation(_)
+                | Event::People(_) => {}
             }
         }
     }
@@ -1040,6 +1194,43 @@ mod tests {
         assert_eq!(*phone.app.files_when_told.lock().unwrap(), [Some(heard("recorded-1"))]);
         assert_eq!(phone.file("recorded-1"), Some(Meeting { transcript: heard("recorded-1").transcript, ..renamed }));
         assert_eq!(phone.told(), AT_LAUNCH + 1);
+    }
+
+    // Before the meetings that bring a name, so that no app shows a name without its colour; a tick moves no one.
+    #[test]
+    fn who_is_who_is_told_before_the_meetings_that_bring_a_name_and_only_then() {
+        let phone = phone(&[meeting("recorded-1")]);
+        let kinds = |phone: &Phone| -> Vec<String> {
+            let events = phone.app.events.lock().unwrap();
+            events
+                .iter()
+                .map(|event| serde_json::to_value(event).unwrap()["type"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(kinds(&phone)[..2], ["people", "listed"]);
+        phone.edit("recorded-1", Edit::SetDone { action: first(), done: true });
+        phone.edit("recorded-1", Edit::SetOwner { action: first(), owner: Some("Zoé".into()) });
+        phone.edit("recorded-1", Edit::SetDone { action: first(), done: false });
+        let sample = Meeting { speakers: vec!["Lucas".into()], ..heard("sample-1") };
+        phone.library.apply(Change::Lend { meetings: vec![sample] });
+        assert_eq!(kinds(&phone)[AT_LAUNCH..], ["changed", "people", "changed", "changed", "people", "listed"]);
+        let last = phone.app.events.lock().unwrap().iter().rev().find_map(|event| match event {
+            Event::People(people) => Some(serde_json::to_value(people).unwrap()),
+            _ => None,
+        });
+        assert_eq!(last.unwrap()["colours"], serde_json::json!({"Lucas": 1, "Zoé": 0}));
+        phone.delete(&["recorded-1"]);
+        assert_eq!(kinds(&phone)[AT_LAUNCH + 6..], ["removed", "people"]);
+    }
+
+    // The trash keeps the meetings: whoever is in one keeps their colour, and the faces of every other meeting stay.
+    #[test]
+    fn a_meeting_put_in_the_trash_changes_no_colour() {
+        let named = |name: &str, meeting: &str| Meeting { speakers: vec![name.into()], ..heard(meeting) };
+        let phone = phone(&[named("Zoé", "recorded-1"), named("Adam", "recorded-2")]);
+        phone.library.organise(Organise::Trash { meetings: vec![id("recorded-1")] }).unwrap();
+        let events = phone.app.events.lock().unwrap();
+        assert!(matches!(events[AT_LAUNCH..], [Event::Organisation(_)]));
     }
 
     #[test]
@@ -1727,7 +1918,7 @@ mod tests {
         let phone = phone(&[elsewhere("recorded-1"), elsewhere("recorded-2")]);
         ["recorded-1", "recorded-2"].iter().for_each(|meeting| with_audio(&phone, meeting));
         let erased = Meeting { audio_erased_at: Some(NOW), ..elsewhere("recorded-1") };
-        let received = phone.library.receive(link::Document::Meeting(erased)).unwrap();
+        let received = phone.library.receive(link::Document::Meeting(erased), &Origin::first_sync()).unwrap();
         assert!(received.erased && !received.ours);
         assert!(has_audio(&phone, "recorded-1"), "left to the tidy-up that follows");
         assert!(!tidy(&phone, None));
@@ -1975,13 +2166,13 @@ mod tests {
         let phone = phone(&[]);
         let kinds = |phone: &Phone| {
             let events = phone.app.events.lock().unwrap();
-            events.iter().take(2).map(|event| matches!(event, Event::Settings { .. })).collect::<Vec<_>>()
+            events.iter().take(3).map(|event| matches!(event, Event::Settings { .. })).collect::<Vec<_>>()
         };
-        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Month]));
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, false, true], vec![KeepAudio::Month]));
         assert!(phone.choose(KeepAudio::Day));
         assert_eq!(phone.kept_audio(), [KeepAudio::Month, KeepAudio::Day]);
         let phone = phone.relaunched();
-        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, true], vec![KeepAudio::Day]));
+        assert_eq!((kinds(&phone), phone.kept_audio()), (vec![false, false, true], vec![KeepAudio::Day]));
     }
 
     #[test]
@@ -2297,7 +2488,18 @@ mod tests {
                     with("recorded-4", MinutesState::Unavailable),
                 ],
             },
-            Event::Changed { meeting: reviewed, at: 1 },
+            Event::Changed { meeting: reviewed, at: 1, arrived: None },
+            // New here, from a linked device, then from a file read.
+            Event::Changed {
+                meeting: with("recorded-5", MinutesState::Unavailable),
+                at: 0,
+                arrived: Some(Origin::Link { key: PublicKey::parse(&"d7".repeat(32)).unwrap() }),
+            },
+            Event::Changed {
+                meeting: with("recorded-6", MinutesState::Unavailable),
+                at: 0,
+                arrived: Some(Origin::File),
+            },
             Event::Removed { meetings: vec![id("recorded-1"), id("recorded-3")] },
             Event::Unsaved { meetings: vec![id("recorded-1")] },
             Event::Unsaved { meetings: Vec::new() },

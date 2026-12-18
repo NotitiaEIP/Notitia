@@ -186,6 +186,26 @@ impl Bridge {
         Ok(BridgeConnection::of(self.session.answer()))
     }
 
+    // A meeting sent as a file is a connection to a file (docs/adr/0020-lien-entre-appareils.md, rule 40): the same
+    // object, the same loop of the app, a file in place of the socket.
+    //
+    // The code to seal a file with, as the user reads it out. None when the system gives no randomness.
+    pub fn draw_code(&self) -> Result<Option<String>, BridgeError> {
+        Ok(Session::draw_code())
+    }
+
+    // The file of a meeting under `code`: its bytes come out turn after turn, and the first turn pays for the key, a few
+    // tenths of a second. A text that is no code or no meeting is Invalid.
+    pub fn export_file(&self, meeting: String, code: String) -> Result<Arc<BridgeConnection>, BridgeError> {
+        self.session.export_file(&meeting, &code).map(BridgeConnection::of).ok_or(BridgeError::Invalid)
+    }
+
+    // A file to read, which `code` is to open: the app hands it the bytes of the file, as a socket's. A text that is no
+    // code is Invalid.
+    pub fn import_file(&self, code: String) -> Result<Arc<BridgeConnection>, BridgeError> {
+        self.session.import_file(&code).map(BridgeConnection::of).ok_or(BridgeError::Invalid)
+    }
+
     // As the microphone gives it, 16-bit little-endian at 16 kHz, ready to play: a minute at most per call.
     pub fn sound(&self, id: String, from_ms: u64, length_ms: u64) -> Result<Vec<u8>, BridgeError> {
         let samples = self.session.sound(&named(id)?, from_ms, length_ms)?;
@@ -353,7 +373,10 @@ mod tests {
         ] {
             assert_eq!(bridge.apply(text.into()), Err(BridgeError::Invalid));
         }
-        assert_eq!(app.told(), ["listed", "settings", "devices", "engines"]);
+        assert_eq!(
+            app.told(),
+            ["people", "listed", "settings", "devices", "conflicts", "unopened", "organisation", "engines"]
+        );
         let meeting = recorded(&bridge, &app, sound(1_000, 5_000.0, 440.0));
         fs::write(folder.path().join(format!("{meeting}.notitia")), "{\"version\":").unwrap();
         assert_eq!(bridge.meeting(meeting), Err(BridgeError::Unreadable));
@@ -376,7 +399,9 @@ mod tests {
         bridge.hear(0, sound(1_000, 5_000.0, 440.0));
         bridge.session.settled();
         assert_eq!(app.last("recorder"), json!({"type": "recorder", "state": "failed", "problem": "storage"}));
-        assert_eq!(app.told(), ["listed", "settings", "devices", "engines", "recorder"]);
+        let told =
+            ["people", "listed", "settings", "devices", "conflicts", "unopened", "organisation", "engines", "recorder"];
+        assert_eq!(app.told(), told);
     }
 
     // The side of an app that lends an engine: it hears every window as the same sentence.
@@ -513,6 +538,52 @@ mod tests {
         let key = phone_app.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
         let refused = between(&phone.dial(key).unwrap(), &computer.answer().unwrap());
         assert_eq!(refused[0], json!({"type": "refused", "why": "forgotten"}));
+    }
+
+    // The bytes an export hands out, and how it ended, as an app that writes them to a file reads them.
+    fn written(export: &BridgeConnection) -> (Vec<u8>, Value) {
+        let mut file = Vec::new();
+        loop {
+            let turn = export.receive(Vec::new()).unwrap();
+            file.extend(turn.send);
+            if let Some(end) = turn.end {
+                return (file, serde_json::from_str(&end).unwrap());
+            }
+        }
+    }
+
+    fn read(import: &BridgeConnection, file: &[u8]) -> Value {
+        for piece in file.chunks(65_537) {
+            if let Some(end) = import.receive(piece.to_vec()).unwrap().end {
+                return serde_json::from_str(&end).unwrap();
+            }
+        }
+        serde_json::from_str(&import.closed().unwrap().end.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_meeting_goes_from_one_app_to_another_by_a_file_through_the_bridge() {
+        let (_one, phone_app, phone) = opened_by(1);
+        let (_two, colleague_app, colleague) = opened_by(2);
+        let meeting = recorded(&phone, &phone_app, sound(3_000, 5_000.0, 440.0));
+        let code = phone.draw_code().unwrap().unwrap();
+        let (file, end) = written(&phone.export_file(meeting.clone(), code.clone()).unwrap());
+        assert_eq!(end, json!({"type": "written", "meetings": 1, "audios": 1}));
+        let wrong = if code.starts_with('A') { code.replacen('A', "B", 1) } else { format!("A{}", &code[1..]) };
+        assert_eq!(read(&colleague.import_file(wrong).unwrap(), &file), json!({"type": "refused", "why": "code"}));
+        let end = read(&colleague.import_file(code.to_lowercase()).unwrap(), &file);
+        assert_eq!(end["type"], "imported", "{end}");
+        assert_eq!(end["meetings"], json!([meeting]));
+        assert_eq!(colleague_app.last("changed")["meeting"]["id"], meeting.as_str());
+        assert_eq!(
+            colleague.sound(meeting.clone(), 0, 1_000).unwrap(),
+            phone.sound(meeting.clone(), 0, 1_000).unwrap()
+        );
+        for invalid in ["", "K7Q2M", "K7Q2M-XR9PU"] {
+            assert_eq!(colleague.import_file(invalid.into()).err(), Some(BridgeError::Invalid));
+            assert_eq!(phone.export_file(meeting.clone(), invalid.into()).err(), Some(BridgeError::Invalid));
+        }
+        assert_eq!(phone.export_file("../x".into(), code).err(), Some(BridgeError::Invalid));
     }
 
     #[test]

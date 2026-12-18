@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -11,16 +11,22 @@ use crate::library::{Library, lock};
 use crate::meeting::{Change, Meeting, MeetingId, MinutesState};
 use crate::minutes::Draft;
 use crate::recorder::State;
+use crate::search::{Answer, Answering, Building, Question};
 use crate::speech::{self, Next, Windows};
 
+mod answer;
 pub mod guard;
+mod index;
 mod write;
+
+use answer::Asked;
 
 use guard::{Call, Calling, Cause, Guard};
 
-// What the core does with a meeting once it is heard: transcribe it, write its minutes, then (I, J) index it and
-// answer about it. One thread, so one model in memory at a time, and one engine call a step: what is more awaited comes
-// in between. docs/adr/0012-traitement.md, docs/adr/0013-compte-rendu.md.
+// What the core does with a meeting once it is heard: transcribe it, write its minutes and index it for the search,
+// and before all of that answer the question the user asks. One thread, so one model in memory at a time, and one engine
+// call a step: what is more awaited comes in between. docs/adr/0012-traitement.md, docs/adr/0013-compte-rendu.md,
+// docs/adr/0023-recherche.md.
 
 // The meetings are said in French until the app speaks another language: it will then give it with `start`.
 const LANGUAGE: &str = "fr";
@@ -33,6 +39,8 @@ enum Job {
     Transcribe(MeetingId),
     // Heard whole, its minutes owed.
     Write(MeetingId),
+    // Heard whole, the search file of its text owed, under this tag (src/search.rs).
+    Index(MeetingId, String),
 }
 
 impl Job {
@@ -49,7 +57,7 @@ impl Job {
 
     fn meeting(&self) -> &MeetingId {
         match self {
-            Job::Transcribe(meeting) | Job::Write(meeting) => meeting,
+            Job::Transcribe(meeting) | Job::Write(meeting) | Job::Index(meeting, _) => meeting,
         }
     }
 }
@@ -59,16 +67,18 @@ impl Job {
 struct Able {
     hear: bool,
     write: bool,
+    embed: bool,
 }
 
 // The most awaited first. `owed`: what the meetings kept owe, the latest first. The one being recorded comes before
 // them, its text awaited as it is said (US-26). Then each meeting from the latest, the one just stopped (US-39), to its
-// end: transcribed, then its minutes written.
+// end: transcribed, then its minutes written. The search files last, which nobody waits for.
 fn next(owed: &[Job], held: Option<&MeetingId>, resting: impl Fn(&MeetingId) -> bool, able: Able) -> Option<Job> {
     let doable = |job: &&Job| {
         let can = match job {
             Job::Transcribe(_) => able.hear,
             Job::Write(_) => able.write,
+            Job::Index(..) => able.embed,
         };
         can && !resting(job.meeting())
     };
@@ -91,6 +101,21 @@ struct Signal {
     closing: bool,
     // The generation at which the thread found nothing to do.
     idle: Option<u64>,
+    // What the user last asked of the search, until the thread takes it.
+    asking: Option<Asking>,
+}
+
+enum Asking {
+    // In place of the question before.
+    Ask(Question),
+    // The question under way is no longer awaited.
+    Stop,
+}
+
+// Whom an engine call is for: a delete stops the calls of its meetings, a question every call but the one it is.
+enum Caller {
+    Meeting(MeetingId),
+    Question,
 }
 
 #[derive(Default)]
@@ -100,7 +125,7 @@ struct Shared {
     // Deleted, for as long as the app runs. Held while an audio is open, so that whoever deletes waits for it.
     forgotten: Mutex<HashSet<MeetingId>>,
     // The engine call under way, to stop it.
-    call: Mutex<Option<(MeetingId, Arc<Stop>)>>,
+    call: Mutex<Option<(Caller, Arc<Stop>)>>,
 }
 
 impl Shared {
@@ -145,9 +170,14 @@ pub struct Pipeline {
 
 impl Pipeline {
     // The guard is read here, before the app can offer a model: one that took the app down before is refused at once.
-    pub fn spawn(library: Arc<Library>, engines: Arc<Engines>) -> io::Result<Self> {
+    // `tell`: where a question is, from the thread.
+    pub fn spawn(
+        library: Arc<Library>,
+        engines: Arc<Engines>,
+        tell: impl Fn(&Answer) + Send + 'static,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
-        let worker = Worker::new(library, engines, shared.clone());
+        let worker = Worker::new(library, engines, shared.clone(), Box::new(tell));
         let thread = thread::Builder::new().name("notitia-pipeline".into()).spawn(move || worker.run())?;
         Ok(Self { shared, thread: Some(thread) })
     }
@@ -169,6 +199,29 @@ impl Pipeline {
         self.shared.wake(|_| true);
     }
 
+    // The question of the user, in place of the one before. It goes before every other work, and the engine call under
+    // way, whatever it is, stops to let it through: that call is made again after it (docs/adr/0023-recherche.md).
+    pub(crate) fn ask(&self, question: Question) {
+        self.shared.wake(|signal| {
+            signal.asking = Some(Asking::Ask(question));
+            true
+        });
+        if let Some((_, stop)) = &*lock(&self.shared.call) {
+            stop.stop();
+        }
+    }
+
+    // The question under way is no longer awaited: nothing more is told of it.
+    pub(crate) fn stop_search(&self) {
+        self.shared.wake(|signal| {
+            signal.asking = Some(Asking::Stop);
+            true
+        });
+        if let Some((Caller::Question, stop)) = &*lock(&self.shared.call) {
+            stop.stop();
+        }
+    }
+
     // How the app's previous process ended: before its first offer, so that the call it died in is judged by it.
     pub fn exited(&self, cause: Cause) {
         self.shared.wake(|signal| {
@@ -181,7 +234,7 @@ impl Pipeline {
     // that refuses to delete an open file (Windows) can then delete it, and nothing heard of it is kept.
     pub fn forget(&self, meetings: &[MeetingId]) {
         lock(&self.shared.forgotten).extend(meetings.iter().cloned());
-        if let Some((meeting, stop)) = &*lock(&self.shared.call)
+        if let Some((Caller::Meeting(meeting), stop)) = &*lock(&self.shared.call)
             && meetings.contains(meeting)
         {
             stop.stop();
@@ -251,15 +304,38 @@ struct Worker {
     // each second recorded, which would be a call a second to a gateway out of reach.
     speech_resting: Option<u64>,
     text_resting: Option<u64>,
+    embedding_resting: Option<u64>,
     // Its file or its audio cannot be read, or the work on it failed: left until the next launch, nothing marked, as
     // the fault may pass.
     aside: HashSet<MeetingId>,
+    // The tags of the search files of the folder, meeting by meeting: listed once, then kept by the thread, which alone
+    // writes them. A meeting is indexed once its tag is there. A meeting deleted takes its files, and is listed no more.
+    indexed: HashMap<MeetingId, BTreeSet<String>>,
+    // The vectors of the meeting being indexed, under the tag they are made for: what a call made is not asked again
+    // while the app runs, whatever came in between.
+    building: Option<(MeetingId, String, Building)>,
+    // The tag of the search file that failed, meeting by meeting: made again at the next launch, or once the text
+    // changes. Its index alone waits: the rest of the work on the meeting goes on.
+    unindexable: HashMap<MeetingId, String>,
+    // The question the user waits for, one at a time: the last asked.
+    question: Option<Asked>,
+    tell: Box<dyn Fn(&Answer) + Send>,
 }
 
 impl Worker {
-    fn new(library: Arc<Library>, engines: Arc<Engines>, shared: Arc<Shared>) -> Self {
+    fn new(
+        library: Arc<Library>,
+        engines: Arc<Engines>,
+        shared: Arc<Shared>,
+        tell: Box<dyn Fn(&Answer) + Send>,
+    ) -> Self {
         let guard = Guard::open(library.clone());
         guard.crashed().into_iter().for_each(|model| engines.compiled().crash(model));
+        // A folder that cannot be listed indexes its meetings again: the files written replace those of before.
+        let mut indexed: HashMap<MeetingId, BTreeSet<String>> = HashMap::new();
+        for (meeting, tag) in library.searches().unwrap_or_default() {
+            indexed.entry(meeting).or_default().insert(tag);
+        }
         Self {
             library,
             engines,
@@ -271,7 +347,13 @@ impl Worker {
             resting: HashMap::new(),
             speech_resting: None,
             text_resting: None,
+            embedding_resting: None,
             aside: HashSet::new(),
+            indexed,
+            building: None,
+            unindexable: HashMap::new(),
+            question: None,
+            tell,
         }
     }
 
@@ -280,17 +362,23 @@ impl Worker {
             // Listed before the recorder's state is read: the recorder tells which meeting it holds before it begins
             // it, so a meeting listed and still recorded is never taken for one that ended. Only the meetings this
             // device recorded: the audio of a copy is not whole, and what it would hear would win over the recorder's.
-            let owed = self.library.ours(Job::owed);
-            let (generation, offers, held, cause) = {
+            let mut owed = self.library.ours(Job::owed);
+            let (generation, offers, held, cause, asking) = {
                 let mut signal = lock(&self.shared.signal);
                 if signal.closing {
                     return;
                 }
-                (signal.generation, signal.offers, signal.held.clone(), signal.cause.take())
+                (signal.generation, signal.offers, signal.held.clone(), signal.cause.take(), signal.asking.take())
             };
             // A listener that panics when told of a refused model leaves it refused, and the thread goes on.
             if cause.is_some() {
                 let _ = panic::catch_unwind(AssertUnwindSafe(|| self.judge(cause)));
+            }
+            // Nothing is told of the question it replaces.
+            match asking {
+                Some(Asking::Ask(question)) => self.question = Some(Asked::new(question)),
+                Some(Asking::Stop) => self.question = None,
+                None => {}
             }
             if held.is_none() {
                 self.deferred.clear();
@@ -302,10 +390,29 @@ impl Worker {
             // The model in memory is the chosen engine's, or none: an offer that took it away gives its memory back.
             let chosen = catalogue.speech().and_then(|engine| engine.model()).and_then(Model::key);
             self.engines.compiled().resident.keep_only(chosen);
+            // Before every work on the meetings, the one being recorded included: the user waits for it.
+            if let Some(asked) = self.question.as_ref().map(|asked| asked.question.clone()) {
+                if panic::catch_unwind(AssertUnwindSafe(|| self.answer(&catalogue, offers))).is_err() {
+                    *lock(&self.shared.call) = None;
+                    self.question = None;
+                    self.tell(&asked, Answering::Failed);
+                }
+                continue;
+            }
             let able = Able {
                 hear: catalogue.speech().is_some() && self.speech_resting != Some(offers),
                 write: catalogue.text().is_some() && self.text_resting != Some(offers),
+                embed: catalogue.embedding().is_some() && self.embedding_resting != Some(offers),
             };
+            // While nothing is recorded: the call of an engine of the app cannot be cut, and the text said is awaited.
+            if let Some(engine) = catalogue.embedding().filter(|_| able.embed && held.is_none()) {
+                let unindexed = self.unindexed(&engine.about().name);
+                // Indexed, deleted or changed since: its vectors go.
+                self.building.take_if(|(meeting, tag, _)| {
+                    !unindexed.iter().any(|job| matches!(job, Job::Index(owed, owes) if owed == meeting && owes == tag))
+                });
+                owed.extend(unindexed);
+            }
             let resting = |meeting: &MeetingId| {
                 self.aside.contains(meeting) || self.resting.contains_key(meeting) || self.deferred.contains(meeting)
             };
@@ -316,11 +423,17 @@ impl Worker {
             let step = AssertUnwindSafe(|| self.step(&job, (generation, offers), held.as_ref(), &catalogue));
             if panic::catch_unwind(step).is_err() {
                 // A fault of the core, of an engine or of the app's listener: this meeting waits for the next launch,
-                // and the others go on.
+                // only its search when it is its search that failed, and the others go on.
                 *lock(&self.shared.call) = None;
                 self.windows = None;
                 self.drafts.remove(job.meeting());
-                self.aside.insert(job.meeting().clone());
+                self.building.take_if(|(meeting, ..)| meeting == job.meeting());
+                match &job {
+                    Job::Index(meeting, tag) => self.unindexable(meeting, tag),
+                    Job::Transcribe(meeting) | Job::Write(meeting) => {
+                        self.aside.insert(meeting.clone());
+                    }
+                }
                 // Its state no longer to be trusted: the guard counted the fault, the next call reads the model again.
                 self.engines.compiled().resident.keep_only(None);
             }
@@ -352,6 +465,11 @@ impl Worker {
             Job::Write(meeting) => {
                 if let Some(engine) = catalogue.text() {
                     self.write(meeting, at.1, engine);
+                }
+            }
+            Job::Index(meeting, tag) => {
+                if let Some(engine) = catalogue.embedding() {
+                    self.index(meeting, tag, at.1, engine);
                 }
             }
         }
@@ -467,12 +585,30 @@ impl Worker {
         }
     }
 
-    // The stop of a call, known to whoever deletes or closes before the call starts.
+    // The stop of a call on a meeting, known to whoever deletes, closes or asks before the call starts.
     fn call(&self, id: &MeetingId) -> Arc<Stop> {
+        self.calling(Caller::Meeting(id.clone()))
+    }
+
+    fn calling(&self, caller: Caller) -> Arc<Stop> {
         let stop = Arc::new(Stop::default());
-        *lock(&self.shared.call) = Some((id.clone(), stop.clone()));
-        // Read once the stop is known: a delete or a close that came just before is not missed.
-        if lock(&self.shared.forgotten).contains(id) || lock(&self.shared.signal).closing {
+        let question = matches!(caller, Caller::Question);
+        let meeting = match &caller {
+            Caller::Meeting(id) => Some(id.clone()),
+            Caller::Question => None,
+        };
+        *lock(&self.shared.call) = Some((caller, stop.clone()));
+        // Read once the stop is known: a delete, a close or a question that came just before is not missed, even one
+        // asked after this turn read the signal. A question stops every call but its own, which only a newer question
+        // or a search stopped stops.
+        let forgotten = meeting.is_some_and(|id| lock(&self.shared.forgotten).contains(&id));
+        let signal = lock(&self.shared.signal);
+        let asked = match signal.asking {
+            Some(Asking::Ask(_)) => true,
+            Some(Asking::Stop) => question,
+            None => false,
+        };
+        if forgotten || signal.closing || asked {
             stop.stop();
         }
         stop
@@ -566,6 +702,7 @@ enum Instead {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::mpsc;
@@ -602,10 +739,10 @@ mod tests {
     }
 
     #[derive(Clone, Debug, PartialEq)]
-    struct Call {
+    pub(super) struct Call {
         samples: usize,
         previous: String,
-        stopped: bool,
+        pub(super) stopped: bool,
     }
 
     // Says what it was given: the same sound gives the same text, wherever it is heard from.
@@ -623,7 +760,7 @@ mod tests {
             Arc::new(Self { about, longest_ms, answers: Mutex::new(answers.into()), calls: Mutex::default() })
         }
 
-        fn calls(&self) -> Vec<Call> {
+        pub(super) fn calls(&self) -> Vec<Call> {
             self.calls.lock().unwrap().clone()
         }
     }
@@ -725,7 +862,7 @@ mod tests {
     }
 
     // What an engine that hears every window adds to the meeting: the transcript the pipeline must end with.
-    fn expected(library: &Library, meeting: &MeetingId, longest_ms: u32) -> Vec<TranscriptLine> {
+    pub(super) fn expected(library: &Library, meeting: &MeetingId, longest_ms: u32) -> Vec<TranscriptLine> {
         let mut windows = Windows::at(0, longest_ms);
         let mut lines: Vec<TranscriptLine> = Vec::new();
         while let Next::Window(window) = windows.next(&mut library.audio(meeting).unwrap(), true).unwrap() {
@@ -744,7 +881,7 @@ mod tests {
         let (one, two, three) = (id("recorded-1"), id("recorded-2"), id("recorded-3"));
         let unheard = [Job::Transcribe(three.clone()), Job::Transcribe(two.clone()), Job::Transcribe(one.clone())];
         let none = |_: &MeetingId| false;
-        let hear = Able { hear: true, write: true };
+        let hear = Able { hear: true, write: true, embed: true };
         let transcribe = |meeting: &MeetingId| Some(Job::Transcribe(meeting.clone()));
         assert_eq!(next(&unheard, None, none, hear), transcribe(&three), "the latest first");
         assert_eq!(next(&unheard, Some(&one), none, hear), transcribe(&one), "the one being recorded first");
@@ -753,7 +890,7 @@ mod tests {
         assert_eq!(next(&unheard, Some(&one), resting, hear), transcribe(&three), "recorded, at rest");
         assert_eq!(next(&unheard, Some(&id("recorded-9")), none, hear), transcribe(&three), "recorded, not heard");
         assert_eq!(next(&unheard, None, |_| true, hear), None);
-        let deaf = Able { hear: false, write: true };
+        let deaf = Able { hear: false, write: true, embed: true };
         assert_eq!(next(&unheard, Some(&one), none, deaf), None, "no engine to hear with");
         assert_eq!(next(&[], None, none, hear), None);
     }
@@ -777,7 +914,7 @@ mod tests {
         let whole = expected(&library, &meeting, 30_000);
         assert_eq!(whole.len(), 3);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         pipeline.settled();
         let heard = library.meeting(&meeting).unwrap();
         assert_eq!(heard.transcript, whole);
@@ -819,7 +956,7 @@ mod tests {
             }
             // One window a launch: the engine is gone after it.
             let ear = Ear::new(30_000, vec![Answer::Heard, Answer::Unavailable]);
-            let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+            let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
             pipeline.settled();
             launches += 1;
             assert!(launches <= whole.len());
@@ -832,7 +969,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         let waker = pipeline.waker();
         // As the recorder does: the meeting is told held before it is begun.
         waker.recorded(&recording(&id("recorded-1"), 0));
@@ -868,7 +1005,7 @@ mod tests {
         let backlog = recorded(&library, "recorded-2", 30, &sentences(&[2_000, 2_000]));
         // No engine until the pipeline knows what is recorded.
         let engines = Engines::quiet(Catalogue::default());
-        let pipeline = Pipeline::spawn(library.clone(), engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines.clone(), |_| {}).unwrap();
         pipeline.waker().recorded(&recording(&live, 7_500));
         let ear = Ear::new(30_000, vec![]);
         engines.set(Catalogue::new(vec![ear.clone()], vec![], vec![]));
@@ -888,7 +1025,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let whole = expected(&library, &meeting, 30_000);
         let ear = Ear::new(30_000, vec![Answer::Fail]);
-        Pipeline::spawn(library.clone(), engines(&ear)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap().settled();
         let unheard = TranscriptLine { text: None, ..whole[0].clone() };
         assert_eq!(transcript(&library, &meeting), [unheard, whole[1].clone()]);
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, None);
@@ -900,7 +1037,7 @@ mod tests {
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let ear = Ear::new(30_000, vec![Answer::Unavailable]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         pipeline.settled();
         pipeline.settled();
         let waiting = library.meeting(&meeting).unwrap();
@@ -927,7 +1064,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let ((called, calling), (go, going)) = (mpsc::channel(), mpsc::channel());
         let ear = Ear::new(30_000, vec![Answer::HoldThenFail { called, go: going }]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         calling.recv().unwrap();
         let shared = pipeline.shared.clone();
         let closing = std::thread::spawn(move || drop(pipeline));
@@ -937,7 +1074,7 @@ mod tests {
         go.send(()).unwrap();
         closing.join().unwrap();
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0));
-        Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![]))).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&Ear::new(30_000, vec![])), |_| {}).unwrap().settled();
         assert_eq!(transcript(&library, &meeting), expected(&library, &meeting, 30_000));
     }
 
@@ -948,7 +1085,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let (hold, calling, go) = held_call();
         let ear = Ear::new(30_000, vec![hold]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         calling.recv().unwrap();
         pipeline.forget(std::slice::from_ref(&meeting));
         library.apply(Change::Delete { meetings: vec![meeting.clone()] });
@@ -971,7 +1108,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let (hold, calling, go) = held_call();
         let ear = Ear::new(30_000, vec![hold]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         calling.recv().unwrap();
         let shared = pipeline.shared.clone();
         let closing = std::thread::spawn(move || drop(pipeline));
@@ -984,7 +1121,7 @@ mod tests {
         let left = library.meeting(&meeting).unwrap();
         assert_eq!((left.transcribed_ms, left.transcript), (Some(0), vec![]));
         let ear = Ear::new(30_000, vec![]);
-        Pipeline::spawn(library.clone(), engines(&ear)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap().settled();
         assert_eq!(transcript(&library, &meeting), expected(&library, &meeting, 30_000));
     }
 
@@ -995,7 +1132,7 @@ mod tests {
         let earlier = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
         let latest = recorded(&library, "recorded-2", 30, &sentences(&[3_000]));
         let ear = Ear::new(30_000, vec![Answer::Panic]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         pipeline.settled();
         assert_eq!(library.meeting(&latest).unwrap().transcribed_ms, Some(0));
         assert_eq!(transcript(&library, &earlier), expected(&library, &earlier, 30_000));
@@ -1010,7 +1147,7 @@ mod tests {
         let (_, library) = open(&folder);
         let failed = begin(&library, "recorded-1", 0);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         // As the recorder does: the meeting it holds is told before it is begun, so the thread never takes it for one
         // that ended, whenever its first turn comes.
         pipeline.waker().recorded(&recording(&id("recorded-2"), 0));
@@ -1039,13 +1176,13 @@ mod tests {
             minutes: MinutesState::Writing,
             ..meeting("recorded-1")
         };
-        library.receive(Document::Meeting(elsewhere.clone())).unwrap();
+        library.receive(Document::Meeting(elsewhere.clone()), &Origin::first_sync()).unwrap();
         // Its audio, as far as it has come: enough for an engine to be called, were the meeting heard here.
         let mut writer = library.record(&id("recorded-1"), 1).unwrap();
         frames(&sentences(&[5_000])).iter().for_each(|frame| writer.write(&[*frame]).unwrap());
         writer.finish().unwrap();
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         pipeline.changed();
         pipeline.settled();
         assert_eq!(ear.calls(), []);
@@ -1059,7 +1196,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &[talk(50_000), quiet(2_500)].concat());
         let long = Ear::new(30_000, vec![Answer::Heard, Answer::Unavailable]);
         let engines = engines(&long);
-        let pipeline = Pipeline::spawn(library.clone(), engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines.clone(), |_| {}).unwrap();
         pipeline.settled();
         let short = Ear::new(5_000, vec![]);
         engines.set(Catalogue::new(vec![short.clone()], vec![], vec![]));
@@ -1081,7 +1218,7 @@ mod tests {
         let file = fs::read(&path).unwrap();
         let (hold, calling, go) = held_call();
         let ear = Ear::new(30_000, vec![hold]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         calling.recv().unwrap();
         // Its lines cannot be read to add the window to them.
         fs::write(&path, "{\"version\":").unwrap();
@@ -1094,7 +1231,7 @@ mod tests {
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0));
         drop((pipeline, library));
         let (_, library) = open(&folder);
-        Pipeline::spawn(library.clone(), engines(&ear)).unwrap().settled();
+        Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap().settled();
         assert_eq!(transcript(&library, &meeting), expected(&library, &meeting, 30_000));
     }
 
@@ -1115,7 +1252,7 @@ mod tests {
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
         let engines = Engines::quiet(Catalogue::default());
-        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone()).unwrap());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines.clone(), |_| {}).unwrap());
         pipeline.forget(std::slice::from_ref(&meeting));
         let ear = Ear::new(30_000, vec![]);
         engines.set(Catalogue::new(vec![ear.clone()], vec![], vec![]));
@@ -1131,7 +1268,7 @@ mod tests {
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
         let whole = expected(&library, &meeting, 30_000);
         let ear = Ear::new(30_000, vec![Answer::Stopped]);
-        settles(&Arc::new(Pipeline::spawn(library.clone(), engines(&ear)).unwrap()));
+        settles(&Arc::new(Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap()));
         let unheard = TranscriptLine { text: None, ..whole[0].clone() };
         assert_eq!(transcript(&library, &meeting), [unheard, whole[1].clone()]);
     }
@@ -1141,7 +1278,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let ear = Ear::new(30_000, vec![]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         let waker = pipeline.waker();
         waker.recorded(&recording(&id("recorded-1"), 0));
         let meeting = begin(&library, "recorded-1", 0);
@@ -1164,7 +1301,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let ear = Ear::new(30_000, vec![Answer::Unavailable]);
-        let pipeline = Pipeline::spawn(library.clone(), engines(&ear)).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), engines(&ear), |_| {}).unwrap();
         let waker = pipeline.waker();
         waker.recorded(&recording(&id("recorded-1"), 0));
         let meeting = begin(&library, "recorded-1", 0);

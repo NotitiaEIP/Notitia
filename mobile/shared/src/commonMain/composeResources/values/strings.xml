@@ -25,8 +25,61 @@
     <string name="settings_keep_audio_erase">Effacer</string>
     <string name="settings_lock">Verrouiller l’app</string>
     <string name="settings_lock_detail">Par empreinte ou code</string>
-    <string name="settings_devices">Appareils reliés</string>
+    <string name="settings_devices">Mes appareils</string>
     <string name="settings_devices_none">Aucun</string>
+    <plurals name="settings_devices_count">
+        <item quantity="one">%1$d&#160;appareil</item>
+        <item quantity="other">%1$d&#160;appareils</item>
+    </plurals>
+    <string name="devices_back_description">Retour à Mes appareils</string>
+    <string name="devices_none">Aucun appareil relié pour l’instant.</string>
+    <string name="devices_forget">Retirer</string>
+    <string name="devices_forget_title">Retirer «&#160;%1$s&#160;»&#160;?</string>
+    <string name="devices_forget_message">Il ne recevra plus vos réunions, ni d’ici ni de vos autres appareils reliés. Ce qu’il a déjà reçu reste sur lui. Pour le relier de nouveau, il faudra scanner un nouveau QR code.</string>
+    <string name="devices_forget_confirm">Retirer l’appareil</string>
+    <string name="devices_link">Relier un ordinateur</string>
+    <string name="devices_link_footer">Sur l’ordinateur, ouvrez Réglages, puis Appareils, et affichez le QR code. Les deux appareils doivent être sur le même Wi-Fi.</string>
+    <string name="devices_syncing">Synchronisation…</string>
+    <string name="devices_sync_automatic">Synchronisation automatique</string>
+    <string name="devices_sync_automatic_on">Ce téléphone se synchronise seul avec cet appareil quand Notitia est ouvert.</string>
+    <string name="devices_sync_automatic_off">Ce téléphone ne se synchronise avec cet appareil que quand vous le demandez.</string>
+    <string name="devices_sync_now">Synchroniser maintenant</string>
+    <string name="devices_by_hand_line">%1$s · Manuelle</string>
+    <string name="devices_forget_row">Retirer cet appareil</string>
+    <string name="devices_synced_today">Synchronisé aujourd’hui à %1$s</string>
+    <string name="devices_synced_yesterday">Synchronisé hier à %1$s</string>
+    <string name="devices_synced_weekday">Synchronisé %1$s</string>
+    <string name="devices_synced_date">Synchronisé le %1$s</string>
+    <string name="devices_never_synced">Pas encore synchronisé</string>
+    <string name="devices_network_off">Notitia n’a plus accès aux appareils à proximité&#160;: vos appareils ne se synchronisent plus.</string>
+    <string name="devices_network_allow">Autoriser</string>
+    <string name="devices_problem_unreachable">«&#160;%1$s&#160;» ne répond pas. Il doit être allumé, avec Notitia ouvert, sur le même Wi-Fi que ce téléphone. Certains Wi-Fi, d’invités ou d’entreprise, empêchent les appareils de se parler. Vous pouvez aussi lui envoyer une réunion par fichier&#160;: ouvrez-la, puis «&#160;Envoyer vers un appareil&#160;».</string>
+    <string name="devices_problem_this_app_outdated">«&#160;%1$s&#160;» a une version plus récente de Notitia&#160;: mettez à jour l’app de ce téléphone pour reprendre la synchronisation.</string>
+    <string name="devices_problem_other_app_outdated">«&#160;%1$s&#160;» a une version plus ancienne de Notitia&#160;: mettez-la à jour pour reprendre la synchronisation.</string>
+    <string name="devices_problem_removed">«&#160;%1$s&#160;» a retiré ce téléphone. Affichez son QR code et scannez-le pour les relier de nouveau.</string>
+    <string name="devices_problem_not_recognised">«&#160;%1$s&#160;» ne reconnaît plus ce téléphone. Affichez son QR code et scannez-le pour les relier de nouveau.</string>
+    <string name="devices_problem_locked">La synchronisation avec «&#160;%1$s&#160;» n’est pas possible pour l’instant.</string>
+    <string name="devices_private">Sans compte ni serveur&#160;: vos réunions passent d’un appareil à l’autre sur votre Wi-Fi, chiffrées.</string>
+    <string name="link_connecting">Connexion à l’ordinateur…</string>
+    <string name="link_connecting_detail">Gardez les deux appareils sur le même Wi-Fi. Vous pouvez quitter cet écran&#160;: la première synchronisation continue.</string>
+    <string name="link_linked">«&#160;%1$s&#160;» est relié. Vos réunions passent de l’un à l’autre.</string>
+    <string name="link_linked_unnamed">L’ordinateur est relié. Vos réunions passent de l’un à l’autre.</string>
+    <string name="link_unreachable">L’ordinateur ne répond pas. Vérifiez que les deux appareils sont sur le même Wi-Fi et que le QR code est toujours affiché.</string>
+    <string name="link_expired">Ce code a expiré. Affichez-en un nouveau sur l’ordinateur.</string>
+    <string name="link_this_app_outdated">L’ordinateur a une version plus récente de Notitia&#160;: mettez à jour l’app de ce téléphone.</string>
+    <string name="link_other_app_outdated">L’ordinateur a une version plus ancienne de Notitia&#160;: mettez-la à jour.</string>
+    <string name="link_removed">Cet ordinateur a retiré ce téléphone de ses appareils, et ce téléphone ne le connaît pas&#160;: ils ne peuvent pas se relier.</string>
+    <string name="link_not_recognised">L’ordinateur ne reconnaît pas ce code. Affichez-en un nouveau et scannez-le.</string>
+    <string name="link_locked">Le lien n’est pas possible pour l’instant sur l’un des deux appareils.</string>
+    <string name="link_cut">La connexion a été coupée avant la fin. Rapprochez les appareils du Wi-Fi et réessayez.</string>
+    <string name="link_broken">La connexion a échoué. Réessayez avec un nouveau code.</string>
+    <string name="link_retry">Scanner un nouveau code</string>
+    <string name="scan_title">Scanner le code</string>
+    <string name="scan_hint">Visez le QR code affiché par l’ordinateur.</string>
+    <string name="scan_foreign">Ce QR code n’est pas celui de Notitia.</string>
+    <string name="scan_viewfinder">Viseur de la caméra</string>
+    <string name="scan_access">Pour relier un ordinateur, autorisez Notitia à utiliser la caméra, qui lit le code, et, si Android le demande, les appareils à proximité, pour joindre l’ordinateur sur votre Wi-Fi.</string>
+    <string name="scan_access_settings">Ouvrir les réglages</string>
     <string name="settings_appearance">Apparence</string>
     <string name="settings_theme">Thème</string>
     <string name="settings_theme_system">Automatique</string>
@@ -75,6 +128,25 @@
     <string name="transcription_progress">Transcription %1$d&#160;%</string>
     <string name="transcription_remaining">environ %1$s</string>
     <string name="meeting_waiting">En attente d’un modèle</string>
+    <string name="meeting_to_check">À vérifier</string>
+    <string name="meeting_unopened">Nouvelle</string>
+    <string name="arrival_from_device">De %1$s</string>
+    <string name="arrival_from_another">D’un autre appareil</string>
+    <string name="arrival_from_file">Depuis un fichier</string>
+    <string name="arrival_open">Ouvrir</string>
+    <string name="arrival_show">Voir</string>
+    <plurals name="arrival_received">
+        <item quantity="one">Réunion reçue de %2$s</item>
+        <item quantity="other">%1$d&#160;réunions reçues de %2$s</item>
+    </plurals>
+    <plurals name="arrival_received_elsewhere">
+        <item quantity="one">Réunion reçue d’un autre appareil</item>
+        <item quantity="other">%1$d&#160;réunions reçues d’un autre appareil</item>
+    </plurals>
+    <plurals name="arrivals_waiting">
+        <item quantity="one">%1$d&#160;nouvelle réunion</item>
+        <item quantity="other">%1$d&#160;nouvelles réunions</item>
+    </plurals>
     <string name="recording_collapse">Réduire</string>
     <string name="recording_in_progress">Enregistrement</string>
     <string name="recording_paused">En pause</string>
@@ -109,6 +181,29 @@
     <string name="meeting_delete_confirm">Supprimer la réunion</string>
     <string name="minutes_when">%1$s, %2$s</string>
     <string name="minutes_audio_erased">Audio effacé le %1$s</string>
+    <string name="conflict_banner_title">Modifiée sur deux appareils</string>
+    <string name="conflict_banner_close">Fermer</string>
+    <string name="conflict_kept">%1$s&#160;: la version %2$s a été gardée, pas celle %3$s.</string>
+    <string name="conflict_kept_one">%1$s&#160;: deux versions différentes, une seule a été gardée.</string>
+    <string name="conflict_of_this_phone">de ce téléphone</string>
+    <string name="conflict_of_device">de «&#160;%1$s&#160;»</string>
+    <string name="conflict_of_another">d’un autre appareil</string>
+    <string name="conflict_title">Titre</string>
+    <string name="conflict_minutes">Compte rendu</string>
+    <string name="conflict_transcript">Transcription</string>
+    <string name="conflict_speakers">Participants</string>
+    <string name="conflict_edited">Texte retapé</string>
+    <string name="conflict_pinned">Épingle</string>
+    <string name="conflict_folder">Dossier</string>
+    <string name="conflict_tags">Étiquettes</string>
+    <string name="conflict_trashed">Corbeille</string>
+    <string name="conflict_action_done">État de l’action «&#160;%1$s&#160;»</string>
+    <string name="conflict_action_owner">Responsable de l’action «&#160;%1$s&#160;»</string>
+    <string name="conflict_action_due">Échéance de l’action «&#160;%1$s&#160;»</string>
+    <string name="conflict_some_action_done">État d’une action</string>
+    <string name="conflict_some_action_owner">Responsable d’une action</string>
+    <string name="conflict_some_action_due">Échéance d’une action</string>
+    <string name="conflict_other">Une autre modification</string>
     <string name="minutes_tab_minutes">Compte rendu</string>
     <string name="minutes_tab_transcript">Transcription</string>
     <string name="transcript_empty">Aucune parole transcrite pour l’instant.</string>
@@ -133,6 +228,33 @@
     <string name="minutes_no_summary">Rien à résumer.</string>
     <string name="action_no_owner">Sans responsable</string>
     <string name="minutes_share">Partager le compte rendu</string>
+    <!-- A meeting sent to another device as a file, and a file received (US-101). The name of the file shows in clear in
+         the app it goes through: never the meeting's title nor its date. -->
+    <string name="meeting_send">Envoyer vers un appareil</string>
+    <string name="meeting_file_name">Réunion Notitia.notitia</string>
+    <string name="send_file_detail">Le fichier contient la réunion et son audio. Pour l’ouvrir, il faudra ce code&#160;: donnez-le à part, de vive voix ou par message.</string>
+    <string name="send_file_detail_no_audio">Le fichier contient la réunion, sans son audio, déjà effacé. Pour l’ouvrir, il faudra ce code&#160;: donnez-le à part, de vive voix ou par message.</string>
+    <string name="send_file_preparing">Préparation du fichier…</string>
+    <string name="send_file_code_description">Code&#160;: %1$s</string>
+    <string name="send_file_copy">Copier</string>
+    <string name="send_file_copied">Copié</string>
+    <string name="send_file_unfinished">La transcription ou le compte rendu ne sont pas finis&#160;: le fichier part avec ce qui est déjà écrit.</string>
+    <string name="send_file_share">Envoyer le fichier</string>
+    <string name="send_file_unavailable">Cette réunion ne peut pas partir pour l’instant.</string>
+    <string name="send_file_failed">Le fichier n’a pas pu être préparé. Réessayez.</string>
+    <string name="send_file_retry">Réessayer</string>
+    <string name="open_file_title">Ouvrir une réunion reçue</string>
+    <string name="open_file_detail">Tapez le code que vous a donné la personne qui vous l’a envoyée.</string>
+    <string name="open_file_code">Code</string>
+    <string name="open_file_open">Ouvrir la réunion</string>
+    <string name="open_file_opening">Ouverture de la réunion…</string>
+    <string name="open_file_wrong_code">Ce code n’ouvre pas ce fichier. Vérifiez-le avec la personne qui vous l’a envoyé.</string>
+    <string name="open_file_not_a_meeting">Ce fichier n’est pas une réunion envoyée par Notitia.</string>
+    <string name="open_file_outdated">Ce fichier vient d’une version plus récente de Notitia. Mettez l’app à jour pour l’ouvrir.</string>
+    <string name="open_file_damaged">Ce fichier est abîmé ou incomplet. Demandez qu’on vous le renvoie.</string>
+    <string name="open_file_failed">La réunion n’a pas pu être ouverte. Réessayez.</string>
+    <string name="open_file_deleted">Cette réunion a été supprimée sur cet appareil.</string>
+    <string name="open_file_unreadable">Ce fichier n’a pas pu être lu.</string>
     <string name="minutes_share_date">%1$s&#160;%2$s %3$s</string>
     <string name="minutes_share_line">– %1$s</string>
     <string name="minutes_share_action_owner">– %1$s (%2$s)</string>
@@ -205,7 +327,7 @@
     <string name="search_field_follow_up">Poser une autre question</string>
     <string name="search_send">Lancer la recherche</string>
     <string name="search_clear">Effacer la recherche</string>
-    <string name="search_try">Essayer</string>
+    <string name="search_words_none">Les mots que vous dites le plus apparaîtront ici au fil de vos réunions.</string>
     <plurals name="search_looking">
         <item quantity="one">Notitia cherche dans votre réunion</item>
         <item quantity="other">Notitia cherche dans vos %1$d&#160;réunions</item>
@@ -226,6 +348,16 @@
     <string name="search_quote">«&#160;%1$s&#160;»</string>
     <string name="search_no_word">Aucun passage ne contient «&#160;%1$s&#160;».</string>
     <string name="search_no_answer">Aucun passage ne répond à cette question.</string>
+    <plurals name="search_waiting">
+        <item quantity="one">Une réunion est encore en préparation&#160;: elle pourra répondre ensuite.</item>
+        <item quantity="other">%1$d&#160;réunions sont encore en préparation&#160;: elles pourront répondre ensuite.</item>
+    </plurals>
+    <string name="search_failed">Notitia n’a pas pu répondre cette fois.</string>
+    <string name="search_retry">Réessayer</string>
+    <string name="search_unavailable">Cet appareil ne sait pas encore répondre aux questions. Cherchez plutôt un mot, comme «&#160;%1$s&#160;».</string>
+    <string name="search_unavailable_plain">Cet appareil ne sait pas encore répondre aux questions. Cherchez plutôt un mot de vos réunions.</string>
+    <string name="search_ask_decisions">Quelles décisions avons-nous prises&#160;?</string>
+    <string name="search_ask_owners">Qui doit faire quoi&#160;?</string>
     <string name="search_back_description">Retour à la recherche</string>
     <string name="search_history">Historique des recherches</string>
     <string name="search_history_title">Historique</string>
@@ -243,6 +375,16 @@
     <string name="search_delete">Supprimer</string>
     <string name="search_deleted">Recherche supprimée</string>
     <string name="search_options">Options</string>
+    <!-- Inside a sentence: « Synchronisé lundi ». -->
+    <string-array name="weekdays_in_sentence">
+        <item>lundi</item>
+        <item>mardi</item>
+        <item>mercredi</item>
+        <item>jeudi</item>
+        <item>vendredi</item>
+        <item>samedi</item>
+        <item>dimanche</item>
+    </string-array>
     <string-array name="weekdays">
         <item>Lundi</item>
         <item>Mardi</item>

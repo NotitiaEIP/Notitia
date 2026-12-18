@@ -1,8 +1,14 @@
 package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.Origin
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.TranscriptLine
+import com.example.notitia.meeting.UnreadConflicts
 import com.example.notitia.meeting.meeting
 import com.example.notitia.ui.search.runNow
 import kotlin.test.Test
@@ -11,7 +17,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 class CoreMeetingsTest {
@@ -41,16 +49,29 @@ class CoreMeetingsTest {
         assertTrue(core.applied.isEmpty())
     }
 
+    // As the core tells it, and none for good when it could not open or told one this app cannot read: the screens,
+    // which wait for it, open all the same.
+    @Test
+    fun whoIsWhoIsTheCoresAndNoneWhenItCannotBeHad() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(People.None, kept.people.value)
+        val told = People(mapOf("Zoé" to 0), mapOf("recorded-1" to listOf(Named("Zoé", 0))))
+        core.tell(CoreEvent.People(told.colours, told.meetings))
+        assertEquals(told, kept.people.value)
+        assertEquals(People.None, meetings(FakeCore(opens = false)).people.value)
+        val unreadable = FakeCore(meeting("recorded-1"), people = "{\"type\":\"people\",\"colours\":7}")
+        assertEquals(People.None, meetings(unreadable).people.value)
+    }
+
     @Test
     fun eachChangeGoesToTheCoreAsAValue() {
         val core = FakeCore(meeting("recorded-1"))
         val kept = meetings(core)
         val action = ActionId("recorded-1", "0")
-        val day = LocalDate(2026, 11, 20)
         kept.rename("recorded-1", "Point produit")
         kept.setDone(action, true)
         kept.setOwner(action, "Nathan")
-        kept.setDue(action, day)
         kept.setReminder(action, true)
         kept.rewrite("recorded-1")
         kept.delete(setOf("recorded-1"))
@@ -60,7 +81,6 @@ class CoreMeetingsTest {
                 edit(MeetingEdit.Rename("Point produit")),
                 edit(MeetingEdit.SetDone("0", true)),
                 edit(MeetingEdit.SetOwner("0", "Nathan")),
-                edit(MeetingEdit.SetDue("0", day)),
                 edit(MeetingEdit.SetReminder("0", true)),
                 Change.Rewrite("recorded-1"),
                 Change.Delete(setOf("recorded-1")),
@@ -68,6 +88,85 @@ class CoreMeetingsTest {
             core.applied,
         )
         assertEquals(emptyList(), kept.meetings.value)
+    }
+
+    // With the day of the board, whose bounds the sheet offered: the core counts the last day from it. Before a first
+    // board no action is on screen, so none is dated.
+    @Test
+    fun aDueDateGoesWithTheDayOfTheBoard() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        val action = ActionId("recorded-1", "0")
+        val (today, due) = LocalDate(2026, 11, 11) to LocalDate(2026, 11, 20)
+        kept.setDue(action, due)
+        assertTrue(core.applied.none { it is Change.Edit })
+        kept.showBoard(today)
+        kept.setDue(action, due)
+        kept.setDue(action, null)
+        assertEquals(
+            listOf(MeetingEdit.SetDue("0", due, today), MeetingEdit.SetDue("0", null, today)).map { Change.Edit("recorded-1", it) },
+            core.applied.filterIsInstance<Change.Edit>(),
+        )
+    }
+
+    // The conflicts are told by meeting, and those of the settings or the devices, which name none, are not: ✕ sends
+    // back the ones shown, so that one noted since stays to be read.
+    @Test
+    fun theConflictsOfEachMeetingAreShownAndTheOnesReadAreSentBack() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(UnreadConflicts.None, kept.conflicts.value)
+        core.tell(
+            CoreEvent.Conflicts(
+                "phone-2",
+                listOf(
+                    Conflict("recorded-1", "title", "computer-1", "phone-2", field = "title"),
+                    Conflict(null, "keepAudio", "computer-1", "phone-2", field = "keepAudio"),
+                    Conflict("recorded-1", "actions/0/done", "phone-2", "computer-1", field = "done", action = "0"),
+                ),
+            ),
+        )
+        val title = MeetingConflict("title", "title", null, "computer-1", "phone-2")
+        val done = MeetingConflict("actions/0/done", "done", "0", "phone-2", "computer-1")
+        assertEquals(UnreadConflicts("phone-2", mapOf("recorded-1" to listOf(title, done))), kept.conflicts.value)
+        assertTrue("recorded-1" in kept.conflicts.value)
+        assertTrue("recorded-2" !in kept.conflicts.value)
+        kept.dismissConflicts("recorded-1", listOf(title))
+        assertEquals(listOf<CoreRequest>(DismissConflicts("recorded-1", listOf(Shown("title", "computer-1", "phone-2")))), core.applied)
+    }
+
+    // The core keeps the meetings unopened: the app shows what it tells, and says when one is opened.
+    @Test
+    fun theMeetingsUnopenedAreShownAsTheCoreTellsThemAndOpeningOneIsSaid() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        assertEquals(emptySet(), kept.unopened.value)
+        core.tell(CoreEvent.Changed(meeting("recorded-2"), at = 0, arrived = Arrival.File))
+        core.tell(CoreEvent.Unopened(setOf("recorded-2")))
+        assertEquals(setOf("recorded-2"), kept.unopened.value)
+        kept.opened("recorded-2")
+        assertEquals(listOf<CoreRequest>(Opened("recorded-2")), core.applied)
+    }
+
+    // Fresh until its card shows, or until it is gone; each arrival heard once, a meeting changed again never.
+    @Test
+    fun aMeetingThatArrivesIsHeardOnceAndStaysFreshUntilItsCardShows() {
+        val core = FakeCore(meeting("recorded-1"))
+        val kept = meetings(core)
+        val heard = mutableListOf<Arrived>()
+        val following = CoroutineScope(Dispatchers.Unconfined).launch { kept.arrivals.collect { heard += it } }
+        core.tell(CoreEvent.Changed(meeting("recorded-2"), at = 0, arrived = Arrival.Link("d7")))
+        core.tell(CoreEvent.Changed(meeting("recorded-3"), at = 0, arrived = Arrival.File))
+        core.tell(CoreEvent.Changed(meeting("recorded-2").copy(title = "Point produit"), at = 0))
+        core.tell(CoreEvent.Changed(meeting("recorded-1").copy(title = "Revue"), at = 0))
+        following.cancel()
+        assertEquals(listOf(Arrived("recorded-2", Origin.Device("d7")), Arrived("recorded-3", Origin.File)), heard)
+        assertEquals(mapOf("recorded-2" to Origin.Device("d7"), "recorded-3" to Origin.File), kept.fresh.value)
+        kept.seen(setOf("recorded-2"))
+        assertEquals(mapOf("recorded-3" to Origin.File), kept.fresh.value)
+        core.tell(CoreEvent.Removed(setOf("recorded-3")))
+        assertEquals(emptyMap(), kept.fresh.value)
+        assertTrue(core.applied.isEmpty())
     }
 
     @Test

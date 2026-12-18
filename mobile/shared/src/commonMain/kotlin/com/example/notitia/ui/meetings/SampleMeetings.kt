@@ -12,6 +12,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
@@ -39,9 +40,10 @@ fun sampleMeetings(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefa
             device = "sample",
             title = title,
             speakers = speakers,
-            // The sentences the actions quote, so the transcript tab has something to show.
-            transcript = written.actions.mapNotNull { it.source }.sortedBy { it.at }
-                .map { TranscriptLine(it.at, it.quote) },
+            // The sentences the actions quote, and what was said around them: the transcript tab and the search,
+            // which the core runs on these lines too, have something to show.
+            transcript = (written.actions.mapNotNull { it.source }.map { TranscriptLine(it.at, it.quote, it.speaker) } +
+                sampleSaid(id)).sortedBy { it.at },
             minutes = if (writing) MinutesState.Writing else MinutesState.Written(written),
         )
     }
@@ -63,6 +65,31 @@ fun sampleMeetings(now: Instant, timeZone: TimeZone = TimeZone.currentSystemDefa
             listOf(clement, lucas),
         ),
     )
+}
+
+// Each line by one of the people of its meeting. "Entretien utilisateur, CHU" has none: it is still being transcribed.
+private fun sampleSaid(id: String): List<TranscriptLine> {
+    val (lucas, clement, nathan, adam) = sampleSpeakers
+    fun line(minutes: Int, seconds: Int, speaker: String, text: String) =
+        TranscriptLine(minutes.minutes + seconds.seconds, text, speaker)
+    return when (id) {
+        "sample-1" -> listOf(
+            line(8, 12, lucas, "Sans budget serveur, tout tourne sur le téléphone."),
+            line(12, 24, lucas, "On garde le 15 novembre pour la démo."),
+            line(12, 31, clement, "Je prépare la répétition la semaine d’avant."),
+            line(18, 40, nathan, "Je rédige le registre RGPD avant la fin du mois."),
+        )
+        "sample-3" -> listOf(
+            line(22, 10, nathan, "On garde le violet du logo, c’est notre seul accent."),
+            line(35, 2, clement, "La police de l’app sera Schibsted Grotesk."),
+        )
+        "sample-4" -> listOf(
+            line(12, 4, adam, "Le budget des tests utilisateurs reste à zéro, on recrute par l’école."),
+            line(31, 40, clement, "On garde le budget pour le domaine notitia.fr."),
+        )
+        "sample-5" -> listOf(line(15, 30, clement, "On fera sans budget cloud : c’est notre argument."))
+        else -> emptyList()
+    }
 }
 
 // For previews and tests, which show the samples without the core: what is late is the sample board's.

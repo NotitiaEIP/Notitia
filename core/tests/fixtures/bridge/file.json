@@ -1,0 +1,13 @@
+{
+  "written": {"type":"written","meetings":1,"audios":1},
+  "imported": {"type":"imported","meetings":["recorded-1"],"audios":1,"conflicts":[{"meeting":"recorded-1","what":"title","kept":"phone-2","lost":"computer-1"}],"deleted":["recorded-2"]},
+  "refused": [
+    {"type":"refused","why":"code"},
+    {"type":"refused","why":"foreign"},
+    {"type":"refused","why":"newer"},
+    {"type":"refused","why":"broken"},
+    {"type":"refused","why":"locked"},
+    {"type":"refused","why":"absent"}
+  ],
+  "cut": {"type":"cut"}
+}

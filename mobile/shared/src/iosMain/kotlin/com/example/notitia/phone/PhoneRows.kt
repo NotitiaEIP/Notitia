@@ -5,6 +5,8 @@ import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Placed
+import com.example.notitia.meeting.TranscriptLine
+import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.search.Answer
 
 // The values Swift reads: no sealed class, no LocalDate, no nullable number. A day crosses as yyyy-MM-dd.
@@ -48,7 +50,13 @@ data class ActionsBoard(
     val people: List<PersonRow>,
 )
 
-data class LineRow(val atMs: Long, val speaker: String?, val text: String?)
+// colour is the speaker's place in the palette, in their meeting: NO_PLACE for a name the core has not told.
+data class LineRow(val atMs: Long, val speaker: String?, val text: String?, val colour: Int)
+
+const val NO_PLACE = -1
+
+internal fun lineRow(line: TranscriptLine, people: PersonColors) =
+    LineRow(line.at.inWholeMilliseconds, line.speaker, line.text, line.speaker?.let(people::of) ?: NO_PLACE)
 
 // source is the index in sources, or -1 for the text after the last citation.
 data class AnswerPartRow(val text: String, val source: Int)
@@ -149,7 +157,7 @@ internal fun actionsBoard(board: ActionBoard): ActionsBoard {
 internal fun answerRow(answer: Answer, titles: Map<String, String?>) = AnswerRow(
     parts = answer.parts.map { AnswerPartRow(it.text, it.source ?: -1) },
     sources = answer.sources.map {
-        SourceRow(it.meetingId, titles[it.meetingId], it.at.inWholeMilliseconds, it.name, it.text)
+        SourceRow(it.meetingId, titles[it.meetingId], it.at.inWholeMilliseconds, it.speaker.orEmpty(), it.text)
     },
     followUps = answer.followUps,
 )

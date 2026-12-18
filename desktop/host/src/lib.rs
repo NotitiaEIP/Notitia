@@ -5,11 +5,17 @@
 
 mod computer;
 mod desktop;
+mod durable;
+mod file;
+mod floating;
+mod import;
 mod keystore;
+mod link;
 mod mic;
 mod models;
-mod organisation;
 mod resample;
 mod seal;
 
 pub use desktop::{Desktop, Info, Refusal};
+pub use file::{dropped, received};
+pub use floating::Floating;

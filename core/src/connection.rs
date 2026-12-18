@@ -1,4 +1,5 @@
 mod exchange;
+mod file;
 #[cfg(test)]
 mod history;
 mod message;
@@ -9,11 +10,14 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use crate::meeting::MeetingId;
 use crate::opening::{End, Opening, Refused, Scanned};
+use crate::secret::code::{Code, Cost};
 use crate::secret::noise::{CLEAR_BYTES, Channel, PublicKey};
 use crate::session::Session;
 use exchange::Exchange;
 pub use exchange::Report;
+use file::{FileEnd, Parcel};
 use message::{Messages, Outgoing};
 use stream::{Stream, frame};
 
@@ -25,6 +29,9 @@ use stream::{Stream, frame};
 //   layer 2  the channel       Noise: each frame sealed under its count, a stream of clear bytes cut anywhere
 //   layer 3  the messages      four bytes of length, a type, a body (connection/message.rs)
 //   what they say              an inventory, a request, the documents, the audio second by second (connection/exchange.rs)
+//
+// A file a meeting is sent in is a connection too (rule 40): its bytes are written to a file, or read from one, by the
+// same loop of the app. Its layers 1 and 2 are its own (connection/file.rs), the messages and what they say the same.
 
 // What an app is told when it cannot be told better: the text of a connection that broke.
 pub const BROKEN: &str = r#"{"type":"refused","why":"broken"}"#;
@@ -62,24 +69,40 @@ pub struct Turn {
 }
 
 // How a connection ended, as a value (docs/adr/0004-pont-json.md): text to the apps, which read it with their own
-// types, and never a word of a meeting.
+// types, and never a word of a meeting. Each end of a pairing says so (`"pairing": true`, absent otherwise): a computer
+// that listens all the time tells the end of the QR it shows apart from the synchronisations of its devices.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Over {
     // Both devices hold what the other did: the documents received, the audio copied, and the values lost to one of them.
     Synced(Report),
     // The devices did not open, or one was refused on the way: told as a verdict, never as a failure.
-    Refused { why: Refused },
+    Refused {
+        why: Refused,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pairing: bool,
+    },
     // The socket closed before the end. What was received stays, and the part of an audio goes on at the next connection.
     // `opened` false: it was cut while the devices were still opening, which for a device that dials a key says that
     // the one aimed at is not there: it answers nobody it does not know.
-    Cut { opened: bool },
+    Cut {
+        opened: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pairing: bool,
+    },
+    // How a file was written or read, in its own words (connection/file.rs).
+    #[serde(skip)]
+    Filed(FileEnd),
 }
 
 impl Over {
     // As an app reads it: keys, counts and the names of values, never a word of a meeting.
     pub fn json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| BROKEN.to_owned())
+        let json = match self {
+            Self::Filed(end) => serde_json::to_string(end),
+            _ => serde_json::to_string(self),
+        };
+        json.unwrap_or_else(|_| BROKEN.to_owned())
     }
 }
 
@@ -88,6 +111,8 @@ impl Over {
 enum Stage {
     Opening { opening: Box<Opening>, session: Arc<Session> },
     Exchange { wire: Box<Wire>, exchange: Box<Exchange> },
+    // A file: its envelope and its exchange, from its first byte to its last.
+    File(Box<Parcel>),
     Over,
 }
 
@@ -100,6 +125,8 @@ struct Wire {
 
 pub struct Connection {
     opens: bool,
+    // Known from the start by the one who opens, from the header by the one who answers: false for a stranger cut before.
+    pairing: bool,
     stream: Stream,
     stage: Stage,
     // What it said before the app first spoke to it: the first messages of the one who opens, or why it cannot.
@@ -109,12 +136,12 @@ pub struct Connection {
 impl Connection {
     // To a device that is linked. A key this device does not know, or has forgotten, is refused at the first turn.
     pub(crate) fn dial(session: &Arc<Session>, key: PublicKey) -> Self {
-        Self::opening(session, Opening::dial(session.library(), key))
+        Self::opening(session, Opening::dial(session.library(), key), false)
     }
 
     // To the device of a QR just scanned.
     pub(crate) fn join(session: &Arc<Session>, scanned: &Scanned, name: &str) -> Self {
-        Self::opening(session, Opening::join(session.library(), scanned, name))
+        Self::opening(session, Opening::join(session.library(), scanned, name), true)
     }
 
     // The side that listens: nothing to say until the first bytes come.
@@ -122,23 +149,40 @@ impl Connection {
         Self::with(session, Box::new(Opening::answer(session.library())), false)
     }
 
-    fn with(session: &Arc<Session>, opening: Box<Opening>, opens: bool) -> Self {
-        let stage = Stage::Opening { opening, session: session.clone() };
-        Self { opens, stream: Stream::default(), stage, first: Turn::default() }
+    // The file of these meetings, sealed under `code` at `cost`: its bytes come out turn after turn, the first one
+    // paying for the key.
+    pub(crate) fn export(session: &Arc<Session>, meetings: Vec<MeetingId>, code: Code, cost: Cost) -> Self {
+        Self::file(Parcel::writing(session.clone(), meetings, code, cost))
     }
 
-    fn opening(session: &Arc<Session>, opened: Result<(Opening, Vec<Vec<u8>>), Refused>) -> Self {
+    // A file to read, which `code` opens: its bytes go in as a socket's would.
+    pub(crate) fn import(session: &Arc<Session>, code: Code) -> Self {
+        Self::file(Parcel::reading(session.clone(), code))
+    }
+
+    fn file(parcel: Parcel) -> Self {
+        let stage = Stage::File(Box::new(parcel));
+        Self { opens: true, pairing: false, stream: Stream::default(), stage, first: Turn::default() }
+    }
+
+    fn with(session: &Arc<Session>, opening: Box<Opening>, opens: bool) -> Self {
+        let pairing = opening.pairing();
+        let stage = Stage::Opening { opening, session: session.clone() };
+        Self { opens, pairing, stream: Stream::default(), stage, first: Turn::default() }
+    }
+
+    fn opening(session: &Arc<Session>, opened: Result<(Opening, Vec<Vec<u8>>), Refused>, pairing: bool) -> Self {
         let (opening, messages) = match opened {
             Ok(opened) => opened,
             Err(why) => {
-                let first = Turn { end: Some(Over::Refused { why }), ..Turn::default() };
-                return Self { opens: true, stream: Stream::default(), stage: Stage::Over, first };
+                let first = Turn { end: Some(Over::Refused { why, pairing }), ..Turn::default() };
+                return Self { opens: true, pairing, stream: Stream::default(), stage: Stage::Over, first };
             }
         };
         let mut connection = Self::with(session, Box::new(opening), true);
         match messages.iter().map(|message| frame(message)).collect::<Result<Vec<_>, _>>() {
             Ok(framed) => connection.first.send = framed.concat(),
-            Err(_) => connection.finish(Over::Refused { why: Refused::Broken }),
+            Err(_) => connection.finish(Refused::Broken),
         }
         connection
     }
@@ -146,6 +190,13 @@ impl Connection {
     // The bytes the app read from the socket, whatever their number and wherever they are cut, or none, to take what is
     // left to send. Never fails: whatever goes wrong is the end of the connection, and `end` says how.
     pub fn receive(&mut self, bytes: &[u8]) -> Turn {
+        if let Stage::File(parcel) = &mut self.stage {
+            let turn = parcel.receive(bytes);
+            if turn.end.is_some() {
+                self.leave();
+            }
+            return turn;
+        }
         let mut turn = mem::take(&mut self.first);
         if !matches!(self.stage, Stage::Over)
             && let Err(why) = self.advance(bytes, &mut turn)
@@ -153,7 +204,7 @@ impl Connection {
             // Nothing more of this connection is sent, but the verdict that closes the opening: it was made before.
             turn.send.clear();
             turn.more = false;
-            turn.end = Some(Over::Refused { why });
+            turn.end = Some(self.refused(why));
             self.leave();
         }
         turn
@@ -166,16 +217,21 @@ impl Connection {
         turn.more = false;
         let cut = match self.leave() {
             Stage::Over => None,
-            Stage::Opening { .. } => Some(Over::Cut { opened: false }),
-            Stage::Exchange { .. } => Some(Over::Cut { opened: true }),
+            Stage::File(mut parcel) => parcel.closed(),
+            Stage::Opening { .. } => Some(Over::Cut { opened: false, pairing: self.pairing }),
+            Stage::Exchange { .. } => Some(Over::Cut { opened: true, pairing: self.pairing }),
         };
         turn.end = turn.end.or(cut);
         turn
     }
 
-    fn finish(&mut self, over: Over) {
-        self.first.end = Some(over);
+    fn finish(&mut self, why: Refused) {
+        self.first.end = Some(self.refused(why));
         self.leave();
+    }
+
+    fn refused(&self, why: Refused) -> Over {
+        Over::Refused { why, pairing: self.pairing }
     }
 
     // Over: nothing is held any more, neither the session nor what the socket left half read.
@@ -199,17 +255,18 @@ impl Connection {
         match &mut self.stage {
             Stage::Opening { opening, session } => {
                 let step = opening.receive(message);
+                self.pairing = opening.pairing();
                 for message in &step.send {
                     turn.send.extend(frame(message)?);
                 }
                 match step.end {
                     None => {}
                     Some(End::Refused(why)) => {
-                        turn.end = Some(Over::Refused { why });
+                        turn.end = Some(Over::Refused { why, pairing: self.pairing });
                         self.leave();
                     }
-                    Some(End::Opened(channel)) => {
-                        let exchange = Box::new(Exchange::new(session.clone(), channel.peer(), self.opens));
+                    Some(End::Opened { channel, peer }) => {
+                        let exchange = Box::new(Exchange::linked(session.clone(), peer, self.opens, self.pairing));
                         let wire =
                             Box::new(Wire { channel, incoming: Messages::default(), outgoing: Outgoing::default() });
                         self.stage = Stage::Exchange { wire, exchange };
@@ -223,7 +280,7 @@ impl Connection {
                     exchange.receive(message, &mut wire.outgoing)?;
                 }
             }
-            Stage::Over => {}
+            Stage::File(_) | Stage::Over => {}
         }
         Ok(())
     }
@@ -245,7 +302,7 @@ impl Connection {
             && exchange.is_done()
             && let Stage::Exchange { exchange, .. } = self.leave()
         {
-            turn.end = Some(Over::Synced(exchange.into_report()));
+            turn.end = Some(exchange.finish());
         }
         Ok(())
     }
@@ -271,6 +328,7 @@ mod tests {
     use super::*;
     use crate::library::Choice;
     use crate::library::link::{Inventory, Name, Want};
+    use crate::library::testing;
     use crate::meeting::merge::Conflict;
     use crate::meeting::testing::id;
     use crate::meeting::{Change, Edit, KeepAudio};
@@ -297,6 +355,7 @@ mod tests {
                 told(Some("recorded-1"), "title", "phone-2", "computer-1"),
                 told(None, "devices", "computer-1", "phone-2"),
             ],
+            pairing: false,
         });
         let json = |over: &Over| serde_json::from_str::<Value>(&over.json()).unwrap();
         assert_eq!(json(&synced), fixture["synced"]);
@@ -319,11 +378,22 @@ mod tests {
             | Refused::Broken
             | Refused::Locked) = why;
         }
-        let refused: Vec<Value> = whys.iter().map(|why| json(&Over::Refused { why: *why })).collect();
+        let refused: Vec<Value> = whys.iter().map(|why| json(&Over::Refused { why: *why, pairing: false })).collect();
         assert_eq!(Value::from(refused), fixture["refused"]);
-        let cut: Vec<Value> = [false, true].iter().map(|opened| json(&Over::Cut { opened: *opened })).collect();
+        let cut: Vec<Value> =
+            [false, true].iter().map(|opened| json(&Over::Cut { opened: *opened, pairing: false })).collect();
         assert_eq!(Value::from(cut), fixture["cut"]);
         assert_eq!(serde_json::from_str::<Value>(BROKEN).unwrap(), fixture["broken"]);
+        let paired = Over::Synced(Report {
+            peer: PublicKey::parse("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap(),
+            documents: 0,
+            audios: 0,
+            conflicts: Vec::new(),
+            pairing: true,
+        });
+        let pairing =
+            [paired, Over::Refused { why: Refused::Expired, pairing: true }, Over::Cut { opened: true, pairing: true }];
+        assert_eq!(Value::from(pairing.iter().map(json).collect::<Vec<_>>()), fixture["pairing"]);
     }
 
     // What an app reads of how a connection ended.
@@ -382,6 +452,223 @@ mod tests {
         (said["documents"].as_u64().unwrap(), said["audios"].as_u64().unwrap())
     }
 
+    fn noted(peer: &Peer) -> Value {
+        peer.told.last("conflicts").unwrap()
+    }
+
+    fn dismiss(peer: &Peer, meeting: &str) {
+        let asked = format!(r#"{{"type":"dismissConflicts","meeting":"{meeting}"}}"#);
+        peer.session.apply(Request::read(&asked).unwrap());
+    }
+
+    // What the user is told of a sync once it is over, on each device: when it synced, and the values of a meeting
+    // both wrote, until the user has read them. Never the settings' nor the devices'.
+    #[test]
+    fn what_a_sync_left_is_noted_on_each_device_until_the_user_reads_it() {
+        let (phone, computer) = linked_and_apart();
+        let synced_at = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["syncedAt"].clone();
+        assert_eq!(
+            (synced_at(&phone), synced_at(&computer)),
+            ("2026-12-02T10:00:00Z".into(), "2026-12-02T10:00:00Z".into())
+        );
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        rename(&phone, "recorded-1", "Revue");
+        *computer.hour.lock().unwrap() = START + time::Duration::minutes(5);
+        rename(&computer, "recorded-1", "Point produit");
+        phone.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::Week) }));
+        computer.session.apply(Request::Settings(Choice { keep_audio: Some(KeepAudio::UntilHeard) }));
+        *phone.hour.lock().unwrap() = START + time::Duration::minutes(10);
+        let duo = connect(&phone, &computer);
+        // The computer merged first, and saw both; it told the phone the title, which the phone could not see. The
+        // settings are no meeting's.
+        let what = |over: &Over| {
+            let told = synced(over)["conflicts"].clone();
+            told.as_array().unwrap().iter().map(|one| one["what"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let [from_phone, from_computer] = duo.ended();
+        assert_eq!(
+            (what(from_phone), what(from_computer)),
+            (vec!["title".to_owned()], vec!["keepAudio".into(), "title".into()])
+        );
+        let title = serde_json::json!([
+            {"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1", "field": "title"}
+        ]);
+        assert_eq!(noted(&phone), serde_json::json!({"type": "conflicts", "device": "device-1", "conflicts": title}));
+        assert_eq!(
+            noted(&computer),
+            serde_json::json!({"type": "conflicts", "device": "device-2", "conflicts": title})
+        );
+        assert_eq!(
+            (synced_at(&phone), synced_at(&computer)),
+            ("2026-12-02T10:10:00Z".into(), "2026-12-02T10:05:00Z".into())
+        );
+        drop(duo);
+        // Kept sealed across a launch, and never offered to another device.
+        let phone = phone.relaunched();
+        assert_eq!(noted(&phone)["conflicts"], title);
+        assert_eq!(synced_at(&phone), "2026-12-02T10:10:00Z");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"recorded-1".len()).any(|bytes| bytes == b"recorded-1"), "sealed");
+        assert_eq!(phone.inventory(), computer.inventory());
+        dismiss(&phone, "recorded-1");
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&computer)["conflicts"], title, "on this device only");
+        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_meeting_deleted_here_or_by_a_trace_takes_its_conflicts_with_it() {
+        let (phone, computer) = linked_and_apart();
+        rename(&phone, "recorded-1", "Revue");
+        rename(&computer, "recorded-1", "Point produit");
+        connect(&phone, &computer);
+        assert_eq!(noted(&phone)["conflicts"].as_array().unwrap().len(), 1);
+        computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-1")] }));
+        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        // A copy renamed meanwhile loses to the deletion: no meeting is left to tell it in.
+        rename(&phone, "recorded-1", "Revue de sprint");
+        connect(&phone, &computer);
+        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        assert!(!phone.meetings().contains(&id("recorded-1")));
+        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+    }
+
+    // The meetings told as arrived, with where each came from.
+    fn arrivals(peer: &Peer) -> Vec<(Value, Value)> {
+        let changed = peer.told.all("changed").into_iter();
+        changed
+            .filter(|event| event.get("arrived").is_some())
+            .map(|event| (event["meeting"]["id"].clone(), event["arrived"].clone()))
+            .collect()
+    }
+
+    fn unopened(peer: &Peer) -> Value {
+        peer.told.last("unopened").unwrap()["meetings"].clone()
+    }
+
+    // The first sync with a device copies its history, which is no news. A meeting new since arrives once, told
+    // before it is unopened, and stays unopened, relaunch or not, until the user opens it (US-105).
+    #[test]
+    fn only_a_meeting_new_since_the_first_sync_arrives_and_stays_unopened_until_it_is_opened() {
+        let (phone, computer) = linked_and_apart();
+        assert_eq!((arrivals(&phone), arrivals(&computer)), (Vec::new(), Vec::new()));
+        assert_eq!((unopened(&phone), unopened(&computer)), (serde_json::json!([]), serde_json::json!([])));
+        testing::write(computer.folder.path(), 2, &Peer::called(2), &[recorded("recorded-3", 2)]);
+        let computer = computer.relaunched();
+        connect(&phone, &computer);
+        let key = linked_key(&phone, &computer);
+        let from_computer = serde_json::json!({"type": "link", "key": key});
+        assert_eq!(arrivals(&phone), [(Value::from("recorded-3"), from_computer)]);
+        assert_eq!(unopened(&phone), serde_json::json!(["recorded-3"]));
+        assert_eq!(arrivals(&computer), Vec::new(), "nothing was new to the computer");
+        rename(&computer, "recorded-3", "Point produit");
+        connect(&phone, &computer);
+        assert_eq!(arrivals(&phone).len(), 1, "a meeting arrives once, whatever changes after");
+        let phone = phone.relaunched();
+        assert_eq!(unopened(&phone), serde_json::json!(["recorded-3"]));
+        let opened =
+            |peer: &Peer| peer.session.apply(Request::read(r#"{"type":"opened","meeting":"recorded-3"}"#).unwrap());
+        opened(&phone);
+        assert_eq!(unopened(&phone), serde_json::json!([]));
+        let told = phone.told.count("unopened");
+        opened(&phone);
+        assert_eq!(phone.told.count("unopened"), told, "opened again, nothing to tell");
+    }
+
+    #[test]
+    fn a_device_forgotten_takes_its_last_sync_with_it() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        let phone = phone.relaunched();
+        let file = crate::library::testing::synced_file(phone.folder.path(), 1);
+        assert_eq!(file.get("devices"), None, "nothing kept of a device forgotten");
+    }
+
+    fn reached(peer: &Peer, key: &str, address: &str) {
+        let asked = format!(r#"{{"type":"reached","key":"{key}","address":"{address}"}}"#);
+        peer.session.apply(Request::read(&asked).unwrap());
+    }
+
+    // Where the app that dials reached the other last (rule 37): kept with its last sync, sealed and on this device
+    // alone, through the syncs that follow and a launch, for a linked device only, and gone with it.
+    #[test]
+    fn where_a_device_was_reached_is_kept_with_its_last_sync_until_it_is_forgotten() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        let address = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["address"].clone();
+        assert_eq!(address(&phone), Value::Null, "nothing until the app says");
+        reached(&phone, &key, "192.168.1.20:4242");
+        assert_eq!(address(&phone), "192.168.1.20:4242");
+        let told = phone.told.count("devices");
+        reached(&phone, &key, "192.168.1.20:4242");
+        reached(&phone, &"ab".repeat(32), "192.168.1.30:4242");
+        assert_eq!(phone.told.count("devices"), told, "the same address, or a key never linked, changes nothing");
+        connect(&phone, &computer);
+        assert_eq!(address(&phone), "192.168.1.20:4242", "a sync keeps it");
+        assert_eq!(address(&computer), Value::Null, "the other is never told");
+        let phone = phone.relaunched();
+        assert_eq!(address(&phone), "192.168.1.20:4242");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"192.168".len()).any(|bytes| bytes == b"192.168"), "sealed");
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        reached(&phone, &key, "192.168.1.20:4242");
+        let file = crate::library::testing::synced_file(phone.relaunched().folder.path(), 1);
+        assert_eq!(file.get("devices"), None, "forgotten, nothing is kept of it");
+    }
+
+    // Whether the user syncs with a linked device by hand (rule 41): told with that device, sealed and kept on this one
+    // alone, through a sync and a launch, never sent to the other, and gone with the device.
+    #[test]
+    fn syncing_by_hand_is_a_choice_of_this_device_alone_for_each_linked_device() {
+        let by_hand = |peer: &Peer| peer.told.last("devices").unwrap()["devices"][0]["syncByHand"].clone();
+        let choose = |peer: &Peer, key: &str, on: bool| {
+            peer.session.apply(Request::read(&format!(r#"{{"type":"syncByHand","key":"{key}","on":{on}}}"#)).unwrap());
+        };
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        assert_eq!(by_hand(&phone), Value::Null, "on its own until the user chooses");
+        choose(&phone, &key, true);
+        assert_eq!(by_hand(&phone), true);
+        let told = phone.told.count("devices");
+        choose(&phone, &key, true);
+        choose(&phone, &"ab".repeat(32), true);
+        assert_eq!(phone.told.count("devices"), told, "the same choice, or a key never linked, tells nothing");
+        connect(&phone, &computer);
+        assert_eq!(by_hand(&phone), true, "a sync keeps it");
+        assert_eq!(by_hand(&computer), Value::Null, "the other is never told");
+        let file = fs::read(phone.path("synced")).unwrap();
+        assert!(!file.windows(b"syncByHand".len()).any(|bytes| bytes == b"syncByHand"), "sealed");
+        let phone = phone.relaunched();
+        assert_eq!(by_hand(&phone), true);
+        choose(&phone, &key, false);
+        assert_eq!(by_hand(&phone), Value::Null);
+        choose(&phone, &key, true);
+        phone.session.apply(Request::read(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap());
+        let file = crate::library::testing::synced_file(phone.relaunched().folder.path(), 1);
+        assert_eq!(file.get("syncByHand"), None, "forgotten, nothing is kept of it");
+    }
+
+    // A newer app keeps more of a device than this one knows: a sync here keeps it, with the address.
+    #[test]
+    fn a_sync_keeps_what_a_newer_app_kept_of_the_device() {
+        let (phone, computer) = linked_and_apart();
+        let key = linked_key(&phone, &computer);
+        reached(&phone, &key, "192.168.1.20:4242");
+        let mut file = crate::library::testing::synced_file(phone.folder.path(), 1);
+        file["devices"][&key]["hint"] = "kept".into();
+        crate::library::testing::keep_synced_file(phone.folder.path(), 1, file);
+        let phone = phone.relaunched();
+        *phone.hour.lock().unwrap() = START + time::Duration::minutes(10);
+        connect(&phone, &computer);
+        let kept = &crate::library::testing::synced_file(phone.folder.path(), 1)["devices"][&key];
+        assert_eq!(
+            (&kept["syncedAt"], &kept["address"], &kept["hint"]),
+            (&Value::from("2026-12-02T10:10:00Z"), &Value::from("192.168.1.20:4242"), &Value::from("kept"))
+        );
+    }
+
     #[test]
     fn a_connection_between_devices_that_are_equal_sends_no_document_and_no_audio() {
         let (phone, computer) = linked_and_apart();
@@ -438,7 +725,7 @@ mod tests {
         let refused = phone.session.dial(&"7".repeat(64)).unwrap();
         let mut cut = phone.session.dial(&linked_key(&phone, &computer)).unwrap();
         assert!(cut.receive(&[]).end.is_none());
-        assert!(matches!(cut.closed().end, Some(Over::Cut { opened: false })));
+        assert!(matches!(cut.closed().end, Some(Over::Cut { opened: false, .. })));
         let mut opened = phone.session.answer();
         assert!(opened.closed().end.is_some());
         let phone = phone.relaunched();
@@ -487,6 +774,43 @@ mod tests {
         opened.run();
         assert_eq!(opened.ended().map(said), [cut(true), cut(true)]);
         assert!(near.has_part("recorded-3") && !near.has_audio("recorded-3"));
+    }
+
+    // A computer listens all the time: the end of the QR it shows must stand apart from the synchronisations of its
+    // devices, and a stranger stays out of both.
+    #[test]
+    fn the_ends_of_a_pairing_say_so_and_no_other_does() {
+        let pairing = |over: &Over| said(over).get("pairing").cloned();
+        let (phone, computer) = (Peer::new(1, START, &[], &[]), Peer::new(2, START, &[], &[]));
+        assert_eq!(
+            pair(&phone, &computer).ended().map(pairing),
+            [Some(serde_json::json!(true)), Some(serde_json::json!(true))]
+        );
+        assert_eq!(connect(&phone, &computer).ended().map(pairing), [None, None]);
+
+        // A QR used up is refused at its header, which said it was a pairing: the one who scans hears nothing.
+        let text = computer.session.invite("Ordinateur", "127.0.0.1:4242").unwrap();
+        Duo::new(phone.session.join(&text, "Téléphone").unwrap(), computer.session.answer()).run();
+        let mut again = Duo::new(phone.session.join(&text, "Téléphone").unwrap(), computer.session.answer());
+        again.run();
+        let ended = [
+            serde_json::json!({"type": "cut", "opened": false, "pairing": true}),
+            serde_json::json!({"type": "refused", "why": "expired", "pairing": true}),
+        ];
+        assert_eq!(again.ended().map(said), ended);
+
+        // Refused before a word, the one who scans knows it was a pairing all the same.
+        let own = phone.session.invite("Téléphone", "127.0.0.1:4242").unwrap();
+        let refused = phone.session.join(&own, "Téléphone").unwrap().receive(&[]).end.unwrap();
+        assert_eq!(said(&refused), serde_json::json!({"type": "refused", "why": "broken", "pairing": true}));
+
+        // A stranger who says nothing, or a header that is none: no pairing to tell.
+        assert_eq!(
+            said(&computer.session.answer().closed().end.unwrap()),
+            serde_json::json!({"type": "cut", "opened": false})
+        );
+        let broken = computer.session.answer().receive(&[0, 9, b'N', b'T', b'T', b'L', b'I', b'N', b'K', b'2', b'X']);
+        assert_eq!(said(&broken.end.unwrap()), serde_json::json!({"type": "refused", "why": "broken"}));
     }
 
     #[test]
@@ -625,7 +949,7 @@ mod tests {
     // The phone, listening, for the computer it knows.
     fn listening(phone: &Peer, computer: &Peer) -> Exchange {
         let key = PublicKey::parse(&linked_key(phone, computer)).unwrap();
-        Exchange::new(phone.session.clone(), key, false)
+        Exchange::linked(phone.session.clone(), key, false, false)
     }
 
     fn bytes_of(peer: &Peer, name: &Name) -> Vec<u8> {
@@ -646,10 +970,10 @@ mod tests {
         say(&mut exchange, &mut out, damaged).unwrap();
         let settings = Message::Document { name: Name::Settings, bytes: bytes_of(&computer, &Name::Settings) };
         say(&mut exchange, &mut out, settings).unwrap();
-        say(&mut exchange, &mut out, Message::Over).unwrap();
+        say(&mut exchange, &mut out, Message::Over(Vec::new())).unwrap();
         exchange.send(&mut out, ROOM).unwrap();
         assert!(exchange.is_done());
-        assert_eq!(exchange.into_report().documents, 1, "the settings were taken, the damaged meeting left");
+        assert_eq!(synced(&exchange.finish())["documents"], 1, "the settings were taken, the damaged meeting left");
         assert_eq!(phone.session.meeting(&id("recorded-2")).unwrap().title, None);
         // A document nobody asked for is a fault, whatever it holds.
         let mut exchange = listening(&phone, &computer);
@@ -739,7 +1063,7 @@ mod tests {
         say(&mut exchange, Message::Inventory(phone.inventory()));
         say(&mut exchange, Message::Want(Want { documents: [name].into(), audio: BTreeMap::new() }));
         computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-2")] }));
-        say(&mut exchange, Message::Over);
+        say(&mut exchange, Message::Over(Vec::new()));
         exchange.send(&mut out, ROOM).unwrap();
         messages.push(out.take(ROOM));
         let mut sent = Vec::new();
@@ -771,7 +1095,7 @@ mod tests {
             Message::Inventory(computer.inventory()),
             Message::Want(Want { documents: [name.clone()].into(), audio: BTreeMap::new() }),
             Message::Document { bytes: bytes_of(computer, &name), name },
-            Message::Over,
+            Message::Over(Vec::new()),
         ];
         messages.iter().flat_map(|message| message.encode().unwrap()).collect()
     }
@@ -781,11 +1105,13 @@ mod tests {
         let (phone, computer) = linked_and_apart();
         rename(&computer, "recorded-2", "Revue");
         let key = PublicKey::parse(&linked_key(&phone, &computer)).unwrap();
-        let witness = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchange-v1.wire")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let witness = fs::read(fixtures.join("exchange-v1.wire")).unwrap();
+        let witness_v2 = fs::read(fixtures.join("exchange-v2.wire")).unwrap();
         let good = conversation(&computer);
-        each_damaged(&[&witness, &good], 300, |bytes| {
+        each_damaged(&[&witness, &witness_v2, &good], 300, |bytes| {
             for opens in [false, true] {
-                let mut exchange = Exchange::new(phone.session.clone(), key, opens);
+                let mut exchange = Exchange::linked(phone.session.clone(), key, opens, false);
                 let (mut out, mut messages) = (Outgoing::default(), Messages::default());
                 exchange.send(&mut out, ROOM).unwrap();
                 messages.push(bytes);

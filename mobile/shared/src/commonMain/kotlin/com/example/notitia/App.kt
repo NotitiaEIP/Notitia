@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
@@ -30,6 +31,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.People
+import com.example.notitia.meeting.ReceivedFile
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.reminder.ReminderTap
 import com.example.notitia.ui.actions.ActionsScreen
@@ -37,16 +40,18 @@ import com.example.notitia.ui.actions.ActionsView
 import com.example.notitia.ui.actions.RecedesUnderSheet
 import com.example.notitia.ui.actions.SheetReveal
 import com.example.notitia.ui.actions.lists
-import com.example.notitia.ui.actions.ownerChoices
 import com.example.notitia.ui.components.CenteredContent
 import com.example.notitia.ui.components.NotitiaTabBar
 import com.example.notitia.ui.components.offerUndo
 import com.example.notitia.ui.components.rememberToday
 import com.example.notitia.ui.components.rememberMicrophoneAccess
+import com.example.notitia.ui.meetings.FollowArrivals
 import com.example.notitia.ui.meetings.MeetingSelection
 import com.example.notitia.ui.meetings.MeetingsScreen
 import com.example.notitia.ui.meetings.MeetingsViewModel
+import com.example.notitia.ui.meetings.OpenFileSheet
 import com.example.notitia.ui.meetings.SelectionToolbar
+import com.example.notitia.ui.meetings.label
 import com.example.notitia.ui.meetings.listItem
 import com.example.notitia.ui.meetings.status
 import com.example.notitia.ui.minutes.MinutesRoute
@@ -66,12 +71,13 @@ import com.example.notitia.ui.theme.SelectionStyle
 import com.example.notitia.ui.theme.SystemBarsFollow
 import com.example.notitia.ui.theme.ThemeChoice
 import com.example.notitia.ui.theme.isDark
-import com.example.notitia.ui.theme.personColors
+import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.theme.reducedMotion
 import com.example.notitia.ui.theme.selectionStyle
 import kotlinx.coroutines.launch
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.actions_done_message
+import notitia.shared.generated.resources.open_file_unreadable
 import notitia.shared.generated.resources.undo
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -84,6 +90,8 @@ fun App(
     notitia: Notitia = remember { Notitia() },
     recordRequests: Int = 0,
     reminderTap: ReminderTap? = null,
+    // A meeting sent as a file, which another app handed this one.
+    receivedFile: ReceivedFile? = null,
     // Android holds its splash screen until then, so the list never opens empty for a frame.
     onLoaded: () -> Unit = {},
 ) {
@@ -100,6 +108,11 @@ fun App(
     val pace by meetingsModel.pace.collectAsStateWithLifecycle()
     val board by meetingsModel.board.collectAsStateWithLifecycle()
     val lingering by meetingsModel.lingering.collectAsStateWithLifecycle()
+    val conflicts by meetingsModel.conflicts.collectAsStateWithLifecycle()
+    val people by meetingsModel.people.collectAsStateWithLifecycle()
+    val unopened by meetingsModel.unopened.collectAsStateWithLifecycle()
+    val fresh by meetingsModel.fresh.collectAsStateWithLifecycle()
+    val devices by notitia.deviceLinks.devices.collectAsStateWithLifecycle()
     // The board of the actions follows the day, wherever the screens are: the list of meetings reads what is late in it.
     val today = rememberToday()
     LaunchedEffect(today) { meetingsModel.showBoard(today) }
@@ -111,16 +124,23 @@ fun App(
     // The meeting being recorded is the mini bar's from its first sound: it joins the list once stopped, and its
     // changes while it records leave the list as it is.
     val listed by remember { derivedStateOf { kept.value?.filterNot { it.id == recordingId } } }
-    val people = remember(listed) { personColors(listed.orEmpty()) }
-    NotitiaTheme(darkTheme = darkTheme, people = people) {
+    val colours = remember(people) { PersonColors(people ?: People.None) }
+    NotitiaTheme(darkTheme = darkTheme, people = colours) {
         var tab by rememberSaveable { mutableStateOf(Tab.Meetings) }
         val stored = listed ?: return@NotitiaTheme
-        // Held as the list is: it opens with what is late, never a badge that comes after.
+        // Held as the list is: it opens with what is late, never a badge that comes after, and with each face in its
+        // colour, never a grey one that turns.
         val placed = board ?: return@NotitiaTheme
+        people ?: return@NotitiaTheme
         LaunchedEffect(Unit) { onLoaded() }
 
         @Composable
-        fun Meeting.item() = listItem(status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)))
+        fun Meeting.item() =
+            listItem(
+                status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)),
+                toCheck = id in conflicts,
+                unopened = id in unopened,
+            )
         val meetings = stored.map { it.item() }
         var actionsView by rememberSaveable { mutableStateOf(ActionsView.ByDue) }
         val snackbars = remember { SnackbarHostState() }
@@ -131,6 +151,11 @@ fun App(
         val openedMeeting = stored.zip(meetings).firstOrNull { (meeting, _) -> meeting.id == openedMeetingId }
         var settingsOpen by rememberSaveable { mutableStateOf(false) }
         val selection = rememberSaveable(saver = MeetingSelection.saver()) { MeetingSelection() }
+        // Wherever it is opened from: the list, the search, an action, a message, a file. Known unopened only once the
+        // core has said it, which may come after the meeting a file brought is already open.
+        LaunchedEffect(openedMeetingId, unopened) {
+            openedMeetingId?.takeIf { it in unopened }?.let(meetingsModel::opened)
+        }
         // A reminder opens its action's sheet, or the list by due date when several actions share its day.
         LaunchedEffect(reminderTap) {
             val keys = reminderTap?.actionKeys ?: return@LaunchedEffect
@@ -141,7 +166,22 @@ fun App(
             selection.end()
             openedActionKey = keys.singleOrNull()
         }
-        val search = rememberSaveable(saver = SearchState.saver(notitia.answerEngine)) { SearchState(notitia.answerEngine) }
+        // The file received, copied into the app so a wrong code can be typed again after the user went to read the
+        // right one: its path is saved, so the sheet comes back with the app.
+        var received by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(receivedFile) {
+            val address = receivedFile?.address ?: return@LaunchedEffect
+            val path = notitia.meetingFiles.receive(address)
+            if (path == null) {
+                snackbars.showSnackbar(getString(Res.string.open_file_unreadable))
+                return@LaunchedEffect
+            }
+            selection.end()
+            received = path
+        }
+        val search = rememberSaveable(saver = SearchState.saver(notitia.search)) { SearchState(notitia.search) }
+        // Here rather than on the search screen: an answer arrives while another tab is shown.
+        LaunchedEffect(search) { search.follow() }
         val historyDrawer = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val reduced = reducedMotion()
@@ -165,10 +205,31 @@ fun App(
         val player = rememberSaveable(recordingStart, saver = RecordingPlayerState.Saver) {
             RecordingPlayerState(PlayerPosition.Collapsed, openOnStart = true)
         }
+        val recordingCovers = recordingStart != null && player.isExpanded
+        val listShown = tab == Tab.Meetings && openedMeeting == null && !settingsOpen && !recordingCovers
+        FollowArrivals(
+            arrivals = meetingsModel.arrivals,
+            devices = { notitia.deviceLinks.devices.value },
+            listShown = listShown,
+            recording = recordingStart != null,
+            snackbars = snackbars,
+            onOpen = { id ->
+                openedMeetingId = id
+                openedActionKey = null
+                settingsOpen = false
+            },
+            onShowList = {
+                tab = Tab.Meetings
+                openedMeetingId = null
+                openedActionKey = null
+                settingsOpen = false
+                selection.end()
+            },
+        )
 
         // Over everything, tab bar included, as a modal: nothing behind the veil can be touched, or read.
         // The gesture only exists on the search screen, and not over a recording shown full screen.
-        val onSearch = tab == Tab.Search && openedMeeting == null && !(recordingStart != null && player.isExpanded)
+        val onSearch = tab == Tab.Search && openedMeeting == null && !recordingCovers
         ModalNavigationDrawer(
             drawerState = historyDrawer,
             gesturesEnabled = historyDrawer.isOpen || onSearch,
@@ -230,6 +291,12 @@ fun App(
                                 backLabel = stringResource(tab.title),
                                 backDescription = stringResource(tab.backDescription),
                                 onBack = { openedMeetingId = null },
+                                conflicts = conflicts[openedMeeting.first.id],
+                                thisDevice = conflicts.device,
+                                devices = notitia.deviceLinks.devices,
+                                onDismissConflicts = { meetingsModel.dismissConflicts(openedMeeting.first.id, it) },
+                                files = notitia.meetingFiles,
+                                reveal = actionSheet,
                                 modifier = screenModifier,
                             )
                         } else if (settingsOpen) {
@@ -237,6 +304,7 @@ fun App(
                                 theme = theme,
                                 onThemeChange = { theme = it },
                                 audioKeeping = notitia.audioKeeping,
+                                deviceLinks = notitia.deviceLinks,
                                 onBack = { settingsOpen = false },
                                 modifier = screenModifier,
                             )
@@ -251,6 +319,9 @@ fun App(
                                     onSettings = { settingsOpen = true },
                                     onDelete = meetingsModel::delete,
                                     modifier = screenModifier,
+                                    arrivals = fresh.mapValues { (_, origin) -> origin.label(devices) },
+                                    shown = !recordingCovers,
+                                    onSeen = meetingsModel::seen,
                                 )
                                 Tab.Actions -> {
                                     // The board's own meetings: the text of an action and its place are of one instant.
@@ -263,11 +334,6 @@ fun App(
                                         onViewChange = { actionsView = it },
                                         openedAction = lists.all.firstOrNull { it.id.key == openedActionKey }?.id,
                                         sheetReveal = actionSheet,
-                                        ownerChoices = { meetingId ->
-                                            minutes.firstOrNull { it.meeting.id == meetingId }
-                                                ?.let(::ownerChoices)
-                                                .orEmpty()
-                                        },
                                         onTick = meetingsModel::tick,
                                         onLetGo = meetingsModel::letGo,
                                         onSetDone = meetingsModel::setDone,
@@ -291,6 +357,7 @@ fun App(
                                 Tab.Search -> SearchScreen(
                                     meetings = meetings,
                                     state = search,
+                                    canAsk = abilities.ask,
                                     historyOpen = historyDrawer.isOpen,
                                     onOpenHistory = { scope.launch { historyDrawer.move(open = true, reduced) } },
                                     onOpenMeeting = { openedMeetingId = it },
@@ -306,6 +373,25 @@ fun App(
                     }
                 }
             }
+        }
+        received?.let { path ->
+            OpenFileSheet(
+                path = path,
+                files = notitia.meetingFiles,
+                reveal = actionSheet,
+                // Where the meeting would be had it been recorded here: in the list, which Back returns to.
+                onOpened = { meeting ->
+                    tab = Tab.Meetings
+                    settingsOpen = false
+                    openedActionKey = null
+                    openedMeetingId = meeting
+                },
+                onTold = { message -> scope.launch { snackbars.showSnackbar(getString(message), duration = SnackbarDuration.Long) } },
+                onDismiss = {
+                    received = null
+                    scope.launch { notitia.meetingFiles.forget(path) }
+                },
+            )
         }
         failure?.let { problem ->
             RecordingFailedAlert(

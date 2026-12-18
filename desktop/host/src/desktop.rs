@@ -6,14 +6,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use notitia::library::{self, Organise, OrganiseError};
 use notitia::{AudioError, Event, LibraryError, Listener, MeetingId, Request, Session};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::file;
+use crate::import;
 use crate::keystore::{self, NoKey, SystemVault, Vault};
+use crate::link::{self, Link, Linking, Network, SystemNetwork};
 use crate::mic::{self, Capture, Cut, Sink};
 use crate::models::{Models, Wanted};
-use crate::organisation::{self, OrganisationError, Store};
 
 // What the window gets from the core, one line of JSON at a time, as the phones get it (docs/adr/0004-pont-json.md).
 pub type Emit = Arc<dyn Fn(String) + Send + Sync>;
@@ -72,6 +75,10 @@ pub enum Refusal {
     Absent,
     // Another Notitia keeps the folder of the app.
     Busy,
+    // No local network to link a device on.
+    Offline,
+    // The place the user chose for a file takes none.
+    Unwritable,
     Failed,
 }
 
@@ -84,6 +91,8 @@ impl Refusal {
             Refusal::Locked => "locked",
             Refusal::Absent => "absent",
             Refusal::Busy => "busy",
+            Refusal::Offline => "offline",
+            Refusal::Unwritable => "unwritable",
             Refusal::Failed => "failed",
         }
     }
@@ -95,12 +104,12 @@ impl fmt::Display for Refusal {
     }
 }
 
-impl From<OrganisationError> for Refusal {
-    fn from(error: OrganisationError) -> Self {
+impl From<OrganiseError> for Refusal {
+    fn from(error: OrganiseError) -> Self {
         match error {
-            OrganisationError::Invalid => Refusal::Invalid,
-            OrganisationError::Locked => Refusal::Locked,
-            OrganisationError::Failed => Refusal::Failed,
+            OrganiseError::Invalid => Refusal::Invalid,
+            OrganiseError::Locked => Refusal::Locked,
+            OrganiseError::Failed => Refusal::Failed,
         }
     }
 }
@@ -154,11 +163,15 @@ struct Relay {
     emit: Emit,
     ears: Arc<Mutex<Option<Box<dyn Hearing>>>>,
     said: Arc<Said>,
-    organisation: Arc<Mutex<Store>>,
+    // The door of the link wants a device linked: never the session itself, which holds this relay.
+    linking: Arc<Linking>,
 }
 
 impl Listener for Relay {
     fn on_event(&self, event: &Event) {
+        if let Event::Library(library::Event::Devices { devices }) = event {
+            self.linking.devices(!devices.is_empty());
+        }
         let Some(json) = event.json() else { return };
         if json.starts_with(r#"{"type":"recorder""#) {
             let state = serde_json::from_str::<Value>(&json).ok();
@@ -170,34 +183,12 @@ impl Listener for Relay {
             }
             *held(&self.said.state) = state;
         }
-        let removed = removed(&json);
         (self.emit)(json);
-        // The core has deleted these: the organisation lets go of them too, and the window is told.
-        if !removed.is_empty() {
-            let mut store = held(&self.organisation);
-            if store.forget(&removed) == Ok(true) {
-                (self.emit)(store.event());
-            }
-        }
     }
-}
-
-// The identifiers a `removed` event names.
-fn removed(json: &str) -> Vec<String> {
-    if !json.starts_with(r#"{"type":"removed""#) {
-        return Vec::new();
-    }
-    let event = serde_json::from_str::<Value>(json).ok();
-    let ids = event.as_ref().and_then(|event| event["meetings"].as_array());
-    ids.map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default()
 }
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 // The microphone's way into the core, and back to it when the microphone fails. Its first sound lets the computer's in.
@@ -257,6 +248,8 @@ fn ask(session: &Session, request: Value) {
 }
 
 pub struct Desktop {
+    // First, so that its connections are cut and let go of the session before anything else closes.
+    link: Link,
     emit: Emit,
     // Before the session, so dropped first: the sound is closed before the core it feeds.
     ears: Arc<Mutex<Option<Box<dyn Hearing>>>>,
@@ -265,7 +258,6 @@ pub struct Desktop {
     // The recording under way has a track for what the computer plays: a resume opens it again.
     computer_track: AtomicBool,
     said: Arc<Said>,
-    organisation: Arc<Mutex<Store>>,
     session: Arc<Session>,
     models: Models,
     directory: PathBuf,
@@ -279,7 +271,7 @@ pub struct Desktop {
 const LETTING_GO: Duration = Duration::from_secs(10);
 
 // Taken before anything is read or written, the vault included: a second Notitia on the same folder would draw a key
-// of its own at a first launch, and write over the organisation of the first. The system lets it go when the process
+// of its own at a first launch, and write over the meetings of the first. The system lets it go when the process
 // ends, crashed or not. A system that keeps no lock opens as before, unguarded. Tried for half a second, as the core
 // tries its own (core/src/library/store.rs): a program started meanwhile, a process of WebKit say, holds a copy of the
 // lock from its fork to its exec.
@@ -303,10 +295,10 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Desktop {
-    // `root` holds everything the app keeps: the meetings of the core in `meetings/`, and the file of the organisation.
+    // `root` holds everything the app keeps: the files of the core in `meetings/`, the models, and the port of the link.
     // `bundled`: the folder of the models the installer brought.
     pub fn open(root: &Path, bundled: Option<PathBuf>, emit: Emit) -> Result<Self, Refusal> {
-        Self::open_with(root, bundled, &SystemVault, Box::new(SystemSound), emit)
+        Self::open_with(root, bundled, &SystemVault, Box::new(SystemSound), Arc::new(SystemNetwork), emit)
     }
 
     pub fn open_with(
@@ -314,6 +306,7 @@ impl Desktop {
         bundled: Option<PathBuf>,
         vault: &dyn Vault,
         source: Box<dyn Source>,
+        network: Arc<dyn Network>,
         emit: Emit,
     ) -> Result<Self, Refusal> {
         let directory = root.join("meetings");
@@ -322,33 +315,30 @@ impl Desktop {
         let material = keystore::load_or_create(vault, now_ms());
         let key = material.as_ref().ok().and_then(|material| material.key());
         let status = if key.is_some() { Ok(()) } else { Err(NoKey::Vault) };
-        let organisation = Arc::new(Mutex::new(Store::open(
-            &root.join("organisation.seal"),
-            material.as_ref().ok().map(|material| material.bytes()),
-        )));
         let ears: Arc<Mutex<Option<Box<dyn Hearing>>>> = Arc::default();
         let said = Arc::new(Said::default());
-        let listener = Arc::new(Relay {
-            emit: emit.clone(),
-            ears: ears.clone(),
-            said: said.clone(),
-            organisation: organisation.clone(),
-        });
+        // Before the session, which tells whether a device is linked as it opens.
+        let linking = Arc::new(Linking::default());
+        let listener =
+            Arc::new(Relay { emit: emit.clone(), ears: ears.clone(), said: said.clone(), linking: linking.clone() });
         // Without a key the core only reads: a change stays in memory, told as `unsaved`, and nothing is recorded
         // (docs/adr/0014-reunions-scellees.md, point 6).
-        let session = Session::open(&directory, key, listener).map_err(Refusal::from)?;
+        let session = Arc::new(Session::open(&directory, key, listener).map_err(Refusal::from)?);
+        if let Ok(material) = &material {
+            import::take(root, material.bytes(), &session);
+        }
         let models = Models::new(root, bundled);
         models.offer(&session);
-        emit(held(&organisation).event());
+        let link = Link::new(session.clone(), emit.clone(), linking, network, root.join("link-port"))?;
         Ok(Self {
+            link,
             emit,
             ears,
             source,
             chosen: Mutex::new(None),
             computer_track: AtomicBool::new(false),
             said,
-            organisation,
-            session: Arc::new(session),
+            session,
             models,
             directory: root.to_path_buf(),
             key: status,
@@ -383,10 +373,11 @@ impl Desktop {
         self.models.offer(&self.session);
     }
 
-    // A change to the meetings: a title, an action, a deletion. The recorder has its own calls, below.
+    // A change to the meetings (a title, an action, a deletion), a linked device forgotten, or the conflicts of a meeting
+    // read. The recorder has its own calls, below.
     pub fn apply(&self, request: &str) -> Result<(), Refusal> {
         match Request::read(request) {
-            Some(request @ Request::Meetings(_)) => {
+            Some(request @ (Request::Meetings(_) | Request::ForgetDevice(_) | Request::DismissConflicts(..))) => {
                 self.session.apply(request);
                 Ok(())
             }
@@ -394,33 +385,43 @@ impl Desktop {
         }
     }
 
-    // A change to what the app keeps about the meetings: folders, tags, pins, the trash, and what the user retyped.
+    // How the user files the meetings: folders, tags, pins and the trash, which the core keeps and syncs (ADR 0020,
+    // rule 39). What changed comes back as the `organisation` event; a refusal is a code the window puts in words.
     pub fn organise(&self, change: &str) -> Result<(), Refusal> {
-        let change: organisation::Change = serde_json::from_str(change).map_err(|_| Refusal::Invalid)?;
-        let outcome = {
-            let mut store = held(&self.organisation);
-            let outcome = store.apply(change, now())?;
-            (self.emit)(store.event());
-            outcome
-        };
-        self.delete(&outcome.delete);
-        Ok(())
+        let change: Organise = serde_json::from_str(change).map_err(|_| Refusal::Invalid)?;
+        Ok(self.session.organise(change)?)
     }
 
-    // Once at launch and every hour: what has been thirty days in the trash is deleted, audio included, and the core
-    // erases each audio that has stayed as long as the user chose. The core has no clock of its own: without this
-    // call it erases nothing (docs/adr/0015-audio-30-jours.md, point 2, and 0016, point 8).
+    // Once at launch and every hour: the core deletes what this computer put in the trash thirty days ago, and erases
+    // each audio kept as long as the user chose. The core has no clock of its own: without this call it erases nothing
+    // (docs/adr/0015-audio-30-jours.md, point 2, and 0016, point 8).
     pub fn maintain(&self) {
-        let due = held(&self.organisation).organisation.due(now());
-        self.delete(&due);
         ask(&self.session, json!({"type": "tidy"}));
     }
 
-    // Outside the lock of the organisation, which the `removed` event that answers needs.
-    fn delete(&self, meetings: &[String]) {
-        if !meetings.is_empty() {
-            ask(&self.session, json!({"type": "delete", "meetings": meetings}));
-        }
+    // The QR a phone scans to link to this computer (docs/adr/0020-lien-entre-appareils.md, rule 21). This computer
+    // listens on the local network while it lives, 5 minutes at most, and as long as a device is linked (rule 36), and
+    // tells the end of each connection as a `connection` event. `fallback` names the computer when its system does
+    // not. `Offline` with no local network, `Locked` when the core cannot link now.
+    pub fn invite(&self, fallback: &str) -> Result<String, Refusal> {
+        self.link.invite(&link::computer_name(fallback))
+    }
+
+    // The QR is no longer shown: the door stays only for the devices linked, and a connection under way goes on.
+    pub fn stop_inviting(&self) {
+        self.link.stop();
+    }
+
+    // A meeting sent to another device as a file, saved where the user chose (docs/adr/0020-lien-entre-appareils.md, rule
+    // 40): how it ended, and the code that opens it once written. A key and a file of the size of the audio: seconds,
+    // never on a thread that serves the window.
+    pub fn send_file(&self, meeting: &str, path: &Path) -> Result<String, Refusal> {
+        file::send(&self.session, meeting, path)
+    }
+
+    // A file received, which the user picked or the system opened with the app, read with the code typed: how it ended.
+    pub fn open_file(&self, path: &Path, code: &str) -> Result<String, Refusal> {
+        file::open(&self.session, path, code)
     }
 
     pub fn meeting(&self, id: &str) -> Result<String, Refusal> {
@@ -526,6 +527,11 @@ impl Desktop {
     }
 
     #[cfg(test)]
+    fn link_live(&self) -> bool {
+        self.link.live()
+    }
+
+    #[cfg(test)]
     fn settled(&self) {
         self.session.settled();
     }
@@ -535,12 +541,18 @@ impl Desktop {
 mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::io;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
 
+    use notitia::BROKEN;
     use tempfile::TempDir;
 
     use super::*;
     use crate::keystore::VaultError;
+    use crate::link::Announcement;
 
     #[derive(Default)]
     struct Memory(RefCell<BTreeMap<String, Vec<u8>>>);
@@ -661,6 +673,7 @@ mod tests {
         told: Arc<Mutex<Vec<Value>>>,
         mic: Arc<Pushed>,
         computer: Arc<Pushed>,
+        lan: Arc<Lan>,
     }
 
     // A meeting written by the phone, as the core keeps it: the same file the core's own tests read.
@@ -672,7 +685,8 @@ mod tests {
     }
 
     fn open_with_vault(folder: &Path, vault: &dyn Vault) -> Result<Desktop, Refusal> {
-        Desktop::open_with(folder, None, vault, Box::new(Fake::default()), Arc::new(|_| {}))
+        let lan = Arc::new(Lan::default());
+        Desktop::open_with(folder, None, vault, Box::new(Fake::default()), lan, Arc::new(|_| {}))
     }
 
     #[test]
@@ -713,12 +727,16 @@ mod tests {
         for (id, file) in meetings {
             fs::write(folder.path().join("meetings").join(format!("{id}.notitia")), file).unwrap();
         }
+        opened_at(folder, vault, fake, Arc::new(Lan::default()))
+    }
+
+    fn opened_at(folder: TempDir, vault: &dyn Vault, fake: Fake, lan: Arc<Lan>) -> Opened {
         let told: Arc<Mutex<Vec<Value>>> = Arc::default();
         let into = told.clone();
         let emit: Emit = Arc::new(move |event| into.lock().unwrap().push(serde_json::from_str(&event).unwrap()));
         let (mic, computer) = (fake.mic.clone(), fake.computer.clone());
-        let desktop = Desktop::open_with(folder.path(), None, vault, Box::new(fake), emit).unwrap();
-        Opened { _folder: folder, desktop, told, mic, computer }
+        let desktop = Desktop::open_with(folder.path(), None, vault, Box::new(fake), lan.clone(), emit).unwrap();
+        Opened { _folder: folder, desktop, told, mic, computer, lan }
     }
 
     fn opened_hearing(mic: Arc<Pushed>, computer: Arc<Pushed>) -> Opened {
@@ -781,6 +799,79 @@ mod tests {
         assert!(types.contains(&"listed".to_owned()), "{types:?}");
         assert!(types.contains(&"engines".to_owned()), "{types:?}");
         assert_eq!(app.desktop.info().key, "ready");
+    }
+
+    // Two computers never linked: the meeting goes from one to the other by a file saved where the user chose, which a
+    // wrong code leaves closed. A meeting as the app stores it shares the extension, and is no file sent.
+    #[test]
+    fn a_meeting_goes_to_another_computer_by_a_file_and_its_code() {
+        let from = opened_in(&Memory::default(), Arc::default(), &[(ID, WRITTEN)]);
+        let to = opened();
+        let place = TempDir::new().unwrap();
+        let path = place.path().join("Réunion Notitia.notitia");
+        let sent: Value = serde_json::from_str(&from.desktop.send_file(ID, &path).unwrap()).unwrap();
+        assert_eq!(sent["end"], json!({"type": "written", "meetings": 1, "audios": 0}));
+        let code = sent["code"].as_str().unwrap();
+        let wrong = format!("{}{}", if code.starts_with('A') { 'B' } else { 'A' }, &code[1..]);
+        let read = |path: &Path, code: &str| -> Value {
+            serde_json::from_str(&to.desktop.open_file(path, code).unwrap()).unwrap()
+        };
+        assert_eq!(read(&path, &wrong), json!({"type": "refused", "why": "code"}));
+        assert!(to.meetings().is_empty(), "a wrong code writes nothing");
+        assert_eq!(read(&path, code)["meetings"], json!([ID]));
+        assert_eq!(to.meetings().len(), 1);
+        let stored = from._folder.path().join("meetings").join(format!("{ID}.notitia"));
+        assert_eq!(read(&stored, code), json!({"type": "refused", "why": "foreign"}));
+        // A meeting that cannot leave leaves no file behind.
+        let gone = place.path().join("gone.notitia");
+        let sent: Value = serde_json::from_str(&from.desktop.send_file("recorded-9", &gone).unwrap()).unwrap();
+        assert_eq!(sent, json!({"end": {"type": "refused", "why": "absent"}}));
+        assert!(!gone.exists());
+        assert_eq!(from.desktop.send_file("../x", &gone), Err(Refusal::Invalid));
+        assert_eq!(from.desktop.send_file(ID, &place.path().join("no/such/folder.notitia")), Err(Refusal::Unwritable));
+        assert_eq!(to.desktop.open_file(&path, "K7Q2M"), Err(Refusal::Invalid));
+        assert_eq!(to.desktop.open_file(&gone, code), Err(Refusal::NotFound));
+    }
+
+    // A disk full under the last piece of a file: the turn that fails carries the end already, so the core has nothing
+    // more to say. The file ends broken, where the loop of the link once read a file it could not read, for ever.
+    #[test]
+    fn a_file_whose_last_bytes_do_not_land_ends_broken_at_once() {
+        struct Disk {
+            room: usize,
+            written: usize,
+        }
+        impl io::Write for Disk {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.written + bytes.len() > self.room {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                self.written += bytes.len();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl io::Read for Disk {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+        let app = opened_in(&Memory::default(), Arc::default(), &[(ID, WRITTEN)]);
+        let session = app.desktop.session.clone();
+        let write = move |room: usize| {
+            let code = Session::draw_code().unwrap();
+            let mut disk = Disk { room, written: 0 };
+            let end = link::carry(session.export_file(ID, &code).unwrap(), &mut disk);
+            (serde_json::from_str::<Value>(&end).unwrap(), disk.written)
+        };
+        let (end, whole) = write(usize::MAX);
+        assert_eq!(end["type"], "written");
+        let (done, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || done.send(write(whole - 1)));
+        let (end, _) = ended.recv_timeout(Duration::from_secs(60)).expect("the loop spins on a file it cannot finish");
+        assert_eq!(end, serde_json::from_str::<Value>(BROKEN).unwrap());
     }
 
     #[test]
@@ -1068,15 +1159,15 @@ mod tests {
         let id = app.meetings()[0]["id"].as_str().unwrap().to_owned();
 
         // Not from the list of meetings: only what is in the trash is deleted for good.
-        app.desktop.organise(&json!({"type":"deleteForever","meetings":[id]}).to_string()).unwrap();
+        app.desktop.organise(&json!({"type":"purge","meetings":[id]}).to_string()).unwrap();
         assert!(app.desktop.meeting(&id).is_ok());
 
         app.desktop.organise(&json!({"type":"trash","meetings":[id]}).to_string()).unwrap();
-        assert!(app.organisation()["meetings"][&id]["trashedAt"].is_i64());
+        assert!(app.organisation()["meetings"][&id]["trashedAt"].is_string());
         assert!(app.desktop.meeting(&id).is_ok(), "the trash keeps the meeting and its audio");
         assert!(app.desktop.sound(&id, 0, 1_000).is_ok());
 
-        app.desktop.organise(&json!({"type":"deleteForever","meetings":[id]}).to_string()).unwrap();
+        app.desktop.organise(&json!({"type":"purge"}).to_string()).unwrap();
         app.desktop.settled();
         assert_eq!(app.desktop.meeting(&id), Err(Refusal::NotFound));
         assert!(app.organisation()["meetings"].get(&id).is_none());
@@ -1095,6 +1186,37 @@ mod tests {
         assert!(app.desktop.sound(&id, 0, 1_000).is_ok());
         let meeting: Value = serde_json::from_str(&app.desktop.meeting(&id).unwrap()).unwrap();
         assert!(meeting.get("audioErasedAt").is_none());
+    }
+
+    // As this computer kept it before the core held the organisation: tests/fixtures/desktop-organisation-v1.json.
+    const BEFORE: &[u8] = include_bytes!("../../../core/tests/fixtures/desktop-organisation-v1.json");
+
+    #[test]
+    fn the_organisation_kept_before_is_given_to_the_core_once_then_set_aside() {
+        let vault = Memory::default();
+        vault.0.borrow_mut().insert("meetings-key".into(), vec![5; 32]);
+        let folder = TempDir::new().unwrap();
+        fs::create_dir_all(folder.path().join("meetings")).unwrap();
+        fs::write(folder.path().join("meetings/recorded-1.notitia"), WRITTEN).unwrap();
+        import::testing::write(folder.path(), &[5; 32], BEFORE);
+        let app = opened_at(folder, &vault, Fake::default(), Arc::new(Lan::default()));
+        let filed = &app.organisation()["meetings"][ID];
+        assert_eq!((filed["pinned"].clone(), filed["folder"].clone()), (json!(true), json!("3f9a1c2b4d5e6f70")));
+        assert_eq!(app.organisation()["folders"].as_array().unwrap().len(), 2);
+        let meeting: Value = serde_json::from_str(&app.desktop.meeting(ID).unwrap()).unwrap();
+        assert_eq!(meeting["edited"]["lines"]["0"], "Bonjour à toutes et à tous.");
+        let listed = app.meetings().into_iter().find(|listed| listed["id"] == ID).unwrap();
+        assert_eq!(listed["edited"]["summary"], "Point sur la démo, corrigé à la main.", "the list shows it too");
+        assert!(import::testing::is_taken(app._folder.path()));
+    }
+
+    #[test]
+    fn an_organisation_kept_under_another_key_is_left_where_it_is() {
+        let folder = TempDir::new().unwrap();
+        import::testing::write(folder.path(), &[9; 32], BEFORE);
+        let app = opened_at(folder, &Memory::default(), Fake::default(), Arc::new(Lan::default()));
+        assert_eq!(app.organisation()["folders"], json!([]));
+        assert!(!import::testing::is_taken(app._folder.path()));
     }
 
     #[test]
@@ -1173,5 +1295,399 @@ mod tests {
         assert!(
             accounts.iter().any(|(account, secret)| account.starts_with("meetings-key.lost-") && *secret == [1, 2, 3])
         );
+    }
+
+    // The link, between two apps on this computer: one shows the QR, the other connects to it as a phone would, through
+    // TCP on the loopback.
+    const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const WAITED: Duration = Duration::from_secs(20);
+
+    // The local network of the tests: an address the test may move or take away, and the announcements heard on it.
+    struct Lan {
+        address: Mutex<Option<IpAddr>>,
+        refuses: AtomicBool,
+        heard: Arc<Mutex<Vec<(u64, SocketAddr)>>>,
+        made: Mutex<u64>,
+    }
+
+    impl Default for Lan {
+        fn default() -> Self {
+            Lan::at(Some(LOOPBACK))
+        }
+    }
+
+    struct Heard {
+        id: u64,
+        heard: Arc<Mutex<Vec<(u64, SocketAddr)>>>,
+    }
+
+    impl Announcement for Heard {}
+
+    impl Drop for Heard {
+        fn drop(&mut self) {
+            self.heard.lock().unwrap().retain(|(id, _)| *id != self.id);
+        }
+    }
+
+    impl Network for Lan {
+        fn address(&self) -> Option<IpAddr> {
+            *self.address.lock().unwrap()
+        }
+
+        fn announce(&self, ip: IpAddr, port: u16) -> Option<Box<dyn Announcement>> {
+            if self.refuses.load(Ordering::SeqCst) {
+                return None;
+            }
+            let id = {
+                let mut made = self.made.lock().unwrap();
+                *made += 1;
+                *made
+            };
+            self.heard.lock().unwrap().push((id, SocketAddr::new(ip, port)));
+            Some(Box::new(Heard { id, heard: self.heard.clone() }))
+        }
+    }
+
+    impl Lan {
+        fn at(address: Option<IpAddr>) -> Self {
+            Lan {
+                address: Mutex::new(address),
+                refuses: AtomicBool::new(false),
+                heard: Arc::default(),
+                made: Mutex::new(0),
+            }
+        }
+
+        fn heard(&self) -> Vec<SocketAddr> {
+            self.heard.lock().unwrap().iter().map(|(_, address)| *address).collect()
+        }
+
+        fn announcements(&self) -> u64 {
+            *self.made.lock().unwrap()
+        }
+
+        fn move_to(&self, address: Option<IpAddr>) {
+            *self.address.lock().unwrap() = address;
+        }
+    }
+
+    // Once `holds` is true, or fails after WAITED.
+    fn eventually(what: &str, holds: impl Fn() -> bool) {
+        let until = Instant::now() + WAITED;
+        while !holds() {
+            assert!(Instant::now() < until, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    impl Opened {
+        // The last event of this kind, once one is told or after WAITED.
+        fn last(&self, kind: &str) -> Value {
+            let until = Instant::now() + WAITED;
+            loop {
+                let found = self.told.lock().unwrap().iter().rev().find(|event| event["type"] == kind).cloned();
+                if let Some(found) = found {
+                    return found;
+                }
+                assert!(Instant::now() < until, "no {kind} event");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn names(&self) -> Vec<String> {
+            let devices = self.last("devices");
+            let devices = devices["devices"].as_array().cloned().unwrap_or_default();
+            devices.iter().filter_map(|device| device["name"].as_str().map(str::to_owned)).collect()
+        }
+
+        fn door(&self) -> Option<SocketAddr> {
+            self.desktop.link.door()
+        }
+
+        // The door once it is open, and heard on the network.
+        fn opened_door(&self) -> SocketAddr {
+            eventually("the door never opened", || self.door().is_some_and(|door| self.lan.heard() == [door]));
+            self.door().unwrap()
+        }
+
+        // Its announcement goes before its socket, which refuses a moment later.
+        fn closed_door(&self, door: SocketAddr) {
+            eventually("the door stayed open", || {
+                self.door().is_none() && self.lan.heard().is_empty() && refused(door)
+            });
+        }
+
+        // The same folder, vault and network, as at the next launch.
+        fn relaunched(self, vault: &dyn Vault, lan: Arc<Lan>) -> Opened {
+            let Opened { _folder, desktop, mic, computer, .. } = self;
+            drop(desktop);
+            opened_at(_folder, vault, Fake { mic, computer }, lan)
+        }
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn connect_to(address: SocketAddr) -> std::net::TcpStream {
+        let socket = std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(WAITED)).unwrap();
+        socket
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn connect(qr: &str) -> std::net::TcpStream {
+        connect_to(Session::scanned(qr).unwrap().parse().unwrap())
+    }
+
+    #[allow(clippy::disallowed_types, reason = "the side of the phone, in a test")]
+    fn refused(address: SocketAddr) -> bool {
+        std::net::TcpStream::connect(address).is_err()
+    }
+
+    // `phone` scans the QR of `computer`, and the two are linked by the first synchronisation.
+    fn link(phone: &Opened, computer: &Opened) -> String {
+        let qr = computer.desktop.link.invite("Ordinateur").unwrap();
+        let end = link::carry(phone.desktop.session.join(&qr, "Pixel").unwrap(), &mut connect(&qr));
+        assert!(end.starts_with(r#"{"type":"synced""#), "{end}");
+        qr
+    }
+
+    fn json_of(end: &str) -> Value {
+        serde_json::from_str(end).unwrap()
+    }
+
+    #[test]
+    fn a_phone_that_scans_the_qr_is_linked_and_receives_the_meetings() {
+        let computer = opened();
+        computer.desktop.start(0, None);
+        computer.mic.say(2);
+        computer.desktop.recording("stop").unwrap();
+        let phone = opened();
+
+        let qr = link(&phone, &computer);
+        let end = computer.last("connection")["end"].clone();
+        assert_eq!((end["type"].as_str(), end["pairing"].as_bool()), (Some("synced"), Some(true)), "{end}");
+        assert_eq!(computer.names(), ["Pixel"]);
+        assert_eq!(phone.names(), ["Ordinateur"]);
+        assert_eq!(phone.meetings().len(), 1, "the meeting of the computer did not reach the phone");
+        // The QR is used up: its door stays for the phone linked, and the core refuses a second scan of it.
+        let again = link::carry(phone.desktop.session.join(&qr, "Pixel").unwrap(), &mut connect(&qr));
+        assert_eq!(json_of(&again), json!({"type": "cut", "opened": false, "pairing": true}));
+    }
+
+    #[test]
+    fn nothing_listens_nor_is_announced_without_a_device_or_a_qr() {
+        let app = opened();
+        thread::sleep(MOVED_IN_TESTS);
+        assert_eq!((app.door(), app.lan.announcements()), (None, 0));
+        assert!(app.names().is_empty());
+    }
+
+    // As long as a look at the route, and a little more.
+    const MOVED_IN_TESTS: Duration = Duration::from_millis(2_500);
+
+    #[test]
+    fn a_qr_opens_the_door_and_closing_its_panel_closes_it_when_no_device_is_linked() {
+        let app = opened();
+        let qr = app.desktop.link.invite("Ordinateur").unwrap();
+        let door = app.opened_door();
+        assert_eq!(Session::scanned(&qr), Some(door.to_string()), "the QR gives the address of the door");
+        assert_eq!(door.ip(), LOOPBACK);
+        app.desktop.stop_inviting();
+        app.closed_door(door);
+    }
+
+    #[test]
+    fn without_a_network_the_qr_is_refused_and_nothing_listens() {
+        let folder = TempDir::new().unwrap();
+        let app = opened_at(folder, &Memory::default(), Fake::default(), Arc::new(Lan::at(None)));
+        assert_eq!(app.desktop.link.invite("Ordinateur"), Err(Refusal::Offline));
+        assert_eq!(app.door(), None);
+    }
+
+    #[test]
+    fn a_linked_phone_syncs_again_by_its_key_without_a_qr() {
+        let computer = opened();
+        computer.desktop.start(0, None);
+        computer.mic.say(2);
+        computer.desktop.recording("stop").unwrap();
+        let phone = opened();
+        link(&phone, &computer);
+        computer.desktop.stop_inviting();
+        let door = computer.opened_door();
+        thread::sleep(MOVED_IN_TESTS);
+        assert_eq!(computer.door(), Some(door), "the door closed with the QR while a device is linked");
+
+        let id = phone.meetings()[0]["id"].as_str().unwrap().to_owned();
+        phone
+            .desktop
+            .apply(&json!({"type":"edit","meeting":id,"edit":{"type":"rename","title":"Point produit"}}).to_string())
+            .unwrap();
+        let key = phone.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
+        let before = computer.told.lock().unwrap().len();
+        let end = link::carry(phone.desktop.session.dial(&key).unwrap(), &mut connect_to(door));
+
+        assert_eq!(json_of(&end)["type"], "synced", "{end}");
+        assert!(json_of(&end).get("pairing").is_none());
+        assert!(computer.desktop.meeting(&id).unwrap().contains("Point produit"));
+        eventually("the computer never told this synchronisation", || {
+            let told = computer.told.lock().unwrap();
+            told[before..].iter().any(|event| event["type"] == "devices" && event["devices"][0]["syncedAt"].is_string())
+        });
+    }
+
+    #[test]
+    fn the_door_opens_at_launch_when_a_device_is_linked_and_keeps_its_port() {
+        let vault = Memory::default();
+        let lan = Arc::new(Lan::default());
+        let computer = opened_at(TempDir::new().unwrap(), &vault, Fake::default(), lan.clone());
+        let phone = opened();
+        link(&phone, &computer);
+        computer.desktop.stop_inviting();
+        let door = computer.opened_door();
+
+        let computer = computer.relaunched(&vault, lan);
+        let again = computer.opened_door();
+        // The connection of the pairing may leave the port in TIME_WAIT, which only Unix lets be listened on again.
+        if cfg!(unix) {
+            assert_eq!(again, door, "another port at the next launch");
+        }
+        assert_eq!(computer.names(), ["Pixel"]);
+    }
+
+    // As a window reloaded in development: the app before closed with a connection it cut.
+    #[test]
+    fn the_door_comes_back_after_a_close_that_cut_a_connection() {
+        let vault = Memory::default();
+        let lan = Arc::new(Lan::default());
+        let computer = opened_at(TempDir::new().unwrap(), &vault, Fake::default(), lan.clone());
+        let phone = opened();
+        link(&phone, &computer);
+        let door = computer.opened_door();
+        let _stranger = connect_to(door);
+        eventually("the connection was never served", || computer.desktop.link_live());
+
+        let computer = computer.relaunched(&vault, lan);
+        let again = computer.opened_door();
+        // Unix lets a port in TIME_WAIT be listened on again; Windows may give another, which DNS-SD tells the phone.
+        if cfg!(unix) {
+            assert_eq!(again, door);
+        }
+        assert_eq!(computer.names(), ["Pixel"]);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_types, reason = "another program on the port, in a test")]
+    fn a_port_taken_by_another_gives_a_new_one_kept_for_next_time() {
+        let taken = std::net::TcpListener::bind(SocketAddr::new(LOOPBACK, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let folder = TempDir::new().unwrap();
+        fs::create_dir_all(folder.path().join("meetings")).unwrap();
+        fs::write(folder.path().join("link-port"), port.to_string()).unwrap();
+        let app = opened_at(folder, &Memory::default(), Fake::default(), Arc::default());
+        app.desktop.link.invite("Ordinateur").unwrap();
+        let door = app.opened_door();
+        assert_ne!(door.port(), port);
+        let kept = fs::read_to_string(app._folder.path().join("link-port")).unwrap();
+        assert_eq!(kept, door.port().to_string());
+    }
+
+    #[test]
+    fn forgetting_the_last_device_closes_the_door_but_not_a_live_connection() {
+        let computer = opened();
+        let phone = opened();
+        link(&phone, &computer);
+        computer.desktop.stop_inviting();
+        let door = computer.opened_door();
+        // The computer ends the link a little after the phone: the connection live below must be the stranger's.
+        eventually("the link was never over", || !computer.desktop.link_live());
+        // A connection that says nothing: it lives its 30 seconds of quiet, whatever the door does.
+        let _stranger = connect_to(door);
+        eventually("the connection was never served", || computer.desktop.link_live());
+        let key = computer.last("devices")["devices"][0]["key"].as_str().unwrap().to_owned();
+
+        assert_eq!(computer.desktop.apply(r#"{"type":"forgetDevice","key":"not a key"}"#), Err(Refusal::Invalid));
+        computer.desktop.apply(&format!(r#"{{"type":"forgetDevice","key":"{key}"}}"#)).unwrap();
+        computer.desktop.settled();
+        assert!(computer.names().is_empty());
+        computer.closed_door(door);
+        assert!(computer.desktop.link_live(), "the door cut the connection under way");
+    }
+
+    #[test]
+    fn a_new_qr_keeps_the_door_and_the_one_before_is_refused() {
+        let computer = opened();
+        let phone = opened();
+        let before = computer.desktop.link.invite("Ordinateur").unwrap();
+        let after = computer.desktop.link.invite("Ordinateur").unwrap();
+        assert_eq!(Session::scanned(&before), Session::scanned(&after));
+        assert_eq!(computer.lan.announcements(), 1, "the door was opened twice");
+        let refused = link::carry(phone.desktop.session.join(&before, "Pixel").unwrap(), &mut connect(&before));
+        assert!(json_of(&refused)["type"] != "synced", "{refused}");
+        let linked = link::carry(phone.desktop.session.join(&after, "Pixel").unwrap(), &mut connect(&after));
+        assert_eq!(json_of(&linked)["type"], "synced", "{linked}");
+    }
+
+    #[test]
+    fn the_door_follows_a_new_address_with_the_same_port() {
+        let computer = opened();
+        computer.desktop.link.invite("Ordinateur").unwrap();
+        let door = computer.opened_door();
+        let elsewhere = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+        computer.lan.move_to(Some(elsewhere));
+        eventually("the door stayed where it was", || computer.door().is_some_and(|moved| moved.ip() == elsewhere));
+        let moved = computer.opened_door();
+        assert_eq!(moved.port(), door.port());
+        assert!(refused(door));
+        assert_eq!(computer.lan.announcements(), 2);
+    }
+
+    #[test]
+    fn the_door_closes_without_a_network_and_opens_once_one_comes() {
+        let vault = Memory::default();
+        let computer = opened_at(TempDir::new().unwrap(), &vault, Fake::default(), Arc::default());
+        let phone = opened();
+        link(&phone, &computer);
+        computer.desktop.stop_inviting();
+        let door = computer.opened_door();
+
+        let lan = Arc::new(Lan::at(None));
+        let computer = computer.relaunched(&vault, lan.clone());
+        thread::sleep(MOVED_IN_TESTS);
+        assert_eq!(computer.door(), None);
+        lan.move_to(Some(LOOPBACK));
+        let reopened = computer.opened_door();
+        assert_eq!(reopened.port(), door.port());
+        lan.move_to(None);
+        computer.closed_door(reopened);
+    }
+
+    #[test]
+    fn a_door_that_cannot_be_announced_still_listens_and_is_announced_once_it_can() {
+        let computer = opened();
+        computer.lan.refuses.store(true, Ordering::SeqCst);
+        let phone = opened();
+        link(&phone, &computer);
+        assert!(computer.door().is_some() && computer.lan.heard().is_empty());
+        computer.lan.refuses.store(false, Ordering::SeqCst);
+        computer.opened_door();
+    }
+
+    #[test]
+    fn closing_cuts_a_live_connection_withdraws_the_door_and_frees_the_folder() {
+        let app = opened();
+        let qr = app.desktop.link.invite("Ordinateur").unwrap();
+        // A stranger who connects and says nothing: its connection holds the session until its 30 seconds of quiet.
+        let _stranger = connect(&qr);
+        eventually("the connection was never served", || app.desktop.link_live());
+        let Opened { _folder: folder, desktop, told, lan, .. } = app;
+
+        let started = Instant::now();
+        Desktop::close(Arc::new(desktop));
+        assert!(started.elapsed() < Duration::from_secs(5), "closing waited for the quiet of the connection");
+        assert!(lan.heard().is_empty(), "still announced once closed");
+        assert!(open_on(folder.path()).is_ok(), "the connection still held the folder");
+        let ends: Vec<Value> =
+            told.lock().unwrap().iter().filter(|event| event["type"] == "connection").cloned().collect();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["end"], json!({"type": "cut", "opened": false}));
     }
 }

@@ -13,6 +13,7 @@ use time::{Duration, UtcDateTime};
 use super::tests::Device;
 use super::{Document, Name, Received};
 use crate::library::Choice;
+use crate::library::Origin;
 use crate::meeting::merge::Conflict;
 use crate::meeting::testing::{heard, id, line, written};
 use crate::meeting::{
@@ -176,7 +177,7 @@ impl Linked {
         let known = match &document {
             Document::Meeting(copy) => carried(&self.known[&copy.id], &minutes(copy)),
             Document::Deleted { meeting, trace } => carried(&self.traced[meeting], &trace.minutes_written()),
-            Document::Settings(_) | Document::Devices(_) => BTreeSet::new(),
+            Document::Settings(_) | Document::Devices(_) | Document::Organisation(_) => BTreeSet::new(),
         };
         let audio = matches!(&document, Document::Meeting(copy) if self.has_audio(&copy.id));
         Some(Sent { to, document, known, audio })
@@ -208,7 +209,7 @@ impl Linked {
                 }
                 self.traced.entry(meeting.clone()).or_default().extend(known);
             }
-            Document::Settings(_) | Document::Devices(_) => {
+            Document::Settings(_) | Document::Devices(_) | Document::Organisation(_) => {
                 self.take(sent);
             }
         }
@@ -218,7 +219,7 @@ impl Linked {
     // here: the audio goes when it is shorter kept or erased, and the audio of a meeting new here comes with it.
     fn take(&mut self, sent: &Sent) -> Received {
         let new = matches!(&sent.document, Document::Meeting(copy) if self.whole(&copy.id).is_none());
-        let received = self.device().library.receive(sent.document.clone()).unwrap();
+        let received = self.device().library.receive(sent.document.clone(), &Origin::first_sync()).unwrap();
         if let Document::Meeting(copy) = &sent.document {
             let kept = self.whole(&copy.id);
             if new && sent.audio && kept.is_some_and(|kept| kept.audio_erased_at.is_none()) {
@@ -275,6 +276,7 @@ fn edit(draw: &mut Draw, copy: &Meeting) -> Edit {
         3 => Edit::SetDue {
             action,
             due: [None, Some(date!(2026 - 12 - 14)), Some(date!(2026 - 12 - 21))][draw.below(3)],
+            today: START.date(),
         },
         _ => Edit::SetReminder { action, on: draw.below(2) == 0 },
     }

@@ -19,6 +19,13 @@ pub(super) enum Kind<'a> {
     Link,
     // Which devices are linked and which are forgotten (src/library/devices.rs): it holds their names and their keys.
     Devices,
+    // What the synchronisations left on this device (src/library/synced.rs): it names meetings and devices.
+    Synced,
+    // How the user files the meetings (src/library/organisation.rs): it holds the names of folders and tags.
+    Organisation,
+    // What a search reads of a meeting (src/search/index.rs), under its name and the tag of what it was made from: its
+    // passages, word for word.
+    Search(&'a MeetingId, &'a str),
 }
 
 impl Kind<'_> {
@@ -30,6 +37,9 @@ impl Kind<'_> {
             Kind::Deleted(_) => b"NTTDELE1",
             Kind::Link => b"NTTLINK1",
             Kind::Devices => b"NTTDEVS1",
+            Kind::Synced => b"NTTSYNC1",
+            Kind::Organisation => b"NTTORGA1",
+            Kind::Search(..) => b"NTTSRCH1",
         }
     }
 
@@ -41,15 +51,19 @@ impl Kind<'_> {
             Kind::Deleted(_) => "notitia deleted 1",
             Kind::Link => "notitia link 1",
             Kind::Devices => "notitia devices 1",
+            Kind::Synced => "notitia synced 1",
+            Kind::Organisation => "notitia organisation 1",
+            Kind::Search(..) => "notitia search 1",
         }
     }
 
     // Sealed with the bytes: the file of a meeting copied under the name of another is refused there, and so is a
-    // trace.
+    // trace. A search file renamed to another tag is refused too: it would pass for an index of another text.
     fn about(self, header: &[u8]) -> Vec<u8> {
         match self {
             Kind::Meeting(id) | Kind::Deleted(id) => [header, id.as_str().as_bytes()].concat(),
-            Kind::Index | Kind::Link | Kind::Devices => header.to_vec(),
+            Kind::Search(id, tag) => [header, id.as_str().as_bytes(), b".", tag.as_bytes()].concat(),
+            Kind::Index | Kind::Link | Kind::Devices | Kind::Synced | Kind::Organisation => header.to_vec(),
         }
     }
 }
@@ -94,6 +108,7 @@ mod tests {
     use super::*;
     use crate::format;
     use crate::meeting::testing::id;
+    use crate::search::{Index, indexes};
     use crate::secret::testing::key;
     use crate::testing::each_damaged;
 
@@ -111,6 +126,18 @@ mod tests {
     const LINK_V1: &[u8] = include_bytes!("../../tests/fixtures/link-v1.json");
     const DEVICES: &[u8] = include_bytes!("../../tests/fixtures/devices-sealed-v1");
     const DEVICES_V1: &[u8] = include_bytes!("../../tests/fixtures/devices-v1.json");
+    // synced-v1.json, sealed once by key(1): what the synchronisations left on a device, opened by any later app, or
+    // the conflicts the user has not read yet would be lost.
+    const SYNCED: &[u8] = include_bytes!("../../tests/fixtures/synced-sealed-v1");
+    const SYNCED_V1: &[u8] = include_bytes!("../../tests/fixtures/synced-v1.json");
+    // organisation-v1.json, sealed once by key(1): how the user filed the meetings, opened by any later app, or every
+    // folder and every pin would be lost.
+    const ORGANISATION: &[u8] = include_bytes!("../../tests/fixtures/organisation-sealed-v1");
+    const ORGANISATION_V1: &[u8] = include_bytes!("../../tests/fixtures/organisation-v1.json");
+    // The search file of src/search/index.rs's witness, sealed once by key(1) under the name recorded-1 and the tag
+    // below: opened by any later app, or every meeting would be indexed again, through a gateway in debug.
+    const SEARCH: &[u8] = include_bytes!("../../tests/fixtures/search-sealed-v1.search");
+    const TAG: &str = "c6c714e2caf6db9d";
     const CLEAR: &[u8] = b"{\"made up\":\"for the tests\"}";
 
     fn meeting(named: &MeetingId) -> Kind<'_> {
@@ -137,7 +164,15 @@ mod tests {
     #[test]
     fn what_is_sealed_opens_with_its_key_as_its_kind_and_under_its_name() {
         let recorded = id("recorded-1");
-        for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded), Kind::Link, Kind::Devices] {
+        let kinds = [
+            meeting(&recorded),
+            Kind::Index,
+            Kind::Deleted(&recorded),
+            Kind::Link,
+            Kind::Devices,
+            Kind::Search(&recorded, TAG),
+        ];
+        for kind in kinds {
             let sealed = seal(&key(1), kind, CLEAR).unwrap();
             assert_eq!(open(&key(1), kind, &sealed).unwrap(), CLEAR);
             assert!(!sealed.windows(CLEAR.len()).any(|window| window == CLEAR));
@@ -189,10 +224,12 @@ mod tests {
     fn damaged_bytes_are_refused_never_a_panic() {
         let recorded = id("recorded-1");
         let index = seal(&key(1), Kind::Index, VERSION_2).unwrap();
-        each_damaged(&[WITNESS, &index, TRACE], 3_000, |file| {
-            for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded)] {
+        let search = indexes::witness().encode().unwrap();
+        each_damaged(&[WITNESS, &index, TRACE, SEARCH], 3_000, |file| {
+            for kind in [meeting(&recorded), Kind::Index, Kind::Deleted(&recorded), Kind::Search(&recorded, TAG)] {
                 if let Ok(opened) = open(&key(1), kind, file) {
-                    assert!([VERSION_2, TRACE_V1].contains(&opened.as_slice()), "only the very bytes sealed open");
+                    let sealed = [VERSION_2, TRACE_V1, &search];
+                    assert!(sealed.contains(&opened.as_slice()), "only the very bytes sealed open");
                 }
             }
         });
@@ -209,6 +246,41 @@ mod tests {
         assert_eq!(open(&key(1), Kind::Link, DEVICES), Err(SecretError::Forged));
         assert_eq!(open(&key(1), meeting(&recorded), LINK), Err(SecretError::Forged));
         assert_eq!(open(&key(2), Kind::Link, LINK), Err(SecretError::Forged));
+    }
+
+    #[test]
+    fn the_witness_of_what_the_syncs_left_opens_as_it_was_sealed() {
+        assert_eq!(open(&key(1), Kind::Synced, SYNCED).unwrap(), SYNCED_V1);
+        assert_eq!(&SYNCED[..MARK_BYTES], b"NTTSYNC1");
+        // What seals the devices opens it not, nor it the devices, whatever the key.
+        assert_eq!(open(&key(1), Kind::Devices, SYNCED), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Synced, DEVICES), Err(SecretError::Forged));
+        assert_eq!(open(&key(2), Kind::Synced, SYNCED), Err(SecretError::Forged));
+    }
+
+    #[test]
+    fn the_witness_of_the_organisation_opens_as_it_was_sealed() {
+        assert_eq!(open(&key(1), Kind::Organisation, ORGANISATION).unwrap(), ORGANISATION_V1);
+        assert_eq!(&ORGANISATION[..MARK_BYTES], b"NTTORGA1");
+        assert_eq!(open(&key(1), Kind::Devices, ORGANISATION), Err(SecretError::Forged));
+        assert_eq!(open(&key(1), Kind::Organisation, DEVICES), Err(SecretError::Forged));
+        assert_eq!(open(&key(2), Kind::Organisation, ORGANISATION), Err(SecretError::Forged));
+    }
+
+    #[test]
+    fn the_witness_of_a_search_opens_as_it_was_sealed() {
+        let recorded = id("recorded-1");
+        let opened = open(&key(1), Kind::Search(&recorded, TAG), SEARCH).unwrap();
+        assert_eq!(opened, indexes::witness().encode().unwrap());
+        assert!(Index::decode(&opened).is_some());
+        assert_eq!(&SEARCH[..MARK_BYTES], b"NTTSRCH1");
+        // Under another tag it would pass for the index of another text, under another name for another meeting's.
+        for kind in
+            [Kind::Search(&recorded, "c6c714e2caf6db9e"), Kind::Search(&id("recorded-2"), TAG), meeting(&recorded)]
+        {
+            assert_eq!(open(&key(1), kind, SEARCH), Err(SecretError::Forged));
+        }
+        assert_eq!(open(&key(2), Kind::Search(&recorded, TAG), SEARCH), Err(SecretError::Forged));
     }
 
     #[test]

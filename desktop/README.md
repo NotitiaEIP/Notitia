@@ -13,6 +13,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Fonction | État |
 | --- | --- |
 | Enregistrer (micro par défaut ou choisi), pause, reprise, arrêt | Fait. Le micro n'est ouvert que pendant l'enregistrement, jamais en pause |
+| **Petite fenêtre** au-dessus de la visio pendant un enregistrement : durée, niveau, pause, arrêt | Fait, voir « La petite fenêtre d'un enregistrement » ([ADR 0022](../docs/adr/0022-petite-fenetre-d-enregistrement.md)) |
 | Rappel RGPD avant chaque enregistrement (désactivable, comme sur le Mac) | Fait |
 | Audio compressé (Opus) et chiffré par le cœur | Fait |
 | Réécouter l'audio, depuis le début ou depuis une phrase de la transcription | Fait |
@@ -24,7 +25,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Vue « Actions » de toutes les réunions | Fait |
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, micro, rappel RGPD, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
-| **QR code** pour lier un ordinateur à un téléphone | Écran et code d'**aperçu** seulement : le protocole n'est pas écrit, voir « Lier un appareil » |
+| **Relier un téléphone** par QR code, et « Mes appareils » avec l'heure de la dernière synchro et « Retirer » | Fait ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) : l'appairage fait la première synchro, puis l'ordinateur reste joignable sur le Wi-Fi et s'y annonce (DNS-SD) tant qu'un appareil est relié. Le téléphone qui le retrouve et se synchronise seul vient avec T-154. Voir « Relier un téléphone » |
 | **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Le modèle de transcription »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
 | **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
@@ -51,7 +52,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
   l'appelle **sans pont** : `Session`, `Request`, `Event` et `Listener`, exactement ce que `core/src/lib.rs` ouvre aux apps.
 - **`host/`** (`notitia-desktop-host`) est tout ce qui n'est pas une fenêtre : il ouvre la `Session`, tient la clé,
   écoute le micro et ce que joue l'ordinateur, et relaie les événements. Il se teste partout, sans GTK ni WebView : `cargo test -p notitia-desktop-host`.
-- **`src-tauri/`** n'est que la fenêtre : dix commandes qui appellent `host/`, et l'événement `core`.
+- **`src-tauri/`** n'est que les fenêtres : douze commandes qui appellent `host/`, l'événement `core`, et la petite
+  fenêtre d'un enregistrement qu'il montre ou cache (`floating`).
 - **`src/`** est l'interface. Elle **ne garde aucune copie qu'elle modifierait elle-même** : une demande part, un
   événement revient, et l'écran se redessine (`src/state.ts`, `reduce`). C'est la règle 1 de l'ADR 0004.
 
@@ -60,15 +62,17 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Pour… | Voir |
 | --- | --- |
 | Ouvrir le cœur, relayer ses événements, les demandes | `host/src/desktop.rs` |
+| Le lien avec un téléphone : la porte où l'ordinateur écoute, son port, la boucle d'une connexion | `host/src/link.rs` ; l'adresse et l'annonce DNS-SD dans `host/src/link/network.rs`. Seuls fichiers de l'app qui ouvrent un socket |
 | Le modèle de transcription offert au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
 | Ce que joue l'ordinateur (la voix des autres dans une visio), lu sur le moniteur de la sortie | `host/src/computer.rs` ([ADR 0021](../docs/adr/0021-son-de-l-ordinateur.md)) |
 | Les commandes Tauri | `src-tauri/src/lib.rs` |
-| Les droits de la fenêtre, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json`, `src-tauri/tauri.conf.json` |
+| La petite fenêtre d'un enregistrement | `host/src/floating.rs` (quand elle se montre), `src-tauri/src/lib.rs` (`float`, sa place), `floating.html` et `src/floating.ts` (ce qu'elle montre), `floatingFace` dans `src/state.ts` |
+| Les droits des fenêtres, la politique de contenu (CSP), le bundle | `src-tauri/capabilities/default.json` et `floating.json` (les commandes de chaque fenêtre), `src-tauri/build.rs` (la liste des commandes), `src-tauri/tauri.conf.json` |
 | Les types du JSON du cœur | `src/wire.ts` (lus contre `core/tests/fixtures/bridge/` par `src/wire.test.ts`) |
 | L'état et la façon d'appliquer un événement | `src/state.ts` |
-| Le classement : dossiers, tags, épingles, corbeille, retouches | `host/src/organisation.rs` (le fichier et ses règles), `src/organisation.ts` (ce que voit la fenêtre) |
+| Le classement : dossiers, tags, épingles, corbeille, retouches | `core/src/library/organisation.rs` (le document et ses règles), `host/src/import.rs` (l'ancien fichier repris), `src/organisation.ts` (ce que voit la fenêtre) |
 | Le chiffrement de ce fichier | `host/src/seal.rs`, mêmes algorithmes que `core/src/secret.rs` |
 | Les écrans | `src/views/` (barre latérale, liste, détail, actions, barre d'enregistrement, rappel RGPD, réglages, ouverture rapide, lien d'appareil) |
 | Les choix de l'utilisateur (langue, apparence, accent, tri) | `src/prefs.ts` |
@@ -81,19 +85,33 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | Commande | Fait |
 | --- | --- |
 | `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur le modèle de transcription. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
-| `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`. Les demandes de l'enregistreur sont **refusées** ici |
+| `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`, `forgetDevice` (retirer un appareil relié) ou `dismissConflicts` (les conflits d'une réunion lus). Les demandes de l'enregistreur sont **refusées** ici |
 | `core_meeting(id)` | Une réunion entière, avec ses lignes de transcription |
-| `org_apply(change)` | Une modification du classement : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `deleteForever`, `emptyTrash`, `createFolder`, `renameFolder`, `deleteFolder`, `summary`, `decisions`, `line`. Les types sont dans `src/wire.ts` |
-| `org_maintain` | Supprime ce qui est à la corbeille depuis 30 jours, et demande au cœur d'effacer l'audio arrivé au bout de sa durée (`tidy`). Appelé au lancement, puis toutes les heures |
+| `org_apply(change)` | Une modification du classement, rendue au cœur (`organise`) : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `purge`, `createFolder`, `renameFolder`, `deleteFolder`. Un texte retapé passe par `core_apply` (`retypeSummary`, `retypeDecisions`, `retypeLine`). Les types sont dans `src/wire.ts` |
+| `org_maintain` | Demande au cœur son ménage (`tidy`) : ce que cet ordinateur a mis à la corbeille il y a 30 jours, et l'audio arrivé au bout de sa durée. Appelé au lancement, puis toutes les heures |
 | `core_sound(id, fromMs, lengthMs)` | Le son, en octets (16 bits, 16 kHz, une piste), une minute au plus par appel |
 | `recording_start(offsetMinutes, device)` | Démarre : le fuseau est donné par l'app, le cœur ne le demande jamais au système |
 | `recording_command(command)` | `pause`, `resume`, `stop` ou `dismiss` |
 | `microphones` | Les noms des micros que le système montre |
 | `model_retry` | Offre de nouveau le modèle au cœur : une fois le fichier posé, ou de la mémoire libérée. Le cœur répond par `engines` |
+| `link_invite(fallback)` | Le texte du QR qu'un téléphone scanne, qui donne l'adresse de la porte, ouverte tant que le QR vit (5 minutes au plus). `fallback` nomme l'ordinateur si le système ne lui donne pas de nom. Refusé avec `offline` (aucun réseau local) ou `locked` (pas de clé, ou un fichier du lien d'une app plus récente) |
+| `link_stop` | Le panneau du QR est fermé : la porte ne reste que pour les appareils reliés. Une connexion en cours continue |
+| `file_send(meeting, name, title)` | Envoie une réunion par fichier (règle 40 de l'ADR 0020) : ouvre le dialogue d'enregistrement du système, écrit le fichier chiffré, et répond avec sa fin et le code qui l'ouvre (`{"end":…,"code":"K7Q2M-XR9PD"}`), ou rien si le dialogue est fermé. Un fichier qui ne finit pas écrit est effacé. Refusé avec `unwritable` si le dossier choisi ne prend pas le fichier |
+| `file_pick(title)` | Ouvre le dialogue du système pour choisir une réunion reçue, que l'app garde jusqu'à ce qu'un code l'ouvre |
+| `file_waiting` | Dit si un fichier attend son code : celui avec lequel le système a lancé l'app |
+| `file_open(code)` | Lit le fichier qui attend, avec le code tapé, et répond avec sa fin (`core/tests/fixtures/bridge/file.json`). Après un mauvais code, le fichier attend toujours |
+| `file_forget` | La fenêtre lâche le fichier qui attend : ouvert, ou abandonné |
+| `floating_drag` | Déplace la petite fenêtre d'un enregistrement, qui n'a pas de cadre, tant que le bouton de la souris est enfoncé |
+| `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
-`engines`, `settings`) et ceux de l'app : `organisation`, tout le classement après chaque changement, et
-`computerSound` (`heard`), qui dit si le son de l'ordinateur est enregistré à côté du micro. Un type que la
+`engines`, `settings`, `devices`, `conflicts`, `organisation`, tout le classement après chaque changement) et ceux de l'app :
+`connection`, la fin de chaque connexion d'un téléphone (`{"type":"connection","end":…}`, la fin telle que
+`core/tests/fixtures/bridge/connection.json` la donne), et `computerSound` (`heard`), qui dit si le son de l'ordinateur
+est enregistré à côté du micro. L'événement `file`, sans contenu, dit qu'un fichier attend son
+code : glissé sur la fenêtre, ou ouvert avec Notitia par le système (l'extension `.notitia` lui est associée à
+l'installation). La fenêtre ne donne jamais un chemin : c'est l'app qui ouvre les dialogues et garde le fichier, et la
+fenêtre n'a aucun droit du plugin des dialogues. Un type que la
 fenêtre ne connaît pas encore est ignoré : un cœur plus récent ne la casse pas. Les erreurs sont des codes (`invalid`, `not_found`, `locked`, `absent`…), **jamais un texte de réunion**.
 
 Ajouter une demande : une variante dans `Change` ou `Command` du cœur, un exemple dans `core/tests/fixtures/bridge/`,
@@ -244,22 +262,19 @@ plantage.
 
 ## L'organisation : dossiers, tags, épingles, corbeille, retouches
 
-Le cœur ne connaît ni dossier, ni tag, ni corbeille, ni retouche : il lit et écrit des réunions, et sa seule suppression
-est définitive. Plutôt que de changer le format `.notitia` (que le téléphone et le Mac lisent aussi, ADR 0003), l'app
-tient **son propre fichier**, `organisation.seal`, à côté du dossier `meetings/` :
+Le cœur tient le classement et le synchronise avec les appareils reliés ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md), règle 39) :
 
-- **Il est chiffré** avec la clé de l'app (XChaCha20-Poly1305, une clé dérivée par HKDF pour ce seul fichier, comme le
-  cœur scelle les siens). Un nom de dossier, un tag ou un résumé retapé est du contenu de réunion : rien n'est en clair sur le disque.
-- **Il est écrit avant d'être gardé** (fichier temporaire synchronisé, puis renommé) : un disque qui refuse laisse le classement comme il était.
-- **Il n'est jamais écrasé** s'il ne s'ouvre pas avec la clé présente, et sans clé il est vide et ses changements sont refusés, comme l'enregistrement.
-- **Retoucher ne remplace rien dans le cœur.** Le texte retapé est posé *par-dessus* le texte du cœur à l'affichage et se
-  rétablit d'un clic. Si le cœur réécrit le compte rendu, la retouche reste, signalée « Modifié à la main ».
-- **La corbeille garde la réunion et son audio 30 jours** (règle 5), puis `org_maintain` demande au cœur de la
-  supprimer pour de bon. « Supprimer définitivement » ne s'applique qu'à ce qui est à la corbeille, et c'est le cœur qui
-  efface. Quand le cœur dit qu'une réunion a disparu, l'app l'oublie aussi.
-- Cela devrait un jour **rentrer dans le cœur** (la logique métier nouvelle y va, `AGENTS.md`) : ce serait alors une
-  fiche et un changement du contrat avec le téléphone et le Mac. D'ici là, `organisation.rs` est isolé et testé pour
-  s'y déplacer tel quel, et le classement ne suit pas la réunion d'un appareil à l'autre.
+- **Le rangement est un document à part** (`core/src/library/organisation.rs`) : dossiers, épingles, tags, corbeille.
+  Scellé comme les réunions, il n'est jamais envoyé avec une réunion partagée par fichier. Sans clé, il est vide et
+  ses changements sont refusés (`locked`), comme l'enregistrement.
+- **Retoucher ne remplace rien.** Le texte retapé vit dans la réunion, dans son champ `edited`, posé *par-dessus* le
+  texte du cœur à l'affichage, et se rétablit d'un clic. Si le cœur réécrit le compte rendu, la retouche reste, signalée
+  « Modifié à la main ».
+- **La corbeille garde la réunion et son audio 30 jours** (règle 5), puis `org_maintain` demande au cœur de faire le
+  ménage (`tidy`) : seul l'appareil qui l'a jetée la supprime alors, partout. « Supprimer définitivement » et « Vider la
+  corbeille » (`purge`) ne touchent que ce qui est à la corbeille.
+- **L'ancien fichier** `organisation.seal`, où l'app rangeait avant T-125, est repris une fois au lancement
+  (`host/src/import.rs`) puis renommé `organisation.seal.v1`, jamais supprimé.
 
 ### La langue
 
@@ -268,28 +283,87 @@ L'app a pourtant un sélecteur de langue, à la demande de l'équipe : **le fran
 est à choisir dans Réglages › Général, et les textes anglais n'ont pas été relus par un humain. Ni le téléphone ni le Mac
 n'ont ce choix. Pour retirer l'anglais : supprimer `src/locales/en.ts` et le sélecteur de `src/views/settings.ts`.
 
-## Lier un appareil (QR code)
+## Relier un téléphone
 
-Réglages › Appareils a le bouton « Générer un QR code ». Le lien entre appareils (marche 2 de
-[Le lien entre appareils](../docs/architecture/lien.md)) n'est **pas écrit** : son protocole aura sa propre fiche
-avant d'être codé. Le code est donc un **aperçu** : il contient `notitia://link?v=0&preview=` et vingt caractères tirés
-au hasard, **aucune donnée, aucune clé, aucun nom**, et ne relie rien. L'écran le dit en toutes lettres. Quand le
-protocole existera, c'est `src/views/linkDevice.ts` qu'on branchera (le dessin du QR, `qrSvg`, est déjà bon : il se lit avec un lecteur de QR).
+Réglages › Appareils montre « Mes appareils », avec « Retirer » pour chacun, et « Afficher le QR code ». Le protocole
+est celui du cœur ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) ; l'app ne fait que porter ses octets
+(`host/src/link.rs`) :
+
+- **Une seule porte** (règle 36 de l'ADR) : l'ordinateur écoute tant que l'app est ouverte et qu'un appareil est relié,
+  ou qu'un QR est affiché. Sans appareil relié ni QR, rien n'écoute. Un fil, le gardien, l'ouvre et la ferme ; il dort
+  sans aucun réveil quand personne n'en veut.
+- **Sur une seule adresse**, celle de la route par défaut : pas celle d'un conteneur ou d'une machine virtuelle. Changer
+  de Wi-Fi la déplace en 2 s au plus, avec le même port.
+- **Le même port d'un lancement à l'autre**, gardé dans `link-port` à côté des réunions : la dernière adresse que le
+  téléphone retient reste bonne. Pris par un autre programme, il en vient un neuf.
+- **L'annonce DNS-SD** `_notitia._tcp` : un nom tiré au hasard à chaque ouverture de la porte, son adresse et son port,
+  rien d'autre (ni nom d'utilisateur, ni nom d'ordinateur, ni TXT). Elle est retirée quand la porte se ferme. Pour la
+  voir sous Linux : `avahi-browse -rt _notitia._tcp`.
+- **Le QR** porte la clé publique de l'ordinateur, un secret à usage unique et l'adresse de la porte
+  (`NOTITIA1:<clé>:<secret>:<ip>:<port>`). Il vit 5 minutes, et un nouveau remplace l'ancien, sur la même porte. Le
+  panneau ne lit que les fins d'un appairage (`"pairing": true`) : une synchro d'un appareil déjà relié ne le change pas.
+- **Chaque connexion vit sur son fil** (quatre au plus), suit la boucle de la règle 35 et se ferme après 30 s sans un
+  octet. Sa fin part à la fenêtre (`connection`). Une porte qui se ferme (le dernier appareil retiré) ne coupe jamais une
+  connexion en cours. Un inconnu sur le réseau, ou un téléphone qui scanne un vieux code, finit `broken` ou `cut` avant
+  l'ouverture : le QR reste affiché.
+- **Fermer ou recharger l'app coupe les connexions**, retire l'annonce et attend que tout lâche le cœur : sinon le cœur
+  rouvert serait `busy`.
+- **La première écoute** fait demander au pare-feu de Windows s'il laisse passer Notitia sur les réseaux privés : il faut
+  accepter. Sous Linux, un pare-feu `ufw` actif bloque l'écoute : il faut ouvrir le port écrit dans `link-port` en TCP,
+  et 5353 en UDP pour l'annonce. US-103 dira quand le réseau bloque les échanges.
+
+Pour l'essayer sans téléphone, la démo (`npm run dev`, dans un navigateur) relie un « Pixel de démo » six secondes après
+l'affichage du QR.
+
+## La petite fenêtre d'un enregistrement
+
+Pendant une visio, Notitia est derrière Teams. Dès que la fenêtre principale n'est plus au premier plan et qu'un
+enregistrement tourne, une petite fenêtre apparaît au-dessus de toutes les autres, en bas à droite de l'écran. Elle
+montre le point rouge, la durée et le niveau du son, puis un bouton Pause (ou Reprendre) et un bouton Arrêter. Elle
+disparaît quand on revient dans Notitia, quand l'enregistrement s'arrête ou quand il échoue. Le choix est expliqué dans
+l'[ADR 0022](../docs/adr/0022-petite-fenetre-d-enregistrement.md).
+
+- Elle se **déplace** en la faisant glisser par tout ce qui n'est pas un bouton, et revient où on l'a laissée au
+  prochain enregistrement, jusqu'à la fermeture de l'app.
+- Un clic sur la **durée** ramène Notitia.
+- Elle **ne prend jamais le focus** : un clic sur Pause laisse le clavier à la visio.
+- Elle ne montre **aucun texte de la réunion** et n'ouvre pas le cœur. Elle écoute l'événement `core` et envoie
+  `pause`, `resume` ou `stop` par `recording_command`, comme la barre de la fenêtre principale.
+- **Linux** : sous Wayland, GNOME ne laisse aucune app rester au-dessus des autres. L'app passe donc par XWayland
+  (`GDK_BACKEND=x11`), sauf si `GDK_BACKEND` est déjà réglé. `GDK_BACKEND=wayland npm run tauri dev` revient à
+  Wayland, mais la petite fenêtre ne reste alors plus au-dessus.
+
+### L'essayer
+
+1. `npm run tauri dev`, depuis le Terminal du système (pas celui de VS Code en snap, voir « Pièges »).
+2. Cliquer sur « Enregistrer » : tant que Notitia est au premier plan, seule sa barre du bas se voit.
+3. Passer sur une autre fenêtre (`Alt+Tab`, ou un clic sur le navigateur) : la petite fenêtre apparaît en bas à
+   droite, la durée avance et le niveau bouge quand on parle.
+4. Cliquer sur Pause : la durée s'arrête et le bouton devient Reprendre. Revenir dans Notitia : sa barre dit « En
+   pause » elle aussi, et la petite fenêtre a disparu.
+5. Repasser sur l'autre fenêtre, déplacer la petite fenêtre, la cacher en revenant dans Notitia puis la faire
+   revenir : elle est restée où on l'a posée.
+6. Cliquer sur la durée : Notitia revient au premier plan.
+7. Cliquer sur Arrêter dans la petite fenêtre : elle disparaît, et la réunion est dans la liste.
+8. Fermer Notitia pendant un enregistrement : l'app se ferme entière, aucune petite fenêtre ne reste.
 
 ## Confidentialité
 
 Ce que l'app tient par construction, en plus des règles du cœur :
 
-- **Aucune connexion.** La fenêtre n'a aucune permission de fichier ni de commande système
-  (`capabilities/default.json`). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
+- **Aucune connexion hors du lien.** Les fenêtres n'ont aucune permission de fichier ni de commande système, et
+  chacune n'appelle que les commandes de l'app que sa capacité nomme (`capabilities/default.json` ; `floating.json` pour
+  la petite fenêtre d'un enregistrement, qui ne peut que suivre l'enregistrement, le mettre en pause ou l'arrêter). Le seul plugin, `single-instance`, ne lui ouvre rien : il ramène la fenêtre déjà
   ouverte quand on relance Notitia. Sa politique de contenu (`tauri.conf.json`) n'autorise que l'interface elle-même et le
   canal interne de Tauri : pas de police, de script ni d'image venus d'Internet. Pas de télémétrie, pas de rapport
-  d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener` et
-  `UdpSocket`, et `deny.toml` refuse les clients HTTP et TLS (`reqwest`, `hyper`, `rustls`, `openssl`…) et les SDK de
+  d'erreur. Deux garde-fous le tiennent à la place d'un relecteur : `clippy.toml` refuse `TcpStream`, `TcpListener`,
+  `UdpSocket` et le répondeur DNS-SD (`mdns_sd::ServiceDaemon`) partout sauf dans `host/src/link.rs` et `host/src/link/`,
+  le lien vers les appareils de l'utilisateur, sur le réseau local, chiffré de bout en bout par le cœur, et son annonce,
+  qui ne nomme personne ; et `deny.toml` refuse les clients HTTP et TLS (`reqwest`, `hyper`, `rustls`, `openssl`…) et les SDK de
   mesure (`sentry`…) : `cargo deny check bans licenses sources` échoue si l'un d'eux entre dans l'arbre.
 - **Données en local, hors du profil itinérant.** Les réunions vivent dans le dossier de données *locales* de
   l'utilisateur : `~/.local/share/com.notitia.desktop/meetings` sous Linux, `%LOCALAPPDATA%\com.notitia.desktop\meetings`
-  sous Windows, `organisation.seal` à côté de ce dossier (jamais `%APPDATA%`, que certaines organisations synchronisent). Aucune sauvegarde cloud (règle 3).
+  sous Windows (jamais `%APPDATA%`, que certaines organisations synchronisent). Aucune sauvegarde cloud (règle 3).
 - **La clé n'est pas à côté des réunions.** 32 octets tirés au hasard à la première ouverture, gardés par le trousseau
   du système sous `com.notitia.desktop` ([ADR 0007](../docs/adr/0007-cle-de-l-app.md)), relus avant d'être utilisés.
   Sous Windows, l'identifiant est rangé **sur cette machine seulement** (persistance `Local`) : il ne suit pas un profil
@@ -313,7 +387,7 @@ L'identité est celle de l'app Mac (`macos/docs/DESIGN.md`) : **sobre et discrè
 - Clair et sombre suivent le système.
 - La police du système (Segoe UI Variable sous Windows, la police de l'interface sous Linux), 15 px pour lire, titre de réunion à 30 px.
 - Les espacements 2, 4, 8, 12, 16, 24, 40 et les rayons 6, 10, 14 du Mac (`style.css`, en variables). Largeur de lecture : 760.
-- Trois colonnes comme la fenêtre du Mac : barre latérale, liste, détail. La barre d'enregistrement flotte au bas de la fenêtre, toujours visible.
+- Trois colonnes comme la fenêtre du Mac : barre latérale, liste, détail. La barre d'enregistrement flotte au bas de la fenêtre, toujours visible. Quand la fenêtre est derrière une autre, la petite fenêtre d'un enregistrement prend le relais, avec les mêmes couleurs et les mêmes icônes.
 - Pas d'emoji, des icônes au trait dessinées pour l'app (`src/icons.ts`), pas de bibliothèque d'icônes.
 - Accessible au clavier : tout se fait au clavier, le focus se voit, les rôles ARIA sont posés, les animations
   s'arrêtent si le système le demande. Raccourcis : `Ctrl+Maj+R` enregistre ou arrête, `Ctrl+F` cherche, `Ctrl+K` ouvre une réunion, `Ctrl+,` ouvre les réglages, `↑` `↓` changent de réunion.
@@ -334,7 +408,14 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 5. Enregistrer cinq minutes, arrêter, relancer l'app, réécouter : le son doit être clair et complet.
 6. Débrancher le micro en pleine réunion : l'enregistrement passe à « interrompu » et se reprend.
 7. Ranger une réunion dans un dossier, lui mettre un tag, la mettre à la corbeille, relancer l'app : tout est resté. « Supprimer définitivement » l'efface avec son audio.
-8. Enregistrer une vraie visio, sur Ubuntu LTS et sur Fedora : voir « L'essayer » dans « Enregistrer une visio ».
+8. Relier un téléphone : le QR s'affiche, le téléphone le scanne sur le même Wi-Fi, les deux se voient dans « Mes
+   appareils », avec l'heure de la synchro, une réunion passe, « Retirer » marche. Sous Windows, le pare-feu demande une
+   fois. Avec un appareil relié, `avahi-browse -rt _notitia._tcp` (Linux) montre l'annonce : un nom de 16 chiffres
+   hexadécimaux, une seule IPv4, aucun TXT ; relancer l'app garde le port et change le nom ; retirer l'appareil la retire.
+9. Chaque action de la fenêtre principale (ouvrir, lire, enregistrer, réglages, modèles) et de la petite fenêtre (pause,
+   arrêt, retour) marche : une commande oubliée dans une capacité n'est refusée qu'à l'appel.
+10. La petite fenêtre d'un enregistrement, pendant un vrai appel Teams : elle reste au-dessus, se déplace, ne prend pas le focus (voir « L'essayer », plus haut). Sous Windows 11 comme sous Ubuntu en Wayland.
+11. Enregistrer une vraie visio, sur Ubuntu LTS et sur Fedora : voir « L'essayer » dans « Enregistrer une visio ».
 
 ## Pièges
 
@@ -360,4 +441,9 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
   `XDG_DATA_DIRS`) à tout ce qu'il lance. Toute app GTK 3 y plante. La lancer depuis le Terminal du système.
 - **`npm run tauri dev` ramène l'app installée** au lieu de s'ouvrir : les deux ont le même identifiant et le même
   dossier. Fermer l'app installée avant de développer.
+- **La petite fenêtre d'un enregistrement passe derrière la visio** (Linux) : l'app tourne en Wayland natif, où rien
+  ne peut rester au-dessus. Vérifier que `GDK_BACKEND` n'est pas réglé à `wayland` dans le terminal, et que XWayland
+  est là (`echo $DISPLAY` ne doit pas être vide).
+- **Texte un peu flou sous Linux**, avec une mise à l'échelle de 125 % ou 150 % : c'est XWayland. GNOME peut l'éviter
+  avec `gsettings set org.gnome.mutter experimental-features "['scale-monitor-framebuffer', 'xwayland-native-scaling']"`.
 - **Recharger la fenêtre en dev** rouvre le cœur, une fois l'ancien fermé : un enregistrement en cours est alors repris comme après un arrêt brutal, rien n'est perdu mais il faut le reprendre.

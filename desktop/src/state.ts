@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, CoreEvent, EngineName, Engines, Info, KeepAudio, Meeting, Organisation, Recorder, Refusal } from "./wire";
+import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -30,6 +30,23 @@ export interface State {
   // How long the audio stays, as the core says once the meetings are listed.
   keepAudio?: KeepAudio;
   organisation: Organisation;
+  // Who is who, as the core says before the meetings and at each change of a name.
+  people: People;
+  // The devices linked to this computer, as the core says once the meetings are listed and at each change.
+  devices: LinkedDevice[];
+  // The conflicts of meetings the user has not read, as the core says once the meetings are listed and at each change.
+  conflicts?: Extract<CoreEvent, { type: "conflicts" }>;
+  // The meetings that came from elsewhere and that the user has not opened here, as the core says once the meetings
+  // are listed and at each change.
+  unopened: string[];
+  // The meetings arrived since the window opened whose row has not shown yet, with where each came from: their row
+  // glows once, when it first shows. Never told by the core.
+  fresh: Record<string, Arrival>;
+  // The rows glowing, since when (performance.now()), with the line that says where they came from.
+  glowing: Record<string, { arrived: Arrival; since: number }>;
+  // The end of the last connection to this computer, and how many have ended: the panel of a QR reads only those that
+  // ended after it showed it.
+  connection?: { end: ConnectionEnd; count: number };
   prefs: Prefs;
   nav: Nav;
   search: string;
@@ -44,13 +61,24 @@ export const initial: State = {
   demo: false,
   meetings: [],
   unsaved: [],
+  unopened: [],
+  fresh: {},
+  glowing: {},
   recorder: { state: "idle" },
   engines: { speech: [], text: [], embedding: [], refused: [] },
   organisation: empty,
+  people: { colours: {}, meetings: {} },
+  devices: [],
   prefs: defaults,
   nav: { kind: "all" },
   search: "",
 };
+
+export function without<T>(record: Record<string, T>, ids: Iterable<string>): Record<string, T> {
+  const left = { ...record };
+  for (const id of ids) delete left[id];
+  return left;
+}
 
 // What the core says, applied to what the window shows. The window keeps no copy that it changes itself
 // (docs/adr/0004-pont-json.md): a request goes out, an event comes back.
@@ -61,7 +89,9 @@ export function reduce(state: State, event: CoreEvent): State {
     case "changed": {
       const others = state.meetings.filter((meeting) => meeting.id !== event.meeting.id);
       const at = Math.min(Math.max(event.at, 0), others.length);
-      return { ...state, meetings: [...others.slice(0, at), event.meeting, ...others.slice(at)] };
+      const meetings = [...others.slice(0, at), event.meeting, ...others.slice(at)];
+      if (!event.arrived) return { ...state, meetings };
+      return { ...state, meetings, fresh: { ...state.fresh, [event.meeting.id]: event.arrived } };
     }
     case "removed": {
       const gone = new Set(event.meetings);
@@ -70,6 +100,8 @@ export function reduce(state: State, event: CoreEvent): State {
         ...state,
         meetings: state.meetings.filter((meeting) => !gone.has(meeting.id)),
         unsaved: state.unsaved.filter((id) => !gone.has(id)),
+        fresh: without(state.fresh, gone),
+        glowing: without(state.glowing, gone),
         selectedId: selectedGone ? undefined : state.selectedId,
         detail: selectedGone ? undefined : state.detail,
       };
@@ -91,8 +123,20 @@ export function reduce(state: State, event: CoreEvent): State {
       const gone = nav.kind === "folder" && !organisation.folders.some((folder) => folder.id === nav.id);
       return { ...state, organisation, nav: gone ? { kind: "all" } : nav };
     }
+    case "people": {
+      const { type: _type, ...people } = event;
+      return { ...state, people };
+    }
     case "settings":
       return { ...state, keepAudio: event.keepAudio };
+    case "devices":
+      return { ...state, devices: event.devices };
+    case "conflicts":
+      return { ...state, conflicts: event };
+    case "unopened":
+      return { ...state, unopened: event.meetings };
+    case "connection":
+      return { ...state, connection: { end: event.end, count: (state.connection?.count ?? 0) + 1 } };
     case "computerSound":
       return { ...state, computerSound: event.heard };
     // A kind a newer core tells and this window does not know yet: the window goes on as it was, it never loses
@@ -100,6 +144,13 @@ export function reduce(state: State, event: CoreEvent): State {
     default:
       return state;
   }
+}
+
+// The place of a name in the palette, in its meeting, whatever its spelling there; out of the meeting, that of its
+// person. None for a name the core has not told: it shows without a colour.
+export function placeOf(people: People, meeting: string, name: string): number | undefined {
+  const here = people.meetings[meeting]?.find((person) => person.name === name || person.otherSpellings?.includes(name));
+  return here?.colour ?? people.colours[name];
 }
 
 export function titleOf(meeting: Meeting): string {
@@ -115,7 +166,7 @@ export function plain(text: string): string {
 export function matches(meeting: Meeting, query: string, organisation: Organisation = empty): boolean {
   const words = plain(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const minutes = minutesShown(meeting, organisation);
+  const minutes = minutesShown(meeting);
   const haystack = plain(
     [
       titleOf(meeting),
@@ -169,7 +220,7 @@ export interface Listed {
 export function allActions(meetings: Meeting[], organisation: Organisation = empty): Listed[] {
   return meetings
     .filter((meeting) => !isTrashed(organisation, meeting.id))
-    .flatMap((meeting) => (minutesShown(meeting, organisation)?.actions ?? []).map((action) => ({ meeting, action })));
+    .flatMap((meeting) => (minutesShown(meeting)?.actions ?? []).map((action) => ({ meeting, action })));
 }
 
 // The ones still to do, the earliest due first, those with no due day last.
@@ -179,6 +230,36 @@ export function openActions(listed: Listed[]): Listed[] {
 }
 
 // What minutes still owed wait for: the transcript whole first, then an engine that writes them.
+// A meeting that would leave in a file with its transcript or its minutes still owed: only the device that recorded it
+// writes them (docs/adr/0020-lien-entre-appareils.md, rule 15), so the file carries what is written so far.
+export function unfinished(meeting: Meeting): boolean {
+  return meeting.transcribedMs !== undefined || meeting.minutes.type === "writing";
+}
+
+// What the window does with the end of a file it opened: show the meeting, say it was deleted here, ask the code
+// again, or tell why the file does not open.
+export type Opening =
+  | { kind: "opened"; meeting: string }
+  | { kind: "deleted" }
+  | { kind: "wrongCode" }
+  | { kind: "told"; why: "foreign" | "newer" | "damaged" | "failed" };
+
+export function opening(end: FileEnd): Opening {
+  switch (end.type) {
+    case "imported": {
+      const [meeting] = end.meetings;
+      if (meeting) return { kind: "opened", meeting };
+      return end.deleted.length > 0 ? { kind: "deleted" } : { kind: "told", why: "damaged" };
+    }
+    case "refused":
+      if (end.why === "code") return { kind: "wrongCode" };
+      if (end.why === "foreign" || end.why === "newer") return { kind: "told", why: end.why };
+      return { kind: "told", why: end.why === "broken" ? "damaged" : "failed" };
+    default:
+      return { kind: "told", why: "failed" };
+  }
+}
+
 export type Owed = "transcript" | "writer" | "writing";
 
 export function owedMinutes(meeting: Meeting, engines: Engines): Owed {
@@ -207,6 +288,64 @@ export function canRetry(status: SpeechStatus): boolean {
 // Whether the recorder holds a meeting: from the first sound to the stop.
 export function isRecording(recorder: Recorder): boolean {
   return recorder.state === "recording" || recorder.state === "paused" || recorder.state === "interrupted";
+}
+
+// What the small window of a recording shows, above a call. Nothing once the recording is over: it is hidden then.
+export interface FloatingFace {
+  mark: "live" | "paused" | "alert";
+  recordedMs: number;
+  // Only while sound comes in, from 0 to 1.
+  level?: number;
+  toggle: "pause" | "resume";
+}
+
+export function floatingFace(recorder: Recorder): FloatingFace | undefined {
+  switch (recorder.state) {
+    case "recording":
+      return { mark: "live", recordedMs: recorder.recordedMs, level: Math.min(1, Math.max(0, recorder.level)), toggle: "pause" };
+    case "paused":
+      return { mark: "paused", recordedMs: recorder.recordedMs, toggle: "resume" };
+    case "interrupted":
+      return { mark: "alert", recordedMs: recorder.recordedMs, toggle: "resume" };
+    default:
+      return undefined;
+  }
+}
+
+// The QR shown in the panel « Appareils »: its text, until when it lives, and how many connections had ended before it.
+export interface Invitation {
+  qr: string;
+  until: number;
+  endedBefore: number;
+}
+
+// What the panel of a QR shows. A stranger on the network, or a phone that scanned an old code, ends its connection as
+// broken or cut before opening: the QR still lives, and the phone tells its own user. Once the QR has given its answer
+// (`before`: linked, refused, cut or expired), it stays, whatever a stranger's connection says after.
+export type LinkStep =
+  | { kind: "idle" }
+  | { kind: "failed"; code: string }
+  | { kind: "showing"; qr: string; leftMs: number }
+  | { kind: "expired" }
+  | { kind: "linked"; name?: string }
+  | { kind: "refused"; why: Verdict }
+  | { kind: "cut" };
+
+export function linkStep(state: Pick<State, "connection" | "devices">, invitation: Invitation | undefined, now: number, failed?: string, before?: LinkStep): LinkStep {
+  if (failed) return { kind: "failed", code: failed };
+  if (!invitation) return { kind: "idle" };
+  if (before && before.kind !== "idle" && before.kind !== "showing" && before.kind !== "failed") return before;
+  const { connection } = state;
+  // Only the end of a pairing answers the QR: a device already linked synchronises whenever it likes.
+  if (connection && connection.count > invitation.endedBefore && connection.end.pairing) {
+    const { end } = connection;
+    if (end.type === "synced") return { kind: "linked", name: state.devices.find((device) => device.key === end.peer)?.name };
+    if (end.type === "cut" && end.opened) return { kind: "cut" };
+    if (end.type === "refused" && end.why === "expired") return { kind: "expired" };
+    if (end.type === "refused" && end.why !== "broken") return { kind: "refused", why: end.why };
+  }
+  const leftMs = invitation.until - now;
+  return leftMs > 0 ? { kind: "showing", qr: invitation.qr, leftMs } : { kind: "expired" };
 }
 
 type Listener = (state: State, previous: State) => void;

@@ -19,6 +19,9 @@ tauri = { version = "2.12.7", features = [] }
 # A Notitia launched again brings the window already open to the front, rather than a second core on the same folder.
 # Rust only: it gives the window nothing to call.
 tauri-plugin-single-instance = "2.5.5"
+# The dialogs where the user saves a meeting sent as a file and picks one received, opened by the app in Rust: the window
+# names no path, and gets no permission of the plugin (capabilities/default.json).
+tauri-plugin-dialog = "2.8.4"
 
 [target.'cfg(unix)'.dependencies]
 # A logout or a shutdown ends the app with a signal, caught to close it as its window does (lib.rs). Tauri runs on this

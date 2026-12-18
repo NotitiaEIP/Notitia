@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, dayKey, dayLabel, dueLabel, duration, isLate, size } from "./format";
+import { clock, dayKey, dayLabel, dueLabel, duration, isLate, size, syncedLabel } from "./format";
 
 describe("what the user reads", () => {
   it("writes a timer", () => {
@@ -28,6 +28,15 @@ describe("what the user reads", () => {
     expect(dayLabel(new Date(2026, 10, 25, 23, 0), now)).toBe("Hier");
     expect(dayLabel(new Date(2026, 10, 12, 9, 0), now)).toMatch(/12 novembre/);
     expect(dayLabel(new Date(2025, 10, 12, 9, 0), now)).toMatch(/2025/);
+  });
+
+  it("says when a linked device last synchronised, with the day once it is not today", () => {
+    const now = new Date(2026, 11, 13, 15, 0);
+    expect(syncedLabel(new Date(2026, 11, 13, 14, 32).toISOString(), now)).toBe("Synchronisé aujourd’hui à 14:32");
+    expect(syncedLabel(new Date(2026, 11, 12, 9, 5).toISOString(), now)).toBe("Synchronisé hier à 09:05");
+    expect(syncedLabel(new Date(2026, 11, 7, 14, 32).toISOString(), now)).toBe("Synchronisé le lundi 7 décembre à 14:32");
+    expect(syncedLabel(new Date(2025, 11, 7, 14, 32).toISOString(), now)).toBe("Synchronisé le 7 décembre 2025 à 14:32");
+    expect(syncedLabel(undefined, now)).toBe("Pas encore synchronisé");
   });
 
   it("keys a day by the calendar of the user, not UTC", () => {

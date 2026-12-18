@@ -11,18 +11,26 @@ import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.ActionSource
 import com.example.notitia.meeting.DueGroup
+import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.WrittenMinutes
 import com.example.notitia.meeting.meeting
-import com.example.notitia.ui.actions.personKey
+import com.example.notitia.ui.search.Answer
+import com.example.notitia.ui.search.AnswerPart
+import com.example.notitia.ui.search.FoundLine
+import com.example.notitia.ui.search.LinePart
+import com.example.notitia.ui.search.Passage
+import com.example.notitia.ui.search.SearchReply
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,8 +62,8 @@ class BridgeContractTest {
             edit(MeetingEdit.SetDone("0", done = true)),
             edit(MeetingEdit.SetOwner("0", "Nathan")),
             edit(MeetingEdit.SetOwner("0", owner = null)),
-            edit(MeetingEdit.SetDue("0", LocalDate(2026, 11, 20))),
-            edit(MeetingEdit.SetDue("0", due = null)),
+            edit(MeetingEdit.SetDue("0", LocalDate(2026, 11, 20), today = LocalDate(2026, 11, 11))),
+            edit(MeetingEdit.SetDue("0", due = null, today = LocalDate(2026, 11, 11))),
             edit(MeetingEdit.SetReminder("0", on = true)),
             Change.Delete(setOf("recorded-1", "recorded-3")),
             Change.Rewrite("recorded-1"),
@@ -101,6 +109,8 @@ class BridgeContractTest {
                 ),
             ),
             CoreEvent.Changed(reviewed, at = 1),
+            CoreEvent.Changed(meeting("recorded-5", MinutesState.Unavailable), at = 0, arrived = Arrival.Link("d7".repeat(32))),
+            CoreEvent.Changed(meeting("recorded-6", MinutesState.Unavailable), at = 0, arrived = Arrival.File),
             CoreEvent.Removed(setOf("recorded-1", "recorded-3")),
             CoreEvent.Unsaved(setOf("recorded-1")),
             CoreEvent.Unsaved(emptySet()),
@@ -146,20 +156,52 @@ class BridgeContractTest {
         assertEquals(listOf(none, engines), CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("events")))
     }
 
-    // The devices linked are told, and forgotten, in the text the core writes and reads.
+    // The devices linked are told, forgotten and reached, and the sync by hand chosen, in the text the core writes and
+    // reads.
     @Test
     fun theLinkedDevicesAreToldAndForgottenAsTheCoreReadsAndWritesThem() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("devices.json").readText()).jsonObject
         val key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
         assertEquals(fixture.getValue("forget"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), ForgetDevice(key)))
+        assertEquals(fixture.getValue("reached"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), Reached(key, "192.168.1.20:4242")))
         val told = CoreEvent.Devices(
             listOf(
-                LinkedDevice(key, "computer-1", "Ordinateur de Clément"),
+                LinkedDevice(key, "computer-1", "Ordinateur de Clément", Instant.parse("2026-12-12T14:32:00Z"), "192.168.1.20:4242", syncByHand = true),
                 LinkedDevice("2f4c1e9b7a3d58606c0b1d94e8a7f35b0d62c4e19a8b7d3f5e60a1c2b3d4e5f6", "phone-2", "Pixel de Lucas"),
             ),
         )
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
         assertEquals(CoreEvent.Devices(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
+        assertEquals(fixture.getValue("syncByHand"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), SyncByHand(key, true)))
+    }
+
+    // The meetings that came from elsewhere are told unopened, and opened, in the text the core writes and reads.
+    @Test
+    fun theMeetingsUnopenedAreToldAndOpenedAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("unopened.json").readText()).jsonObject
+        val read = { name: String -> CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(name)) }
+        assertEquals(CoreEvent.Unopened(setOf("recorded-5", "recorded-6")), read("event"))
+        assertEquals(CoreEvent.Unopened(emptySet()), read("none"))
+        assertEquals(fixture.getValue("opened"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), Opened("recorded-5")))
+    }
+
+    // The conflicts of the meetings are told, and dismissed, in the text the core writes and reads.
+    @Test
+    fun theConflictsAreToldAndDismissedAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("conflicts.json").readText()).jsonObject
+        val asked = { request: CoreRequest -> CoreJson.encodeToJsonElement(CoreRequest.serializer(), request) }
+        assertEquals(fixture.getValue("dismiss"), asked(DismissConflicts("recorded-1")))
+        val shown = DismissConflicts("recorded-1", listOf(Shown("actions/0/done", "computer-1", "phone-2")))
+        assertEquals(fixture.getValue("dismissShown"), asked(shown))
+        val told = CoreEvent.Conflicts(
+            "phone-2",
+            listOf(
+                Conflict("recorded-1", "title", "phone-2", "computer-1", field = "title"),
+                Conflict("recorded-1", "actions/0/done", "computer-1", "phone-2", field = "done", action = "0"),
+            ),
+        )
+        assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
+        assertEquals(CoreEvent.Conflicts("phone-2", emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
     }
 
     // How a connection ends, in the text the core writes: each of the three, and every reason of a refusal.
@@ -172,9 +214,33 @@ class BridgeContractTest {
         assertEquals(ConnectionEnd.Synced(peer, documents = 3, audios = 1, conflicts), read(fixture.getValue("synced")))
         assertEquals(ConnectionEnd.Why.entries, fixture.getValue("refused").jsonArray.map { (read(it) as ConnectionEnd.Refused).why })
         assertEquals(listOf(false, true), fixture.getValue("cut").jsonArray.map { (read(it) as ConnectionEnd.Cut).opened })
+        // The end of a pairing says so, for the computer, which listens all the time: the phone reads it as any other.
+        val pairing = fixture.getValue("pairing").jsonArray.map(read)
+        assertEquals(listOf(ConnectionEnd.Synced(peer, 0, 0, emptyList()), ConnectionEnd.Refused(ConnectionEnd.Why.Expired), ConnectionEnd.Cut(true)), pairing)
         // What the app says when the core could not: the same text as the core's own.
         assertEquals(fixture.getValue("broken"), CoreJson.parseToJsonElement(checkNotNull(brokenTurn().end)))
         assertEquals(null, readConnectionEnd("""{"type":"gone"}"""))
+    }
+
+    // How a file ends, in the text the core writes: each of the four, and every reason of a refusal in the order of the
+    // core's own.
+    @Test
+    fun theEndsOfAFileAreReadAsTheCoreWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("file.json").readText()).jsonObject
+        val read = { element: JsonElement -> checkNotNull(readFileEnd(element.toString())) }
+        assertEquals(FileEnd.Written(meetings = 1, audios = 1), read(fixture.getValue("written")))
+        val imported = FileEnd.Imported(
+            meetings = listOf("recorded-1"),
+            audios = 1,
+            conflicts = listOf(Conflict("recorded-1", "title", "phone-2", "computer-1")),
+            deleted = listOf("recorded-2"),
+        )
+        assertEquals(imported, read(fixture.getValue("imported")))
+        assertEquals(FileEnd.Why.entries, fixture.getValue("refused").jsonArray.map { (read(it) as FileEnd.Refused).why })
+        assertEquals(FileEnd.Cut, read(fixture.getValue("cut")))
+        // What the app says when the core could not, the same for a file as for a socket.
+        assertEquals(FileEnd.Refused(FileEnd.Why.Broken), readFileEnd(checkNotNull(brokenTurn().end)))
+        assertEquals(null, readFileEnd("""{"type":"synced","peer":"","documents":0,"audios":0}"""))
     }
 
     // The models the core runs itself are offered beside the engines, the core says which it refuses and why, and the
@@ -257,10 +323,73 @@ class BridgeContractTest {
         assertEquals(Grouped(DueGroup.Late, listOf(late)), board.groups.first())
         assertEquals(PlacedPerson(open = listOf(Placed("recorded-1", "1")), late = 0, done = 0, total = 1), board.people.last())
         assertEquals(mapOf("recorded-1" to 1), board.lateByMeeting)
-        for (pair in fixture.getValue("keys").jsonArray.map { it.jsonObject }) {
-            val name = pair.getValue("name").jsonPrimitive.content
-            assertEquals(pair.getValue("key").jsonPrimitive.content, personKey(name), name)
+        val sendQuote = DueReminder(LocalDate(2026, 10, 27), listOf(ActionId("recorded-1", "2")))
+        assertEquals(listOf(sendQuote, DueReminder(LocalDate(2026, 11, 2), listOf(ActionId("recorded-2", "0")))), board.reminders)
+        val among = board.among(emptyList())
+        assertEquals(LocalDate(2026, 10, 20)..LocalDate(2027, 10, 26), among.dueRange("recorded-1"))
+        assertEquals(null, among.dueRange("recorded-3"))
+    }
+
+    // Only what it changes is read: the trash empties the board of a meeting, and its reminders with it.
+    @Test
+    fun theFilingOfTheMeetingsIsReadAsTheCoreWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("organisation.json").readText()).jsonObject
+        assertEquals(CoreEvent.Organisation, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
+    }
+
+    // Who is who, read as the core writes it: each spelling with its place, each meeting with its people, and the other
+    // spellings of one only where the meeting holds them.
+    @Test
+    fun whoIsWhoIsReadAsTheCoreWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("people.json").readText()).jsonObject
+        for (example in listOf("event", "nobody")) {
+            val told = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(example))
+            assertEquals(fixture.getValue(example), CoreJson.encodeToJsonElement(CoreEvent.serializer(), told), example)
         }
+        val people = (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")) as CoreEvent.People)
+            .toPeople()
+        assertEquals(0, people.colours["clement"])
+        assertEquals(Named("Clément", 0, otherSpellings = listOf("Clement")), people.meetings.getValue("recorded-1").first())
+        assertEquals(listOf(Named("Lucas", 1), Named("clement", 0)), people.meetings.getValue("recorded-2"))
+    }
+
+    // A search is asked, and what the core found or answered followed, in the text the core reads and writes: the words
+    // found come cut where they are, each step of a question whole, and the words offered best first.
+    @Test
+    fun theSearchIsAskedAndFollowedAsTheCoreReadsAndWritesIt() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("search.json").readText()).jsonObject
+        val requests = listOf(SearchAsk("s-1", "budget"), SearchAsk("s-2", "Où en est le budget ?"), StopSearch, Suggest)
+        assertEquals(fixture.getValue("requests"), CoreJson.encodeToJsonElement(ListSerializer(CoreRequest.serializer()), requests))
+
+        val found = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("found")) as CoreEvent.Found
+        assertEquals("s-1", found.search)
+        val (recorded, sample) = found.toReply().meetings
+        assertEquals(Triple(3, 2, 1), Triple(found.count, recorded.count, sample.count))
+        val line = recorded.lines.first()
+        assertEquals(FoundLine(Duration.ZERO, "1", listOf(LinePart("On garde le "), LinePart("budget", hit = true), LinePart(" pour le domaine."))), line)
+        assertEquals(null, sample.lines.single().speaker)
+        assertEquals(SearchReply.Found(0, emptyList()), (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("nothingFound")) as CoreEvent.Found).toReply())
+        assertEquals(CoreEvent.Suggestions(listOf("budget", "RGPD", "démo")), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("suggestions")))
+        assertEquals(CoreEvent.Suggestions(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("noSuggestions")))
+
+        val zero = Passage("recorded-1", 4.seconds, "2", "Le budget reste à zéro.")
+        val answered = Answer(listOf(AnswerPart("Le budget reste à zéro", source = 0), AnswerPart(".")), listOf(zero), listOf("Et la démo ?"))
+        val replies = CoreJson.decodeFromJsonElement(ListSerializer(CoreEvent.serializer()), fixture.getValue("answers"))
+            .map { (it as CoreEvent.Answer).toReply() }
+        assertEquals(
+            listOf(
+                SearchReply.Unavailable,
+                SearchReply.Looking,
+                SearchReply.Writing(sources = 2),
+                SearchReply.Answered(answered),
+                SearchReply.Looking,
+                SearchReply.Writing(sources = 2),
+                SearchReply.Unanswered(waiting = 0),
+                SearchReply.Looking,
+                SearchReply.Failed,
+            ),
+            replies,
+        )
     }
 
     // The reference of the format (ADR 0003), which the core writes to the byte: a whole meeting crosses in that shape.

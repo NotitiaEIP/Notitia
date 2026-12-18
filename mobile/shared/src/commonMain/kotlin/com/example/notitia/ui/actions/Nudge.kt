@@ -27,31 +27,26 @@ data class NudgeMeeting(val title: String, val day: LocalDate, val lines: List<N
 
 data class NudgeLine(val text: String, val due: LocalDate?)
 
-// Only someone named can be nudged, and only about what is still to do.
+// Whom and about what is the board's (TrackedAction.nudgeable): someone named, about what is still to do.
 fun nudgeFor(tracked: TrackedAction, timeZone: TimeZone): Nudge? {
-    val owner = tracked.action.owner ?: return null
-    if (tracked.action.done) return null
+    val owner = tracked.action.owner?.takeIf { tracked.nudgeable } ?: return null
     return nudge(owner, listOf(tracked), timeZone)
 }
 
 // A just-ticked action lingers in open a moment: it is done, so it is left out.
 fun nudgeFor(person: PersonActions, timeZone: TimeZone): Nudge? {
     val name = person.name ?: return null
-    val open = person.open.filter { !it.action.done }
+    val open = person.open.filter { it.nudgeable }
     if (open.isEmpty()) return null
     return nudge(name, open, timeZone)
 }
 
-// The meeting with the most pressing action comes first. The actions keep the order they were given in.
+// In the core's order (docs/adr/0017-tableau-des-actions.md), each meeting where its first action is: the one with the
+// most pressing action first, those without a due date last.
 private fun nudge(name: String, actions: List<TrackedAction>, timeZone: TimeZone): Nudge {
     val meetings = actions
         .groupBy { it.meeting.id }
         .values
-        .sortedWith(
-            compareBy<List<TrackedAction>> { it.firstDue() == null }
-                .thenBy { it.firstDue() }
-                .thenBy { it.first().meeting.startedAt },
-        )
         .map { inMeeting ->
             val meeting = inMeeting.first().meeting
             NudgeMeeting(
@@ -62,8 +57,6 @@ private fun nudge(name: String, actions: List<TrackedAction>, timeZone: TimeZone
         }
     return Nudge(name, meetings)
 }
-
-private fun List<TrackedAction>.firstDue(): LocalDate? = mapNotNull { it.action.due }.minOrNull()
 
 // The words of the message, as written in the resources with their %1$s, and how a date reads.
 class NudgeWords(

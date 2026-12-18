@@ -26,7 +26,12 @@ private val active = setOf(Phase.Recording, Phase.Paused, Phase.Interrupted)
 // far as these tests ask, and tells each change as the core does, before it returns. The rules themselves are tested
 // in Rust, where they live. Like the core, it must never be called by its own listener, where the real one would
 // wait for itself: here the test fails.
-internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean = true) : NotitiaCore {
+// people is the table told at open: none unless a test gives one, the core's rule being tested in Rust.
+internal open class FakeCore(
+    vararg stored: Meeting,
+    private val opens: Boolean = true,
+    private val people: String = CoreJson.encodeToString(CoreEvent.serializer(), CoreEvent.People(emptyMap(), emptyMap())),
+) : NotitiaCore {
     // What the screens asked. The session's own tidy-ups are counted apart.
     val applied = mutableListOf<CoreRequest>()
     val tidyUps = mutableListOf<Change.Tidy>()
@@ -38,6 +43,10 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     // As the app gave it, before the app wiped its own copy.
     var key: ByteArray? = null
         private set
+
+    // The words offered, counted in Rust from the meetings on the disk: here, the test's. Told before the request returns,
+    // as the core does.
+    var words = emptyList<String>()
     private val kept = stored.associateBy { it.id }.toMutableMap()
     private val sounds = mutableMapOf<String, ByteArray>()
     private var listener: CoreListener? = null
@@ -49,6 +58,7 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
         if (!opens) return CoreFailure.Unreadable
         this.key = key?.copyOf()
         this.listener = listener
+        tell(people)
         tell(CoreEvent.Listed(listed()))
         tell(CoreEvent.Settings(keepAudio))
         tellEngines(emptyList())
@@ -96,6 +106,17 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
             is Exited -> Unit
             // The same: the core forgets a device and tells the list.
             is ForgetDevice -> Unit
+            // The same: the core forgets what it noted and tells the conflicts left.
+            is DismissConflicts -> Unit
+            // The same: the core keeps the meetings unopened and tells those left.
+            is Opened -> Unit
+            // The same: the core keeps where a device was reached, with its last sync.
+            is Reached -> Unit
+            // The same: the core keeps the choice on this device and tells it with the devices.
+            is SyncByHand -> Unit
+            // What the core finds and answers is tested in Rust: a test tells the replies itself.
+            is SearchAsk, StopSearch -> Unit
+            Suggest -> tell(CoreEvent.Suggestions(words))
         }
         return null
     }
@@ -146,6 +167,13 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
     override fun join(text: String, name: String): CoreConnection? = null
 
     override fun answer(): CoreConnection? = null
+
+    // Nor sent as a file: tested in Rust, and on two real cores (RustFileTest).
+    override fun drawCode(): String? = null
+
+    override fun exportFile(meeting: String, code: String): CoreConnection? = null
+
+    override fun importFile(code: String): CoreConnection? = null
 
     // The engines lent last, run as the core would, from its own side of the bridge.
     fun run(engine: String, request: String, sound: ByteArray = ByteArray(0)): String =
@@ -212,7 +240,10 @@ internal open class FakeCore(vararg stored: Meeting, private val opens: Boolean 
         val placed = kept.values.flatMap { meeting ->
             (meeting.minutes as? MinutesState.Written)?.minutes?.actions.orEmpty().map { Placed(meeting.id, it.id) }
         }
-        return CoreEvent.Board(asked.today, placed, emptyList(), emptyList(), placed.size, 0, emptyList(), emptyMap())
+        return CoreEvent.Board(
+            asked.today, placed, emptyList(), emptyList(), placed.size, 0, emptyList(), emptyMap(),
+            reminders = emptyList(), dueFrom = emptyMap(), dueUntil = asked.today,
+        )
     }
 
     private fun listed() = kept.values.sortedByDescending { it.startedAt }.map { it.copy(transcript = emptyList()) }

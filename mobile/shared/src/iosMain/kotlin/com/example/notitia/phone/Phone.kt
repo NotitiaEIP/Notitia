@@ -3,13 +3,18 @@ package com.example.notitia.phone
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.notitia
 import com.example.notitia.ui.components.today
+import com.example.notitia.ui.search.SearchReply
+import com.example.notitia.ui.search.ends
+import com.example.notitia.ui.theme.PersonColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -55,10 +60,12 @@ class Phone(core: NotitiaCore) {
                 .collect { onChange(it) }
         })
 
-    // Read when the Transcription tab opens: the list of meetings comes without its lines. null when unreadable.
+    // Read when the Transcription tab opens: the list of meetings comes without its lines. null when unreadable. Each
+    // speaker in their colour in the meeting, as the core gave it then.
     fun loadTranscript(id: String, onLoaded: (List<LineRow>?) -> Unit) {
         scope.launch {
-            onLoaded(notitia.meetings.transcript(id)?.map { LineRow(it.at.inWholeMilliseconds, it.speaker, it.text) })
+            val people = PersonColors(notitia.meetings.people.value ?: People.None).inMeeting(id)
+            onLoaded(notitia.meetings.transcript(id)?.map { lineRow(it, people) })
         }
     }
 
@@ -83,12 +90,13 @@ class Phone(core: NotitiaCore) {
         KeepAudio.entries.firstOrNull { it.wireName == choice }?.let { notitia.audioKeeping.keep(it) }
     }
 
-    // Finds the passages, then writes the answer from them. null when nothing in the meetings answers it.
+    // Asked of the core, which answers once it is done. null when nothing in the meetings answers it, when it cannot
+    // answer now, and when another search took its place.
     fun ask(question: String, onAnswer: (AnswerRow?) -> Unit) {
+        notitia.search.search(question)
         scope.launch {
-            val engine = notitia.answerEngine
-            val sources = engine.findSources(question)
-            val answer = if (sources.isEmpty()) null else engine.writeAnswer(question, sources)
+            val searched = notitia.search.searched.first { it?.text != question || it.reply?.ends() == true }
+            val answer = (searched?.takeIf { it.text == question }?.reply as? SearchReply.Answered)?.answer
             val titles = notitia.meetings.meetings.value.orEmpty().associate { it.id to it.title }
             onAnswer(answer?.let { answerRow(it, titles) })
         }

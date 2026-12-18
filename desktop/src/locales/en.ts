@@ -31,6 +31,24 @@ export const en: Strings = {
     unsaved: "Saving…",
   },
 
+  arrival: {
+    unopened: "New",
+    fromDevice: (name: string) => `From ${name}`,
+    fromAnother: "From another device",
+    fromFile: "From a file",
+    received: (count: number, name?: string) =>
+      count === 1
+        ? name === undefined
+          ? "Meeting received from another device"
+          : `Meeting received from ${name}`
+        : name === undefined
+          ? `${count} meetings received from another device`
+          : `${count} meetings received from ${name}`,
+    open: "Open",
+    show: "Show",
+    waiting: (count: number) => (count === 1 ? "1 new meeting" : `${count} new meetings`),
+  },
+
   detail: {
     noSelectionTitle: "No meeting selected",
     noSelectionBody: "Pick a meeting in the list, or record one.",
@@ -92,6 +110,8 @@ export const en: Strings = {
       "The computer's sound is not captured: only your voice is recorded, not the other people on the call.",
     interruptedBody: "The sound has stopped coming in. What was heard is kept: you can resume or stop.",
     dismiss: "Got it",
+    backToApp: "Back to Notitia",
+    floating: "Notitia is recording",
     problems: {
       denied:
         "Microphone access is denied. Allow Notitia to use the microphone in the privacy settings of your system.",
@@ -280,14 +300,105 @@ export const en: Strings = {
     askConsentHelp: "Recommended: the voice of the participants is personal data.",
   },
 
+  conflicts: {
+    title: "Changed on two devices",
+    close: "Close",
+    toCheck: "To check",
+    kept: (subject: string, kept: string, lost: string) => `${subject}: the version ${kept} was kept, not the one ${lost}.`,
+    keptOne: (subject: string) => `${subject}: two different versions, only one was kept.`,
+    ofHere: "from this computer",
+    ofDevice: (name: string) => `from “${name}”`,
+    ofAnother: "from another device",
+    meetingTitle: "Title",
+    minutes: "Minutes",
+    transcript: "Transcript",
+    speakers: "Participants",
+    edited: "Retyped text",
+    pinned: "Pin",
+    folder: "Folder",
+    tags: "Tags",
+    trashed: "Trash",
+    done: (action: string) => `Status of the action “${action}”`,
+    owner: (action: string) => `Owner of the action “${action}”`,
+    due: (action: string) => `Due date of the action “${action}”`,
+    someDone: "Status of an action",
+    someOwner: "Owner of an action",
+    someDue: "Due date of an action",
+    other: "Another change",
+  },
+
   devices: {
-    body: "Link this computer to your phone to find your meetings on both, with no account and no server.",
-    soon: "Soon",
-    generate: "Generate a QR code",
-    regenerate: "Generate another code",
-    previewNotice:
-      "Preview only: linking devices is not active yet (the team's next step). This code gives access to no data and links nothing.",
-    previewAlt: "Preview QR code",
-    codeLabel: "Preview code",
+    mine: "My devices",
+    none: "No device linked yet.",
+    forget: "Remove",
+    neverSynced: "Not synced yet",
+    syncedToday: (time: string) => `Synced today at ${time}`,
+    syncedYesterday: (time: string) => `Synced yesterday at ${time}`,
+    syncedOn: (day: string, time: string) => `Synced on ${day} at ${time}`,
+    forgetTitle: (name: string) => `Remove “${name}”?`,
+    forgetBody:
+      "It will no longer receive your meetings, from here or from your other linked devices. What it already received stays on it. To link it again, scan a new QR code.",
+    linkPhone: "Link a phone",
+    body: "Find your meetings on this computer and on your phone, with no account and no server. Both devices must be on the same Wi-Fi.",
+    show: "Show the QR code",
+    qrAlt: "QR code to link a phone",
+    scan: "In Notitia on your phone, open Settings, then My devices, and scan this code.",
+    left: (time: string) => `This code expires in ${time}.`,
+    linked: "Phone linked. Your meetings now go from one to the other.",
+    linkedTo: (name: string) => `${name} is linked. Your meetings now go from one to the other.`,
+    another: "Link another device",
+    newCode: "Show a new code",
+    expired: "This code has expired. Show a new one.",
+    cut: "The connection was cut before the end. Bring both devices closer to the Wi-Fi and try again.",
+    offline: "This computer is on no network. Connect it to your phone's Wi-Fi.",
+    locked: "Linking needs the key of your meetings, which the system's keychain keeps.",
+    failed: "The QR code could not be prepared.",
+    thisComputer: "Computer",
+    refused: {
+      newer: "The phone has a newer version of Notitia: update the app on this computer.",
+      older: "The phone has an older version of Notitia: update it.",
+      forgotten: "This phone was removed from your devices. Scan a new code to link it again.",
+      unknown: "This phone is not recognised. Scan a new code.",
+      expired: "This code has expired. Show a new one.",
+      broken: "The connection failed. Try again with a new code.",
+      locked: "Linking is not possible right now on one of the two devices.",
+    },
+  },
+
+  file: {
+    send: "Send to a device",
+    name: "Notitia meeting.notitia",
+    saveTitle: "Save the meeting to send",
+    sendBody:
+      "Notitia saves the meeting in an encrypted file, to send any way you like: USB stick, messaging or sharing. Opening it will take the code shown next.",
+    unfinished: "The transcript or the minutes are not finished: the file holds what is written so far.",
+    save: "Save the file…",
+    saving: "Preparing the file…",
+    written: "File saved. Opening it will take this code: give it separately, in person or by message.",
+    writtenNoAudio: "File saved, without the audio, already erased. Opening it will take this code: give it separately, in person or by message.",
+    codeLabel: (spelled: string) => `Code: ${spelled}`,
+    copy: "Copy",
+    copied: "Copied",
+    unavailable: "This meeting cannot leave right now.",
+    unwritable: "This folder does not take the file. Choose another one.",
+    failed: "The file could not be prepared. Try again.",
+    byFile: "By file",
+    byFileBody:
+      "With no shared Wi-Fi, or to give a meeting to a colleague: open it, then “Send to a device”. A meeting received opens here, or by dropping its file on the window.",
+    pick: "Open a meeting received…",
+    pickTitle: "Choose the meeting received",
+    openTitle: "Open a meeting received",
+    openBody: "Type the code the person who sent it gave you.",
+    code: "Code",
+    open: "Open the meeting",
+    opening: "Opening the meeting…",
+    wrongCode: "This code does not open this file. Check it with the person who sent it.",
+    deleted: "This meeting was deleted on this computer.",
+    told: {
+      foreign: "This file is not a meeting sent by Notitia.",
+      newer: "This file comes from a newer version of Notitia. Update the app to open it.",
+      damaged: "This file is damaged or incomplete. Ask for it to be sent again.",
+      failed: "The meeting could not be opened. Try again.",
+    },
   },
 };

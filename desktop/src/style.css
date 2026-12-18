@@ -39,9 +39,16 @@
   --green: #28a745;
   --orange: #e08600;
   --blue: #007aff;
-  --pink: #e2336f;
-  --teal: #0a8f94;
-  --yellow: #b58900;
+  /* The nine colours of the people, DESIGN.md « Les locuteurs », in the place the core gives each one. */
+  --person-0: #1e6ccc;
+  --person-1: #0e7c70;
+  --person-2: #966100;
+  --person-3: #c2266f;
+  --person-4: #4d7a12;
+  --person-5: #b4501a;
+  --person-6: #635ce4;
+  --person-7: #047898;
+  --person-8: #78710d;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --backdrop: rgba(0, 0, 0, 0.32);
 }
@@ -64,9 +71,15 @@
     --green: #30d158;
     --orange: #ff9f0a;
     --blue: #0a84ff;
-    --pink: #ff5a8f;
-    --teal: #40c8d0;
-    --yellow: #ffd60a;
+    --person-0: #5aa9ff;
+    --person-1: #2cc7b5;
+    --person-2: #f5b83d;
+    --person-3: #ff7ab6;
+    --person-4: #9bd84a;
+    --person-5: #ff8a4c;
+    --person-6: #8c8ffe;
+    --person-7: #04c5f8;
+    --person-8: #f9ea02;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
     --backdrop: rgba(0, 0, 0, 0.55);
   }
@@ -90,9 +103,15 @@
     --green: #30d158;
     --orange: #ff9f0a;
     --blue: #0a84ff;
-    --pink: #ff5a8f;
-    --teal: #40c8d0;
-    --yellow: #ffd60a;
+    --person-0: #5aa9ff;
+    --person-1: #2cc7b5;
+    --person-2: #f5b83d;
+    --person-3: #ff7ab6;
+    --person-4: #9bd84a;
+    --person-5: #ff8a4c;
+    --person-6: #8c8ffe;
+    --person-7: #04c5f8;
+    --person-8: #f9ea02;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
     --backdrop: rgba(0, 0, 0, 0.55);
   }
@@ -449,6 +468,15 @@ ol {
   font-weight: 700;
 }
 
+/* Holds the list and the pill of the meetings arrived out of sight, over it. */
+.list-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .meeting-list {
   flex: 1;
   overflow-y: auto;
@@ -522,6 +550,107 @@ ol {
 .meeting-row.selected .meeting-meta,
 .meeting-row.selected .meeting-sub {
   color: color-mix(in srgb, var(--on-accent) 82%, transparent);
+}
+
+/* ---- A meeting arrived from another device or a file */
+
+/* Until it is opened here, as an unread mail in Mail. */
+.unopened-dot {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.meeting-row.selected .unopened-dot {
+  background: var(--on-accent);
+}
+
+/* The row lights up the first time it shows, then fades: 150 ms up, 1.5 s down (LINE_MS in arrivals.ts holds the
+   line after it). --arrived, a negative delay, lets a row drawn again go on from where it was. A chosen row, such as
+   the one a file just opened, keeps its own colour and glows around it. */
+.meeting-row.arriving:not(.selected) {
+  animation: arrival-glow 1650ms cubic-bezier(0.23, 1, 0.32, 1) var(--arrived, 0ms);
+}
+
+.meeting-row.arriving.selected {
+  animation: arrival-halo 1650ms cubic-bezier(0.23, 1, 0.32, 1) var(--arrived, 0ms);
+}
+
+@keyframes arrival-halo {
+  0% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  9% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes arrival-glow {
+  0% {
+    background-color: transparent;
+  }
+  9% {
+    background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.meeting-meta.arrival-from {
+  color: var(--accent);
+  animation: arrival-line 250ms ease-out var(--arrived, 0ms) both;
+}
+
+@keyframes arrival-line {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.arrivals-pill {
+  position: absolute;
+  top: var(--space-s);
+  left: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 6px var(--space-m);
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+  animation: pill-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.arrivals-pill[hidden] {
+  display: none;
+}
+
+.arrivals-pill.down .icon {
+  transform: rotate(180deg);
+}
+
+@keyframes pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
 }
 
 /* ---- Detail */
@@ -784,13 +913,15 @@ ol {
   font-weight: 650;
 }
 
-.voice-blue { color: var(--blue); }
-.voice-orange { color: var(--orange); }
-.voice-green { color: var(--green); }
-.voice-pink { color: var(--pink); }
-.voice-teal { color: var(--teal); }
-.voice-yellow { color: var(--yellow); }
-.voice-red { color: var(--red); }
+.person-0 { color: var(--person-0); }
+.person-1 { color: var(--person-1); }
+.person-2 { color: var(--person-2); }
+.person-3 { color: var(--person-3); }
+.person-4 { color: var(--person-4); }
+.person-5 { color: var(--person-5); }
+.person-6 { color: var(--person-6); }
+.person-7 { color: var(--person-7); }
+.person-8 { color: var(--person-8); }
 
 /* ---- Empty states */
 
@@ -925,6 +1056,72 @@ ol {
 .badge.warning {
   background: color-mix(in srgb, var(--orange) 16%, var(--field));
   color: var(--text);
+}
+
+/* ---- Small window of a recording, above a call (floating.html) */
+
+html:has(body.floating),
+body.floating {
+  background: transparent;
+}
+
+body.floating {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.floating-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  height: 100vh;
+  padding: 0 var(--space-s) 0 var(--space-xs);
+  border-radius: var(--radius-l);
+  background: var(--window);
+  box-shadow: inset 0 0 0 1px var(--line, rgba(127, 127, 127, 0.28));
+}
+
+.floating-bar[data-mark="alert"] {
+  box-shadow: inset 0 0 0 1.5px var(--orange);
+}
+
+.floating-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-s);
+  height: 36px;
+  padding: 0 var(--space-s);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  cursor: pointer;
+}
+
+.floating-back:hover {
+  background: var(--hover);
+}
+
+.floating-bar .meter {
+  flex: 1;
+  width: auto;
+  min-width: 32px;
+}
+
+.alert-mark {
+  display: inline-grid;
+  place-items: center;
+  color: var(--orange);
+}
+
+.floating-bar .icon-button {
+  flex: none;
+  cursor: pointer;
+}
+
+.floating-stop {
+  color: var(--red);
 }
 
 @keyframes pulse {
@@ -1092,6 +1289,9 @@ ol {
   bottom: var(--space-xl);
   left: var(--space-xl);
   z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
   max-width: 420px;
   padding: var(--space-s) var(--space-m);
   border-radius: var(--radius-m);
@@ -1099,6 +1299,30 @@ ol {
   color: var(--window);
   font-size: 13px;
   box-shadow: var(--shadow);
+}
+
+.toast-action {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--accent) 55%, var(--window));
+  font: inherit;
+  font-weight: 600;
+}
+
+.toast-action:hover {
+  text-decoration: underline;
+}
+
+/* Read by a screen reader, never seen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (max-width: 1100px) {
@@ -1112,7 +1336,8 @@ ol {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-dot {
+  .live-dot,
+  .arrivals-pill {
     animation: none;
   }
   .meter-fill {
@@ -1312,6 +1537,41 @@ ol {
   gap: var(--space-s);
 }
 
+/* Tinted as the trash's notice: something to look at, never an error. */
+.conflict-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-m);
+  margin-bottom: var(--space-l);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--orange) 14%, var(--window));
+}
+
+.conflict-notice > .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--orange);
+}
+
+.conflict-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.conflict-title {
+  font-weight: 600;
+}
+
+.to-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  font-weight: 600;
+}
+
 /* ---- Retyping by hand */
 
 .text-input,
@@ -1499,6 +1759,30 @@ ol {
   gap: var(--space-m);
 }
 
+.device-list {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+}
+
+.device-name {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
 .qr-result {
   display: flex;
   flex-direction: column;
@@ -1517,12 +1801,6 @@ ol {
   display: block;
   width: 100%;
   height: auto;
-}
-
-.qr-code {
-  font-family: var(--mono);
-  font-size: 13px;
-  letter-spacing: 0.04em;
 }
 
 .notice-line {
@@ -1570,4 +1848,27 @@ ol {
 
 .quick-none {
   padding: var(--space-m);
+}
+
+/* ---- A meeting sent as a file */
+
+.file-code-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
+}
+
+.file-code {
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.file-code-input {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }

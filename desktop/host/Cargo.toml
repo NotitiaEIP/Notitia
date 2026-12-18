@@ -24,6 +24,9 @@ keyring-core = "1.1.0"
 # The microphone, and on Linux what the computer plays (below). On Linux it needs the ALSA headers to build
 # (libasound2-dev).
 cpal = "0.18.2"
+# The announcement of the link on the local network (DNS-SD, docs/adr/0020-lien-entre-appareils.md, rule 36): pure
+# Rust, on a thread of its own, without the async layer nor the logs of its defaults.
+mdns-sd = { version = "0.22.1", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { version = "1.1.0", default-features = false }

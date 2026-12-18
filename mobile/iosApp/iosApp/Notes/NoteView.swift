@@ -244,7 +244,7 @@ private struct TranscriptLine: View {
                 if let speaker = line.speaker {
                     Text(speaker)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SpeakerPalette.color(for: speaker))
+                        .foregroundStyle(SpeakerPalette.color(for: line.colour))
                 }
                 Text(Duration.milliseconds(line.atMs), format: .time(pattern: .minuteSecond))
                     .font(.caption)

@@ -118,6 +118,27 @@ final class RustCore: NSObject, Shared.NotitiaCore {
         return (try? bridge.answer()).map { RustConnection($0) }
     }
 
+    func drawCode() -> String? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return try? bridge.drawCode()
+    }
+
+    func exportFile(meeting: String, code: String) -> Shared.CoreConnection? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return (try? bridge.exportFile(meeting: meeting, code: code)).map { RustConnection($0) }
+    }
+
+    func importFile(code: String) -> Shared.CoreConnection? {
+        guard let bridge = bridge else {
+            return nil
+        }
+        return (try? bridge.importFile(code: code)).map { RustConnection($0) }
+    }
+
     // Anything but a BridgeError is a fault of the bridge itself: a panic of the core, say.
     private func failure(of error: Error) -> Shared.CoreFailure {
         guard let error = error as? BridgeError else {

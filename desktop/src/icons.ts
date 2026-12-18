@@ -20,9 +20,11 @@ const paths = {
   tag: '<path d="M3.500 12.200V4.500h7.700l9.300 9.300a1.500 1.500 0 0 1 0 2.100l-5.600 5.600a1.500 1.500 0 0 1-2.100 0l-9.300-9.300Z"/><circle cx="8" cy="9" r="1.300"/>',
   pencil: '<path d="m4 20 1-4L16.500 4.500a2.100 2.100 0 0 1 3 3L8 19l-4 1Z"/><path d="m14.500 6.500 3 3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   undo: '<path d="M9 7 4.500 11.500 9 16"/><path d="M5 11.500h8a6 6 0 0 1 0 12"/>',
   qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.500v2.500H14zM18.500 18.500H20V20h-1.500zM14 19v1M20 14v1.500"/>',
   wave: '<path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/>',
+  share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6.500A1.500 1.500 0 0 0 6.500 20h11a1.500 1.500 0 0 0 1.500-1.500V12"/>',
 } as const;
 
 export type IconName = keyof typeof paths;

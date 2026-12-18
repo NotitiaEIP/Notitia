@@ -333,7 +333,7 @@ mod tests {
     fn launch(folder: &TempDir, fake: &Arc<Fake>, model: &str) -> (Session, Pipeline, Arc<Library>) {
         let (_, library) = open(folder);
         let session = Session::new(fake);
-        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
         session.offer(model);
         pipeline.offered();
         (session, pipeline, library)
@@ -499,7 +499,7 @@ mod tests {
             assert!(!panics.swap(false, Ordering::AcqRel), "a fault of the app's listener");
         }));
         let session = Session { engines, ..session };
-        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
         session.offer(&path);
         panicking.store(true, Ordering::Release);
         pipeline.exited(Cause::Crash);
@@ -545,7 +545,7 @@ mod tests {
         let call = hear_call(&model, "recorded-1", 0);
         died_during(&library, &call);
         let shared = Arc::new(Shared::default());
-        let worker = Worker::new(library.clone(), session.engines.clone(), shared.clone());
+        let worker = Worker::new(library.clone(), session.engines.clone(), shared.clone(), Box::new(|_| {}));
         // Said by the app once the thread had read the signal, and before the thread read the offer that followed.
         lock(&shared.signal).cause = Some(Cause::Other);
         let catalogue = session.engines.current();
@@ -586,7 +586,7 @@ mod tests {
         let (_, library) = open(&folder);
         recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
         let session = Session::new(&fake);
-        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
         // Another meeting recorded meanwhile: the model stays while one is, unless no engine of it is chosen.
         pipeline.waker().recorded(&recording(&id("recorded-9"), 1_000));
         session.offer(&model_file(folder.path(), "model.bin"));
@@ -621,7 +621,7 @@ mod tests {
         fake.opening.lock().unwrap().push_back(Err(Load::Refused(Refusal::Unreadable)));
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000, 3_000]));
-        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
         session.offer(&model_file(folder.path(), "model.bin"));
         assert_eq!(session.refused(), json!([]));
         pipeline.offered();
@@ -746,7 +746,7 @@ mod tests {
             died_during(&library, &hear_call(&model, "recorded-1", 0));
             let fake = Fake::new();
             let session = Session::new(&fake);
-            let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+            let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
             pipeline.exited(Cause::Other);
             pipeline.settled();
             assert_eq!(file(&library), None);
@@ -769,7 +769,7 @@ mod tests {
         let fake = Fake::new();
         let (_, library) = open(&folder);
         let session = Session::new(&fake);
-        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone()).unwrap();
+        let pipeline = Pipeline::spawn(library.clone(), session.engines.clone(), |_| {}).unwrap();
         let waker = pipeline.waker();
         waker.recorded(&recording(&id("recorded-9"), 1_000));
         session.offer(&path);
@@ -837,7 +837,7 @@ mod tests {
             let (_, library) = super::super::tests::open_at(&path);
             let fake = Fake::hearing(vec![Heard::Abort]);
             let session = Session::new(&fake);
-            let pipeline = Pipeline::spawn(library, session.engines.clone()).unwrap();
+            let pipeline = Pipeline::spawn(library, session.engines.clone(), |_| {}).unwrap();
             session.offer(path.join("model.bin").to_str().unwrap());
             pipeline.offered();
             pipeline.settled();

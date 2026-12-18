@@ -30,6 +30,24 @@ export const fr = {
     unsaved: "Écriture en cours…",
   },
 
+  arrival: {
+    unopened: "Nouvelle",
+    fromDevice: (name: string) => `De ${name}`,
+    fromAnother: "D’un autre appareil",
+    fromFile: "Depuis un fichier",
+    received: (count: number, name?: string) =>
+      count === 1
+        ? name === undefined
+          ? "Réunion reçue d’un autre appareil"
+          : `Réunion reçue de ${name}`
+        : name === undefined
+          ? `${count} réunions reçues d’un autre appareil`
+          : `${count} réunions reçues de ${name}`,
+    open: "Ouvrir",
+    show: "Voir",
+    waiting: (count: number) => (count === 1 ? "1 nouvelle réunion" : `${count} nouvelles réunions`),
+  },
+
   detail: {
     noSelectionTitle: "Aucune réunion sélectionnée",
     noSelectionBody: "Choisissez une réunion dans la liste, ou enregistrez-en une.",
@@ -91,6 +109,8 @@ export const fr = {
       "Le son de l’ordinateur n’est pas capté : seule votre voix est enregistrée, pas celle des autres participants de la visio.",
     interruptedBody: "Le son n’arrive plus. Ce qui a été entendu est gardé : vous pouvez reprendre ou arrêter.",
     dismiss: "Compris",
+    backToApp: "Revenir à Notitia",
+    floating: "Enregistrement en cours dans Notitia",
     problems: {
       denied:
         "L’accès au micro est refusé. Autorisez Notitia à utiliser le micro dans les réglages de confidentialité de votre système.",
@@ -282,15 +302,107 @@ export const fr = {
     askConsentHelp: "Recommandé : la voix des participants est une donnée personnelle.",
   },
 
+  conflicts: {
+    title: "Modifiée sur deux appareils",
+    close: "Fermer",
+    toCheck: "À vérifier",
+    kept: (subject: string, kept: string, lost: string) => `${subject} : la version ${kept} a été gardée, pas celle ${lost}.`,
+    keptOne: (subject: string) => `${subject} : deux versions différentes, une seule a été gardée.`,
+    ofHere: "de cet ordinateur",
+    ofDevice: (name: string) => `de « ${name} »`,
+    ofAnother: "d’un autre appareil",
+    meetingTitle: "Titre",
+    minutes: "Compte rendu",
+    transcript: "Transcription",
+    speakers: "Participants",
+    edited: "Texte retapé",
+    pinned: "Épingle",
+    folder: "Dossier",
+    tags: "Étiquettes",
+    trashed: "Corbeille",
+    done: (action: string) => `État de l’action « ${action} »`,
+    owner: (action: string) => `Responsable de l’action « ${action} »`,
+    due: (action: string) => `Échéance de l’action « ${action} »`,
+    someDone: "État d’une action",
+    someOwner: "Responsable d’une action",
+    someDue: "Échéance d’une action",
+    other: "Une autre modification",
+  },
+
   devices: {
-    body: "Reliez ce poste à votre téléphone pour retrouver vos réunions des deux côtés, sans compte et sans serveur.",
-    soon: "Bientôt",
-    generate: "Générer un QR code",
-    regenerate: "Générer un autre code",
-    previewNotice:
-      "Aperçu seulement : le lien entre appareils n’est pas encore actif (prochaine étape de l’équipe). Ce code ne donne accès à aucune donnée et ne relie rien.",
-    previewAlt: "QR code d’aperçu",
-    codeLabel: "Code d’aperçu",
+    mine: "Mes appareils",
+    none: "Aucun appareil relié pour l’instant.",
+    forget: "Retirer",
+    neverSynced: "Pas encore synchronisé",
+    syncedToday: (time: string) => `Synchronisé aujourd’hui à ${time}`,
+    syncedYesterday: (time: string) => `Synchronisé hier à ${time}`,
+    syncedOn: (day: string, time: string) => `Synchronisé le ${day} à ${time}`,
+    forgetTitle: (name: string) => `Retirer « ${name} » ?`,
+    forgetBody:
+      "Il ne recevra plus vos réunions, ni d’ici ni de vos autres appareils reliés. Ce qu’il a déjà reçu reste sur lui. Pour le relier de nouveau, il faudra scanner un nouveau QR code.",
+    linkPhone: "Relier un téléphone",
+    body: "Retrouvez vos réunions sur ce poste et sur votre téléphone, sans compte et sans serveur. Les deux appareils doivent être sur le même Wi-Fi.",
+    show: "Afficher le QR code",
+    qrAlt: "QR code pour relier un téléphone",
+    scan: "Dans Notitia sur votre téléphone, ouvrez Réglages, puis Mes appareils, et scannez ce code.",
+    left: (time: string) => `Ce code expire dans ${time}.`,
+    linked: "Téléphone relié. Vos réunions passent de l’un à l’autre.",
+    linkedTo: (name: string) => `${name} est relié. Vos réunions passent de l’un à l’autre.`,
+    another: "Relier un autre appareil",
+    newCode: "Afficher un nouveau code",
+    expired: "Ce code a expiré. Affichez-en un nouveau.",
+    cut: "La connexion a été coupée avant la fin. Rapprochez les appareils du Wi-Fi et réessayez.",
+    offline: "Ce poste n’est relié à aucun réseau. Connectez-le au Wi-Fi de votre téléphone.",
+    locked: "Le lien n’est pas possible sans la clé de vos réunions, gardée par le trousseau du système.",
+    failed: "Le QR code n’a pas pu être préparé.",
+    thisComputer: "Ordinateur",
+    refused: {
+      newer: "Le téléphone a une version plus récente de Notitia : mettez à jour l’app de ce poste.",
+      older: "Le téléphone a une version plus ancienne de Notitia : mettez-la à jour.",
+      forgotten: "Ce téléphone a été retiré de vos appareils. Scannez un nouveau code pour le relier de nouveau.",
+      unknown: "Ce téléphone n’est pas reconnu. Scannez un nouveau code.",
+      expired: "Ce code a expiré. Affichez-en un nouveau.",
+      broken: "La connexion a échoué. Réessayez avec un nouveau code.",
+      locked: "Le lien n’est pas possible pour l’instant sur l’un des deux appareils.",
+    },
+  },
+
+  file: {
+    send: "Envoyer vers un appareil",
+    // Shown in clear wherever the file goes: never the meeting's title nor its date.
+    name: "Réunion Notitia.notitia",
+    saveTitle: "Enregistrer la réunion à envoyer",
+    sendBody:
+      "Notitia enregistre la réunion dans un fichier chiffré, à envoyer comme vous voulez : clé USB, messagerie ou partage. Pour l’ouvrir, il faudra le code qui s’affichera ensuite.",
+    unfinished: "La transcription ou le compte rendu ne sont pas finis : le fichier part avec ce qui est déjà écrit.",
+    save: "Enregistrer le fichier…",
+    saving: "Préparation du fichier…",
+    written: "Fichier enregistré. Pour l’ouvrir, il faudra ce code : donnez-le à part, de vive voix ou par message.",
+    writtenNoAudio: "Fichier enregistré, sans l’audio, déjà effacé. Pour l’ouvrir, il faudra ce code : donnez-le à part, de vive voix ou par message.",
+    codeLabel: (spelled: string) => `Code : ${spelled}`,
+    copy: "Copier",
+    copied: "Copié",
+    unavailable: "Cette réunion ne peut pas partir pour l’instant.",
+    unwritable: "Ce dossier n’accepte pas le fichier. Choisissez-en un autre.",
+    failed: "Le fichier n’a pas pu être préparé. Réessayez.",
+    byFile: "Par fichier",
+    byFileBody:
+      "Sans Wi-Fi commun, ou pour donner une réunion à un collègue : ouvrez-la, puis « Envoyer vers un appareil ». Une réunion reçue s’ouvre ici, ou en glissant son fichier sur la fenêtre.",
+    pick: "Ouvrir une réunion reçue…",
+    pickTitle: "Choisir la réunion reçue",
+    openTitle: "Ouvrir une réunion reçue",
+    openBody: "Tapez le code que vous a donné la personne qui vous l’a envoyée.",
+    code: "Code",
+    open: "Ouvrir la réunion",
+    opening: "Ouverture de la réunion…",
+    wrongCode: "Ce code n’ouvre pas ce fichier. Vérifiez-le avec la personne qui vous l’a envoyé.",
+    deleted: "Cette réunion a été supprimée sur cet ordinateur.",
+    told: {
+      foreign: "Ce fichier n’est pas une réunion envoyée par Notitia.",
+      newer: "Ce fichier vient d’une version plus récente de Notitia. Mettez l’app à jour pour l’ouvrir.",
+      damaged: "Ce fichier est abîmé ou incomplet. Demandez qu’on vous le renvoie.",
+      failed: "La réunion n’a pas pu être ouverte. Réessayez.",
+    },
   },
 };
 

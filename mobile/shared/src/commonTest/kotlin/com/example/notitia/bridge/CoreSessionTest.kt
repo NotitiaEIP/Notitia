@@ -9,6 +9,8 @@ import com.example.notitia.ai.OfferedEngine
 import com.example.notitia.ai.Said
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.Abilities
+import com.example.notitia.meeting.KeepAudio
+import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
 import com.example.notitia.meeting.meeting
@@ -101,6 +103,36 @@ class CoreSessionTest {
         assertEquals(RecorderState.Failed(RecordingProblem.Unavailable), session.recorder.value)
         session.send(Command.Dismiss)
         assertEquals(RecorderState.Idle, session.recorder.value)
+    }
+
+    // What a link carries is a change; what each synchronisation tells again never is, or every one would start another.
+    @Test
+    fun onlyWhatALinkCarriesIsCountedAsAChange() {
+        val core = FakeCore(meeting("recorded-1"), meeting("recorded-3"))
+        val session = CoreSession(core, directory = "meetings", key = { ByteArray(32) }, calls = Dispatchers.Unconfined)
+        fun counted(event: CoreEvent): Long {
+            val before = session.changes.value
+            core.tell(event)
+            return session.changes.value - before
+        }
+        val computer = LinkedDevice("computer-key", "computer-1", "Ordinateur de Clément")
+        assertEquals(1, counted(CoreEvent.Devices(listOf(computer))))
+        assertEquals(0, counted(CoreEvent.Devices(listOf(computer.copy(syncedAt = fakeStart, address = "192.168.1.20:4242")))))
+        assertEquals(0, counted(CoreEvent.Conflicts("phone-1", emptyList())))
+        // A choice of this phone alone, which no link carries.
+        assertEquals(0, counted(CoreEvent.Devices(listOf(computer.copy(syncedAt = fakeStart, address = "192.168.1.20:4242", syncByHand = true)))))
+        assertEquals(1, counted(CoreEvent.Devices(listOf(computer.copy(name = "MacBook de Clément")))))
+        assertEquals(1, counted(CoreEvent.Devices(emptyList())))
+        assertEquals(1, counted(CoreEvent.Settings(KeepAudio.Day)))
+        assertEquals(0, counted(CoreEvent.Settings(KeepAudio.Day)))
+        assertEquals(1, counted(CoreEvent.Changed(meeting("recorded-3"), at = 0)))
+        assertEquals(1, counted(CoreEvent.Removed(setOf("recorded-3"))))
+        // The meeting being recorded is not the link's until it stops.
+        core.tell(CoreEvent.Recorder(Phase.Recording, startedAt = fakeStart, meeting = "recorded-2"))
+        assertEquals(0, counted(CoreEvent.Changed(meeting("recorded-2"), at = 0)))
+        assertEquals(1, counted(CoreEvent.Changed(meeting("recorded-1"), at = 1)))
+        core.tell(CoreEvent.Recorder(Phase.Idle))
+        assertEquals(1, counted(CoreEvent.Changed(meeting("recorded-2"), at = 0)))
     }
 
     // The core tells them one at a time, from the thread of a call or the recorder's. Were they told at once, none

@@ -27,6 +27,7 @@ class NudgeTest {
         status = MeetingStatus.Ready(),
     )
 
+    // Whom and about what is the board's: TrackedActionTest and core/src/actions.rs.
     private fun tracked(
         text: String,
         owner: String? = "Nathan",
@@ -34,7 +35,10 @@ class NudgeTest {
         done: Boolean = false,
         meeting: MeetingListItem = meeting("Point produit", 20),
         index: Int = 0,
-    ) = TrackedAction(ActionId(meeting.id, "$index"), MinutesAction("$index", text, owner, due, done), meeting)
+        nudgeable: Boolean = owner != null && !done,
+    ) = TrackedAction(
+        ActionId(meeting.id, "$index"), MinutesAction("$index", text, owner, due, done), meeting, nudgeable = nudgeable,
+    )
 
     private val words = NudgeWords(
         hello = "Bonjour %1\$s,",
@@ -47,16 +51,16 @@ class NudgeTest {
         date = { "${it.day}/${it.month.ordinal + 1}" },
     )
 
-    // As the core gives someone: their open actions in its order, the ones just ticked still among them.
+    // As the core gives someone: their open actions in its order, the ones just ticked still among them. The key is
+    // the core's, which a nudge never reads.
     private fun person(vararg open: TrackedAction): PersonActions {
         val name = open.first().action.owner
-        return PersonActions(name?.let(::personKey), name, open.toList(), late = 0, done = 0, total = open.size)
+        return PersonActions(name?.lowercase(), name, open.toList(), late = 0, done = 0, total = open.size)
     }
 
     @Test
-    fun nobodyIsNudgedAboutAnActionWithoutOwnerOrAlreadyDone() {
-        assertNull(nudgeFor(tracked("Relire le devis", owner = null), paris))
-        assertNull(nudgeFor(tracked("Relire le devis", done = true), paris))
+    fun nobodyIsNudgedAboutWhatTheBoardDoesNotOffer() {
+        assertNull(nudgeFor(tracked("Relire le devis", nudgeable = false), paris))
     }
 
     @Test
@@ -87,17 +91,18 @@ class NudgeTest {
         )
     }
 
+    // In the core's order, each meeting where its first action is: the order itself is tested in Rust.
     @Test
-    fun theMeetingWithTheMostPressingActionComesFirstAndTheUndatedOnesLast() {
+    fun eachMeetingComesWhereItsFirstActionIs() {
         val review = meeting("Revue", 22)
         val client = meeting("Client", 19)
         val sprint = meeting("Sprint", 21)
         val nudge = nudgeFor(
             person(
-                tracked("a", due = LocalDate(2026, 10, 30), meeting = review),
-                tracked("b", due = null, meeting = sprint),
                 tracked("c", due = LocalDate(2026, 10, 28), meeting = client),
+                tracked("a", due = LocalDate(2026, 10, 30), meeting = review),
                 tracked("d", due = LocalDate(2026, 11, 2), meeting = client, index = 1),
+                tracked("b", due = null, meeting = sprint),
             ),
             paris,
         )

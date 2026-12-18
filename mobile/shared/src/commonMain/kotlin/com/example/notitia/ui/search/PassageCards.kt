@@ -35,6 +35,7 @@ import com.example.notitia.ui.recording.timerText
 import com.example.notitia.ui.theme.NotitiaPreviews
 import com.example.notitia.ui.theme.NotitiaTheme
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Instant
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.search_quote
@@ -45,8 +46,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun FoundMeetingCard(
     meeting: MeetingListItem,
-    passages: List<Passage>,
-    query: String,
+    lines: List<FoundLine>,
     now: Instant,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -61,7 +61,7 @@ fun FoundMeetingCard(
             modifier = Modifier.padding(top = NotitiaTheme.spacing.m),
             verticalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.m),
         ) {
-            passages.forEach { PassageLine(it, highlighted(it.text, highlights(it.text, query))) }
+            lines.forEach { PassageLine(it.at, it.speaker, highlighted(it.said)) }
         }
     }
 }
@@ -99,7 +99,8 @@ fun SourceCard(
             CardChevron()
         }
         PassageLine(
-            passage = passage,
+            at = passage.at,
+            speaker = passage.speaker,
             text = AnnotatedString(stringResource(Res.string.search_quote, passage.text)),
             modifier = Modifier.padding(top = NotitiaTheme.spacing.s),
         )
@@ -130,15 +131,16 @@ fun CitationBadge(number: Int, modifier: Modifier = Modifier) {
 }
 
 // "12:04 • Adam Le budget…": wrapped lines start under the text, not under the time. Screen readers get it
-// in one go, with pauses: "12:04, Adam, Le budget…".
+// in one go, with pauses: "12:04, Adam, Le budget…". Without a speaker, until the voices are told apart (E2), neither
+// the dot nor a name.
 @Composable
-private fun PassageLine(passage: Passage, text: AnnotatedString, modifier: Modifier = Modifier) {
+private fun PassageLine(at: Duration, speaker: String?, text: AnnotatedString, modifier: Modifier = Modifier) {
     val typography = NotitiaTheme.typography
-    val time = timerText(passage.at)
+    val time = timerText(at)
     // As tall as the first line, so the dot stays centred on it whatever the text size.
     val firstLine = with(LocalDensity.current) { typography.callout.lineHeight.toDp() }
     Row(
-        modifier = modifier.clearAndSetSemantics { contentDescription = spokenList(listOf(time, passage.name, text.text)) },
+        modifier = modifier.clearAndSetSemantics { contentDescription = spokenList(listOfNotNull(time, speaker, text.text)) },
         horizontalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.s),
     ) {
         Text(
@@ -147,13 +149,17 @@ private fun PassageLine(passage: Passage, text: AnnotatedString, modifier: Modif
             color = NotitiaTheme.colors.textTertiary,
             modifier = Modifier.alignByBaseline(),
         )
-        Box(Modifier.height(firstLine), contentAlignment = Alignment.Center) {
-            SpeakerDot(NotitiaTheme.people.of(passage.name))
+        if (speaker != null) {
+            Box(Modifier.height(firstLine), contentAlignment = Alignment.Center) {
+                SpeakerDot(NotitiaTheme.people.of(speaker))
+            }
         }
         Text(
             text = buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = typography.bodyStrong.fontWeight)) { append(passage.name) }
-                append(" ")
+                if (speaker != null) {
+                    withStyle(SpanStyle(fontWeight = typography.bodyStrong.fontWeight)) { append(speaker) }
+                    append(" ")
+                }
                 append(text)
             },
             style = typography.callout,
@@ -162,8 +168,9 @@ private fun PassageLine(passage: Passage, text: AnnotatedString, modifier: Modif
     }
 }
 
+// The words found as the core cut them: no app counts characters its own way.
 @Composable
-private fun highlighted(text: String, ranges: List<IntRange>): AnnotatedString {
+private fun highlighted(said: List<LinePart>): AnnotatedString {
     val colors = NotitiaTheme.colors
     val found = SpanStyle(
         fontWeight = NotitiaTheme.typography.bodyStrong.fontWeight,
@@ -171,8 +178,7 @@ private fun highlighted(text: String, ranges: List<IntRange>): AnnotatedString {
         background = colors.accentSoft,
     )
     return buildAnnotatedString {
-        append(text)
-        ranges.forEach { addStyle(found, it.first, it.last + 1) }
+        said.forEach { part -> if (part.hit) withStyle(found) { append(part.text) } else append(part.text) }
     }
 }
 
@@ -185,8 +191,8 @@ private fun FoundMeetingCardPreview() = NotitiaTheme {
         modifier = Modifier.background(NotitiaTheme.colors.background).padding(NotitiaTheme.spacing.l),
         verticalArrangement = Arrangement.spacedBy(NotitiaTheme.spacing.s),
     ) {
-        groupByMeeting(findPassages("budget", samplePassages), meetings).take(2).forEach { (meeting, passages) ->
-            FoundMeetingCard(meeting, passages, query = "budget", now = now, onClick = {})
+        sampleFound("budget", now).take(2).forEach { found ->
+            FoundMeetingCard(meetings.first { it.id == found.meetingId }, found.lines, now = now, onClick = {})
         }
     }
 }
@@ -195,7 +201,7 @@ private fun FoundMeetingCardPreview() = NotitiaTheme {
 @Composable
 private fun SourceCardPreview() = NotitiaTheme {
     val now = Clock.System.now()
-    val passage = samplePassages[1]
+    val passage = sampleAnswer(now).sources.first()
     Box(Modifier.background(NotitiaTheme.colors.background).padding(NotitiaTheme.spacing.l)) {
         SourceCard(
             number = 1,

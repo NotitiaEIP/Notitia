@@ -1,23 +1,19 @@
-// What a day makes of the actions of every meeting: the board of the Actions tab, by due date and by person, and what
-// is late in each meeting. Worked out here from the day the app gives, so that no app works it out again.
-// docs/adr/0017-tableau-des-actions.md.
-
-mod person;
-
-// For the tests of the example the apps share, and for them alone.
-#[cfg(test)]
-pub(crate) use person::key as person_key;
+// What a day makes of the actions of every meeting: the board of the Actions tab, by due date and by person, what
+// is late in each meeting, what rings and the days an action may be due on. Worked out here from the day the app
+// gives, so that no app works it out again. docs/adr/0017-tableau-des-actions.md.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ptr;
 
 use serde::{Deserialize, Serialize};
-use time::{Date, UtcDateTime};
+use time::{Date, Month, UtcDateTime};
 
 use crate::meeting::{Action, ActionId, Meeting, MeetingId, MinutesState, civil_date};
+use crate::{minutes, people};
 
 // An action is known by its meeting as well: two meetings may each hold an action `0`.
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub struct ActionKey {
     pub meeting: MeetingId,
@@ -98,6 +94,22 @@ pub struct Grouped {
     actions: Vec<Placed>,
 }
 
+// The actions due on a day that ring the day before, by reference only: their words would show on a lock screen and on
+// a watch (product rule 1). The hour and the notification are each app's.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Reminder {
+    #[serde(with = "civil_date::required")]
+    due: Date,
+    actions: Vec<ActionKey>,
+}
+
+// A day as every app writes it: 2026-10-26.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(transparent)]
+struct Day(#[serde(with = "civil_date::required")] Date);
+
 // The actions of one owner across every meeting. No key and no name for the actions nobody owns.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -107,7 +119,8 @@ pub struct Person {
     // The spelling of the latest meeting: the last the user wrote or kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    // What is still to do, and what was just ticked.
+    // What is still to do, and what was just ticked. Grouped by meeting in this order, what is not done is a nudge: the
+    // meeting of the most pressing action first, those without a due date last.
     open: Vec<Placed>,
     late: usize,
     done: usize,
@@ -135,6 +148,42 @@ pub struct Board {
     people: Vec<Person>,
     // Only the meetings with an action late and not done, ticked ones that linger left out.
     late_by_meeting: BTreeMap<MeetingId, usize>,
+    // By due day, the soonest first.
+    reminders: Vec<Reminder>,
+    // The days an action may be due on (`may_be_due`): from the day of its meeting, for each meeting that holds one, to
+    // the same last day for all.
+    due_from: BTreeMap<MeetingId, Day>,
+    #[serde(with = "civil_date::required")]
+    due_until: Date,
+}
+
+// Nothing is due before the meeting that agreed to it, on the calendar where it was recorded, and Notitia follows a
+// working year, not a lifetime. The board tells these bounds and Edit::SetDue holds to them, so that an app that
+// offers only these days is never refused.
+pub(crate) fn may_be_due(meeting: &Meeting, due: Date, today: Date) -> bool {
+    (first_due(meeting)..=latest_due(today)).contains(&due)
+}
+
+fn first_due(meeting: &Meeting) -> Date {
+    minutes::day(meeting)
+}
+
+// A year after 29 February is the 28th, as on a calendar. Past the last year this core can write, its last day.
+fn latest_due(today: Date) -> Date {
+    let next = today.year() + 1;
+    today.replace_year(next).or_else(|_| Date::from_calendar_date(next, Month::February, 28)).unwrap_or(Date::MAX)
+}
+
+// Sorted pairs cut where the key changes, each run in its order.
+fn runs<K: PartialEq, T>(sorted: impl IntoIterator<Item = (K, T)>) -> Vec<(K, Vec<T>)> {
+    let mut runs: Vec<(K, Vec<T>)> = Vec::new();
+    for (key, item) in sorted {
+        match runs.last_mut() {
+            Some((last, held)) if *last == key => held.push(item),
+            _ => runs.push((key, vec![item])),
+        }
+    }
+    runs
 }
 
 // An action with the meeting that agreed to it, and its place among that meeting's actions.
@@ -163,6 +212,16 @@ impl<'a> Tracked<'a> {
     // Past its due date, done or not: what the late group holds, and what a person counts late among what is shown.
     fn is_late(&self, today: Date) -> bool {
         self.action.due.is_some_and(|due| DueGroup::of(due, today) == DueGroup::Late)
+    }
+
+    // Its due day while it rings: asked for, not done, and kept until that day is over, so that a notification shown
+    // the day before stays up until then.
+    fn rings_on(&self, today: Date) -> Option<Date> {
+        self.action.due.filter(|due| self.action.reminder && !self.action.done && *due >= today)
+    }
+
+    fn key(&self) -> ActionKey {
+        ActionKey { meeting: self.meeting.id.clone(), action: self.action.id.clone() }
     }
 
     // Nobody, for a blank name: the user cannot write one, a model or an old file may.
@@ -218,14 +277,11 @@ impl Board {
         to_complete.sort_by_key(|tracked| tracked.place());
         dated.sort_by_key(|(due, tracked)| (*due, tracked.place()));
 
-        let mut groups: Vec<Grouped> = Vec::new();
-        for (due, tracked) in dated {
-            let group = DueGroup::of(due, today);
-            match groups.last_mut() {
-                Some(last) if last.group == group => last.actions.push(Placed::of(tracked, today)),
-                _ => groups.push(Grouped { group, actions: vec![Placed::of(tracked, today)] }),
-            }
-        }
+        let groups: Vec<Grouped> =
+            runs(dated.into_iter().map(|(due, tracked)| (DueGroup::of(due, today), Placed::of(tracked, today))))
+                .into_iter()
+                .map(|(group, actions)| Grouped { group, actions })
+                .collect();
         let late =
             groups.iter().find(|grouped| grouped.group == DueGroup::Late).map_or(0, |grouped| grouped.actions.len());
 
@@ -233,6 +289,21 @@ impl Board {
         for item in tracked.iter().filter(|item| !item.action.done && item.is_late(today)) {
             *late_by_meeting.entry(item.meeting.id.clone()).or_insert(0) += 1;
         }
+
+        // Of every action, not only those shown: one ticked that lingers is done, and rings no more.
+        let mut ringing: Vec<(Date, &Tracked)> =
+            tracked.iter().filter_map(|tracked| tracked.rings_on(today).map(|due| (due, tracked))).collect();
+        ringing.sort_by_key(|(due, tracked)| (*due, tracked.place()));
+        let reminders = runs(ringing.into_iter().map(|(due, tracked)| (due, tracked.key())))
+            .into_iter()
+            .map(|(due, actions)| Reminder { due, actions })
+            .collect();
+
+        // Tracked::all holds the actions of a meeting together.
+        let due_from = tracked
+            .chunk_by(|one, next| ptr::eq(one.meeting, next.meeting))
+            .map(|held| (held[0].meeting.id.clone(), Day(first_due(held[0].meeting))))
+            .collect();
 
         Self {
             today,
@@ -243,6 +314,9 @@ impl Board {
             late,
             people: people_of(&tracked, &lingering, today),
             late_by_meeting,
+            reminders,
+            due_from,
+            due_until: latest_due(today),
         }
     }
 }
@@ -253,7 +327,7 @@ fn people_of(tracked: &[Tracked], lingering: &Lingering, today: Date) -> Vec<Per
     let mut nobody = Vec::new();
     for tracked in tracked {
         match tracked.owner() {
-            Some(name) => owned.entry(person::key(name)).or_default().push(tracked),
+            Some(name) => owned.entry(people::key(name)).or_default().push(tracked),
             None => nobody.push(tracked),
         }
     }
@@ -317,6 +391,7 @@ mod tests {
         owner: Option<&'static str>,
         due: Option<Date>,
         done: bool,
+        reminder: bool,
         meeting_at: UtcDateTime,
     }
 
@@ -325,7 +400,7 @@ mod tests {
     }
 
     fn undated(text: &'static str) -> Spec {
-        Spec { text, owner: Some("Nathan"), due: None, done: false, meeting_at: at(20, 10) }
+        Spec { text, owner: Some("Nathan"), due: None, done: false, reminder: false, meeting_at: at(20, 10) }
     }
 
     impl Spec {
@@ -335,6 +410,10 @@ mod tests {
 
         fn owner(self, owner: Option<&'static str>) -> Self {
             Self { owner, ..self }
+        }
+
+        fn reminded(self) -> Self {
+            Self { reminder: true, ..self }
         }
 
         fn meeting(self, meeting_at: UtcDateTime) -> Self {
@@ -354,7 +433,7 @@ mod tests {
                     owner: spec.owner.map(Into::into),
                     due: spec.due,
                     done: spec.done,
-                    reminder: false,
+                    reminder: spec.reminder,
                     source: None,
                     marks: Marks::default(),
                     extra: Extra::new(),
@@ -698,9 +777,12 @@ mod tests {
                 ..meeting("m99")
             });
         }
+        meetings.push(meeting_with("w3", at(20, 10), &[]));
         let refs: Vec<&Meeting> = meetings.iter().collect();
         let board = Board::of(&refs, &Ask { today: TODAY, lingering: Vec::new() });
         assert_eq!((board.open, board.done.len(), board.people.len()), (1, 0, 1));
+        // Nor any day to be due on.
+        assert_eq!(board.due_from.keys().map(MeetingId::as_str).collect::<Vec<_>>(), ["m00"]);
     }
 
     #[test]
@@ -731,6 +813,113 @@ mod tests {
         let board = scene.board(TODAY, &[1]);
         assert_eq!(scene.said(&board.groups[0].actions), ["seconde"]);
         assert_eq!(scene.said(&board.done), ["première"]);
+    }
+
+    // Each day that rings, with the meetings of its actions.
+    fn rung(board: &Board) -> Vec<(Date, Vec<&str>)> {
+        board
+            .reminders
+            .iter()
+            .map(|reminder| (reminder.due, reminder.actions.iter().map(|key| key.meeting.as_str()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn the_actions_due_the_same_day_share_one_reminder() {
+        let scene = Scene(vec![
+            on("dans une semaine, sans responsable", in_days(7)).owner(None).reminded(),
+            on("demain, réunion récente", in_days(1)).reminded().meeting(at(23, 10)),
+            on("demain, réunion ancienne", in_days(1)).reminded().meeting(at(19, 10)),
+        ]);
+        assert_eq!(rung(&scene.today()), [(in_days(1), vec!["m02", "m01"]), (in_days(7), vec!["m00"])]);
+    }
+
+    #[test]
+    fn a_done_late_or_unasked_action_has_no_reminder() {
+        let scene = Scene(vec![
+            on("faite", in_days(3)).reminded().done(),
+            on("en retard", in_days(-1)).reminded(),
+            on("pas demandé", in_days(3)),
+            // The core never keeps a reminder without its date (Edit::SetDue), but another app's file may.
+            undated("sans date").reminded(),
+        ]);
+        assert!(scene.today().reminders.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_due_today_stays_so_its_notification_stays_up() {
+        let scene = Scene(vec![on("aujourd’hui", TODAY).reminded()]);
+        assert_eq!(rung(&scene.today()), [(TODAY, vec!["m00"])]);
+        assert!(scene.board(in_days(1), &[]).reminders.is_empty());
+    }
+
+    #[test]
+    fn a_just_ticked_action_rings_no_more_though_it_keeps_its_place() {
+        let scene = Scene(vec![on("cochée", in_days(2)).reminded().done(), on("autre", in_days(2)).reminded()]);
+        let board = scene.board(TODAY, &[0]);
+        assert_eq!(rung(&board), [(in_days(2), vec!["m01"])]);
+        assert_eq!(scene.said(&board.groups[0].actions), ["cochée", "autre"]);
+    }
+
+    // As the phone's dueDateRange was: from the day of the meeting to a year after today, both included.
+    #[test]
+    fn a_due_date_runs_from_the_meeting_day_to_a_year_after_today() {
+        let scene = Scene(vec![on("a", in_days(1)).meeting(at(23, 10))]);
+        let board = scene.today();
+        assert_eq!(board.due_from.values().collect::<Vec<_>>(), [&Day(in_days(-3))]);
+        assert_eq!(board.due_until, date!(2027 - 10 - 26));
+        let meeting = &scene.meetings()[0];
+        let offered = [in_days(-4), in_days(-3), date!(2027 - 10 - 26), date!(2027 - 10 - 27)]
+            .map(|day| may_be_due(meeting, day, TODAY));
+        assert_eq!(offered, [false, true, true, false]);
+    }
+
+    #[test]
+    fn a_year_after_29_february_is_28_february() {
+        assert_eq!(latest_due(date!(2028 - 02 - 29)), date!(2029 - 02 - 28));
+        assert_eq!(latest_due(date!(2027 - 02 - 28)), date!(2028 - 02 - 28));
+        assert_eq!(latest_due(Date::MAX), Date::MAX);
+    }
+
+    // On the calendar where it was recorded, whatever the time zone of the phone now: late on 19 October in UTC is the
+    // 20th in Paris. In UTC for a meeting from before the core kept the offset.
+    #[test]
+    fn the_first_due_day_is_the_day_of_the_meeting_where_it_was_recorded() {
+        let late_evening = UtcDateTime::new(date!(2026 - 10 - 19), Time::from_hms(22, 30, 0).unwrap());
+        let first_day = |offset_minutes| {
+            let meeting = Meeting { offset_minutes, ..meeting_with("m00", late_evening, &[undated("a")]) };
+            board_of(&[meeting]).due_from.into_values().collect::<Vec<_>>()
+        };
+        assert_eq!(first_day(Some(120)), [Day(date!(2026 - 10 - 20))]);
+        assert_eq!(first_day(None), [Day(date!(2026 - 10 - 19))]);
+    }
+
+    // The meetings of what someone has to do, each where its first action is: the order of a nudge (Nudge.kt).
+    fn nudged<'a>(meetings: &'a [Meeting], open: &'a [Placed]) -> Vec<&'a str> {
+        let mut order: Vec<&str> = Vec::new();
+        for placed in open {
+            let meeting = meetings.iter().find(|meeting| meeting.id == placed.meeting).unwrap();
+            let MinutesState::Written { minutes } = &meeting.minutes else { panic!("minutes not written") };
+            let done = minutes.actions.iter().find(|action| action.id == placed.action).unwrap().done;
+            if !done && !order.contains(&meeting.id.as_str()) {
+                order.push(meeting.id.as_str());
+            }
+        }
+        order
+    }
+
+    #[test]
+    fn the_meeting_with_the_most_pressing_action_comes_first_and_the_undated_ones_last() {
+        let adam = |text, due: Option<Date>| Spec { due, ..undated(text) }.owner(Some("Adam"));
+        let meetings = [
+            meeting_with("review", at(22, 10), &[adam("a", Some(in_days(4)))]),
+            meeting_with("client", at(19, 10), &[adam("c", Some(in_days(2))), adam("d", Some(in_days(7)))]),
+            meeting_with("sprint", at(21, 10), &[adam("b", None)]),
+            meeting_with("done", at(18, 10), &[adam("faite", Some(in_days(1))).done()]),
+        ];
+        let board = board_of(&meetings);
+        assert_eq!(nudged(&meetings, &board.people[0].open), ["client", "review", "sprint"]);
+        assert_eq!(said_in(&meetings, &board.people[0].open), ["c", "a", "d", "b"]);
     }
 
     // Every action of a written meeting is told once: open ones in the groups or to complete, done ones apart.
@@ -777,6 +966,7 @@ mod tests {
                     owner: owners[draw.below(owners.len())],
                     due: (draw.below(4) != 0).then(|| in_days(draw.below(60) as i64 - 30)),
                     done: draw.below(3) == 0,
+                    reminder: draw.below(2) == 0,
                     // Few distinct starts, so that ties are the rule.
                     meeting_at: at(1 + draw.below(5) as u8, draw.below(3) as u8),
                 })
@@ -819,7 +1009,7 @@ mod tests {
             let mut by_key: BTreeMap<String, (usize, usize)> = BTreeMap::new();
             for spec in &scene.0 {
                 let name = spec.owner.map(str::trim).filter(|name| !name.is_empty());
-                let entry = by_key.entry(name.map(person::key).unwrap_or_default()).or_default();
+                let entry = by_key.entry(name.map(people::key).unwrap_or_default()).or_default();
                 entry.0 += 1;
                 entry.1 += usize::from(spec.done);
             }
@@ -871,6 +1061,9 @@ mod tests {
                 {"open": [{"meeting": "m01", "action": "0"}], "late": 0, "done": 0, "total": 1},
             ],
             "lateByMeeting": {"m00": 1},
+            "reminders": [],
+            "dueFrom": {"m00": "2026-10-20", "m01": "2026-10-20", "m02": "2026-10-20"},
+            "dueUntil": "2027-10-26",
         });
         assert_eq!(told, expected);
     }
@@ -907,7 +1100,7 @@ mod tests {
             owner: spec.owner.map(Into::into),
             due: spec.due,
             done: spec.done,
-            reminder: false,
+            reminder: spec.reminder,
             source: None,
             marks: Marks::default(),
             extra: Extra::new(),
@@ -990,6 +1183,7 @@ mod tests {
                             owner: owners[draw.below(owners.len())],
                             due: (draw.below(3) != 0).then(|| in_days(draw.below(30) as i64 - 15)),
                             done: draw.below(3) == 0,
+                            reminder: draw.below(2) == 0,
                             meeting_at: at(1, 0),
                         })
                         .collect();
@@ -1053,6 +1247,66 @@ mod tests {
                     (due.is_none(), due, started_at, id, rank)
                 };
                 assert!(person.open.iter().map(open).is_sorted(), "case {case}: a person is out of order");
+
+                // A nudge: each meeting by its most pressing action still to do, those without a due date last.
+                let pressing = |meeting: &str| {
+                    let meeting = meetings.iter().find(|held| held.id.as_str() == meeting).unwrap();
+                    let todo = person.open.iter().filter(|placed| placed.meeting == meeting.id);
+                    let todo: Vec<(Option<Date>, bool)> = todo
+                        .map(|placed| {
+                            let MinutesState::Written { minutes } = &meeting.minutes else { panic!("not written") };
+                            let action = minutes.actions.iter().find(|action| action.id == placed.action).unwrap();
+                            (action.due, action.done)
+                        })
+                        .collect();
+                    let first = todo.iter().filter(|(_, done)| !done).filter_map(|(due, _)| *due).min();
+                    (first.is_none(), first, meeting.started_at, meeting.id.clone())
+                };
+                assert!(
+                    nudged(&meetings, &person.open).into_iter().map(pressing).is_sorted(),
+                    "case {case}: a nudge is out of order"
+                );
+            }
+
+            // What rings: every action asked for, not done and not past, once, by day and then by place.
+            let mut expected: Vec<(Date, String, String)> = Vec::new();
+            for meeting in &meetings {
+                let MinutesState::Written { minutes } = &meeting.minutes else { continue };
+                let mut held = HashSet::new();
+                for action in minutes.actions.iter().filter(|action| held.insert(&action.id)) {
+                    if let Some(due) = action.due.filter(|due| action.reminder && !action.done && *due >= TODAY) {
+                        expected.push((due, meeting.id.as_str().to_owned(), action.id.as_str().to_owned()));
+                    }
+                }
+            }
+            let rings: Vec<(Date, String, String)> = board
+                .reminders
+                .iter()
+                .flat_map(|reminder| {
+                    let key = |key: &ActionKey| {
+                        (reminder.due, key.meeting.as_str().to_owned(), key.action.as_str().to_owned())
+                    };
+                    reminder.actions.iter().map(key)
+                })
+                .collect();
+            let mut sorted = rings.clone();
+            sorted.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(sorted, expected, "case {case}: what rings");
+            assert!(board.reminders.iter().all(|reminder| !reminder.actions.is_empty()), "case {case}");
+            assert!(board.reminders.windows(2).all(|pair| pair[0].due < pair[1].due), "case {case}: days in order");
+            for reminder in &board.reminders {
+                let placed: Vec<Placed> = reminder
+                    .actions
+                    .iter()
+                    .map(|key| Placed {
+                        meeting: key.meeting.clone(),
+                        action: key.action.clone(),
+                        group: None,
+                        days_late: None,
+                    })
+                    .collect();
+                assert!(placed.iter().map(key).is_sorted(), "case {case}: a day out of order");
             }
 
             let mut shuffled = meetings.clone();

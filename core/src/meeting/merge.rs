@@ -1,18 +1,18 @@
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::mem;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::{Date, UtcDateTime};
 
 use super::stamp::Mark;
 use super::stamp::register::{Lost, Version};
-use super::{Extra, Marks, Meeting, MeetingId, MinutesState, TranscriptLine, civil_date, instant, key};
+use super::{Edited, Extra, Marks, Meeting, MeetingId, MinutesState, TranscriptLine, civil_date, instant, key};
 
 // Two devices disagreed on a value, and the one kept had not seen the other: the key, and the two devices. Never a
 // word of the meeting (product rule 1). Where and when the user learns of it is US-103's.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct Conflict {
     pub what: String,
@@ -101,8 +101,10 @@ impl Merger {
         let title = self.register(key::TITLE, a.title, b.title);
         let speakers = self.register(key::SPEAKERS, a.speakers, b.speakers);
         let minutes = self.minutes(a.minutes, b.minutes);
+        let (edited, edited_marks) = self.edited(a.edited, b.edited);
         let (modified_at, device) = a.changed.max(b.changed);
         let (extra, mut marks) = self.keyed("", a.unknown, b.unknown);
+        marks.put_within(key::EDITED, edited_marks);
         marks.put(key::RECORDING, recording.mark);
         marks.put(key::TITLE, title.mark);
         marks.put(key::SPEAKERS, speakers.mark);
@@ -130,10 +132,53 @@ impl Merger {
             marks,
             title: title.value,
             speakers: speakers.value,
+            edited,
             minutes: minutes.value,
             transcript,
             extra,
         }
+    }
+
+    // Each value retyped is a register: the summary, the decisions, and each line by its place. Its marks come and go
+    // named without `edited/`, as `Retyped` holds them.
+    fn edited(&mut self, a: Retyped, b: Retyped) -> (Edited, Marks) {
+        let (Retyped { edited: a, marks: mut marks_a }, Retyped { edited: b, marks: mut marks_b }) = (a, b);
+        let summary = self.register(
+            key::edited(key::SUMMARY),
+            Version { value: a.summary, mark: marks_a.take(key::SUMMARY) },
+            Version { value: b.summary, mark: marks_b.take(key::SUMMARY) },
+        );
+        let decisions = self.register(
+            key::edited(key::DECISIONS),
+            Version { value: a.decisions, mark: marks_a.take(key::DECISIONS) },
+            Version { value: b.decisions, mark: marks_b.take(key::DECISIONS) },
+        );
+        // A line put back to the core's text keeps its mark, which carries the putting back to the other devices.
+        let (mut lines_a, mut lines_b) = (marks_a.take_within(key::LINES), marks_b.take_within(key::LINES));
+        let places = lines_a.keys().chain(lines_b.keys()).filter_map(|place| place.parse::<u64>().ok());
+        let places: BTreeSet<u64> = places.chain(a.lines.keys().copied()).chain(b.lines.keys().copied()).collect();
+        let (mut texts_a, mut texts_b) = (a.lines, b.lines);
+        let (mut lines, mut line_marks) = (BTreeMap::new(), Marks::default());
+        for at_ms in places {
+            let place = at_ms.to_string();
+            let kept = self.register(
+                key::edited_line(at_ms),
+                Version { value: texts_a.remove(&at_ms), mark: lines_a.take(&place) },
+                Version { value: texts_b.remove(&at_ms), mark: lines_b.take(&place) },
+            );
+            if let Some(text) = kept.value {
+                lines.insert(at_ms, text);
+            }
+            line_marks.put(&place, kept.mark);
+        }
+        // A place written otherwise than as a number, by a newer app: kept as any value it alone knows.
+        marks_a.put_within(key::LINES, lines_a);
+        marks_b.put_within(key::LINES, lines_b);
+        let (extra, mut marks) = self.keyed(key::EDITED, (a.extra, marks_a), (b.extra, marks_b));
+        marks.put_within(key::LINES, line_marks);
+        marks.put(key::SUMMARY, summary.mark);
+        marks.put(key::DECISIONS, decisions.mark);
+        (Edited { summary: summary.value, decisions: decisions.value, lines, extra }, marks)
     }
 
     // Written minutes win over any other state. The corrections of their actions merge only between versions of the
@@ -268,8 +313,15 @@ struct Parts {
     erased: Option<UtcDateTime>,
     changed: (UtcDateTime, String),
     recorded_on: Option<String>,
+    edited: Retyped,
     // What a newer app added, and the marks of what this one does not know.
     unknown: (Extra, Marks),
+}
+
+// What the user retyped, and the marks of its values named without `edited/`.
+struct Retyped {
+    edited: Edited,
+    marks: Marks,
 }
 
 impl From<Meeting> for Parts {
@@ -288,10 +340,12 @@ impl From<Meeting> for Parts {
             mut marks,
             title,
             speakers,
+            edited,
             minutes,
             transcript,
             extra,
         } = meeting;
+        let edited = Retyped { edited, marks: marks.take_within(key::EDITED) };
         let recording = Recording { started_at, offset_minutes, duration_ms, transcribed_ms, transcript };
         Self {
             id,
@@ -302,6 +356,7 @@ impl From<Meeting> for Parts {
             erased: audio_erased_at,
             changed: (modified_at, device),
             recorded_on,
+            edited,
             unknown: (extra, marks),
         }
     }
@@ -355,6 +410,61 @@ mod tests {
         let left = merged(&merged(&two, &nobody).meeting, &one).meeting;
         let right = merged(&two, &merged(&nobody, &one).meeting).meeting;
         assert_eq!((left.recorded_on.as_deref(), right.recorded_on.as_deref()), (Some("phone-1"), Some("phone-1")));
+    }
+
+    // Retyped by `device` at `minute`, having seen nothing of the others.
+    fn retyped(meeting: &Meeting, edit: crate::meeting::Edit, minute: u8, device: &str) -> Meeting {
+        let mut retyped = meeting.clone();
+        let here = crate::meeting::Here { now: NOW, stamp: at(minute, device) };
+        assert!(edit.apply(&mut retyped, &here));
+        retyped
+    }
+
+    #[test]
+    fn lines_retyped_on_two_sides_are_both_kept_and_the_same_value_unseen_tells_its_name() {
+        use crate::meeting::Edit::{RetypeLine, RetypeSummary};
+        let line = |at_ms, text: &str| RetypeLine { at_ms, text: Some(text.into()) };
+        let base = meeting("recorded-1");
+        let phone = retyped(&retyped(&base, line(0, "Bonjour"), 1, "phone-1"), line(9, "Merci"), 2, "phone-1");
+        let computer = retyped(&base, line(5_000, "Alors"), 3, "computer-1");
+        let both = merged(&phone, &computer);
+        assert_eq!(both.meeting, merged(&computer, &phone).meeting);
+        assert!(both.conflicts.is_empty());
+        let lines: Vec<(&u64, &str)> = both.meeting.edited.lines.iter().map(|(at, text)| (at, text.as_str())).collect();
+        assert_eq!(lines, [(&0, "Bonjour"), (&9, "Merci"), (&5_000, "Alors")]);
+        assert_eq!(merged(&both.meeting, &both.meeting).meeting, both.meeting);
+
+        let phone = retyped(&base, RetypeSummary { text: Some("Court".into()) }, 1, "phone-1");
+        let computer = retyped(&base, RetypeSummary { text: Some("Long".into()) }, 4, "computer-1");
+        let both = merged(&phone, &computer);
+        assert_eq!(both.meeting.edited.summary.as_deref(), Some("Long"));
+        assert_eq!(both.conflicts, [conflict("edited/summary", "computer-1", "phone-1")]);
+        assert_eq!(key::split("edited/summary"), (None, "edited"));
+        assert_eq!(key::split("edited/lines/724000"), (None, "edited"));
+    }
+
+    #[test]
+    fn a_line_put_back_to_the_core_s_text_wins_over_the_text_it_saw() {
+        use crate::meeting::Edit::RetypeLine;
+        let typed =
+            retyped(&meeting("recorded-1"), RetypeLine { at_ms: 0, text: Some("Bonjour".into()) }, 1, "phone-1");
+        let put_back = retyped(&typed, RetypeLine { at_ms: 0, text: None }, 2, "computer-1");
+        for both in [merged(&typed, &put_back), merged(&put_back, &typed)] {
+            assert!(both.meeting.edited.is_empty() && both.conflicts.is_empty());
+            assert!(both.meeting.marks.get("edited/lines/0").is_some());
+        }
+    }
+
+    #[test]
+    fn what_a_newer_app_retypes_is_relayed_by_a_device_that_never_knew_it() {
+        let mut newer = meeting("recorded-1");
+        newer.edited.extra.insert("speakers".into(), json!(["Ada"]));
+        newer.marks.put("edited/speakers", Some(mark(at(1, "phone-2"), &[])));
+        let older = meeting("recorded-1");
+        for both in [merged(&newer, &older), merged(&older, &newer)] {
+            assert_eq!(both.meeting.edited, newer.edited);
+            assert_eq!(both.meeting.marks, newer.marks);
+        }
     }
 
     #[test]

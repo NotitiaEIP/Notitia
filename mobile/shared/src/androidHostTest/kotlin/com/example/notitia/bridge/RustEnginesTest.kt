@@ -5,12 +5,13 @@ import com.example.notitia.ai.EngineReply
 import com.example.notitia.ai.EngineRequest
 import com.example.notitia.ai.OfferedEngine
 import com.example.notitia.ai.Said
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.recording.audio
+import com.example.notitia.ui.search.SearchReply
+import com.example.notitia.ui.search.ends
 import java.io.File
 import java.util.Collections
 import kotlin.io.path.createTempDirectory
@@ -27,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
@@ -50,6 +52,29 @@ private val pen = object : Engine {
     override fun run(request: EngineRequest, sound: ByteArray): EngineReply {
         val time = (request as EngineRequest.Complete).prompt.substringAfter("[").substringBefore("]")
         return EngineReply.Written("SUMMARY: Point sur la démo.\nACTION: Préparer la démo | Lucas | - | $time")
+    }
+}
+
+// A model that sees every text alike, and a pen that also answers a question from the passage it is given.
+private val vectors = EmbeddingEngine()
+
+private class EmbeddingEngine : Engine {
+    val asked: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
+
+    override val offered = OfferedEngine.Embedding("vectors", remote = false)
+
+    override fun run(request: EngineRequest, sound: ByteArray): EngineReply {
+        val texts = (request as EngineRequest.Embed).texts.also { asked += it }
+        return EngineReply.Embedded(texts.map { listOf(1f, 0f) })
+    }
+}
+
+private val answering = object : Engine {
+    override val offered = pen.offered
+
+    override fun run(request: EngineRequest, sound: ByteArray): EngineReply {
+        if (!(request as EngineRequest.Complete).system.startsWith("You answer questions")) return pen.run(request, sound)
+        return EngineReply.Written("Lucas prépare la démo [1].\nFOLLOW-UP: Pour quand ?")
     }
 }
 
@@ -104,11 +129,12 @@ class RustEnginesTest {
                 meeting = synchronized(told) { told.firstNotNullOfOrNull { it["meeting"]?.jsonPrimitive?.content } }
                 if (meeting == null) delay(10)
             }
-            // Whole once it no longer says how far it is heard.
-            var whole = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject
-            while ("transcribedMs" in whole) {
+            // Told while it is recorded, the meeting reads only once the core has written it: whole once it no longer
+            // says how far it is heard.
+            var whole: JsonObject? = null
+            while (whole == null || "transcribedMs" in whole) {
                 delay(10)
-                whole = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject
+                whole = core.meeting(meeting).text?.let { CoreJson.parseToJsonElement(it).jsonObject }
             }
             whole
         }
@@ -147,12 +173,13 @@ class RustEnginesTest {
                 meeting = synchronized(told) { told.firstNotNullOfOrNull { it["meeting"]?.jsonPrimitive?.content } }
                 if (meeting == null) delay(10)
             }
-            var minutes = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject.getValue("minutes")
-            while (minutes.jsonObject.getValue("type").jsonPrimitive.content != "written") {
+            // Told while it is recorded, the meeting reads only once the core has written it.
+            var minutes: JsonObject? = null
+            while (minutes?.getValue("type")?.jsonPrimitive?.content != "written") {
                 delay(10)
-                minutes = CoreJson.parseToJsonElement(checkNotNull(core.meeting(meeting).text)).jsonObject.getValue("minutes")
+                minutes = core.meeting(meeting).text?.let { CoreJson.parseToJsonElement(it).jsonObject.getValue("minutes").jsonObject }
             }
-            minutes.jsonObject.getValue("minutes").jsonObject
+            checkNotNull(minutes).getValue("minutes").jsonObject
         }
         assertEquals("Point sur la démo.", written.getValue("summary").jsonPrimitive.content)
         val action = written.getValue("actions").jsonArray.single().jsonObject
@@ -196,9 +223,43 @@ class RustEnginesTest {
         }
     }
 
+    // A meeting recorded, indexed by an engine of this app, then a question answered from it through the search of the
+    // screens: one vector made for the question, none again for the meeting (#180). Asked before the index is written,
+    // the core says the meeting is still being prepared.
+    @Test
+    fun aQuestionIsAnsweredFromAMeetingRecordedByTheEnginesOfThisApp() = runBlocking {
+        val session = CoreSession(
+            RustCore(),
+            folder.path,
+            key = { ByteArray(KEY_BYTES) { 7 } },
+            engines = flowOf(listOf(ear, answering, vectors)),
+        )
+        val search = CoreSearch(session)
+        val question = "Qui prépare la démo ?"
+        withTimeout(20.seconds) {
+            val meeting = recordedAndWrittenUp(session)
+            session.abilities.first { it.ask }
+            var reply: SearchReply
+            do {
+                search.search(question)
+                reply = search.searched.mapNotNull { it?.reply }.first { it.ends() }
+                if (reply is SearchReply.Unanswered) {
+                    assertTrue(reply.waiting > 0)
+                    delay(10)
+                }
+            } while (reply is SearchReply.Unanswered)
+            val answer = (reply as SearchReply.Answered).answer
+            assertEquals(listOf(meeting.id to "Lucas prépare la démo."), answer.sources.map { it.meetingId to it.text })
+            assertEquals(listOf("Pour quand ?"), answer.followUps)
+            val asked = synchronized(vectors.asked) { vectors.asked.toList() }
+            assertEquals(listOf(question), asked.last(), "one vector, the question's")
+            assertTrue(asked.none { question in it && it.size > 1 }, "the passages are not made again")
+        }
+    }
+
     // Two seconds said between two silences, then stopped: the meeting once its minutes are written.
     private suspend fun recordedAndWrittenUp(session: CoreSession): Meeting {
-        session.abilities.first { it == Abilities(hear = true, write = true) }
+        session.abilities.first { it.hear && it.write }
         session.send(Command.Start(tracks = 1, offsetMinutes = 60))
         session.recorder.first { it is RecorderState.Recording }
         session.hear(audio(1_000, level = 0) + audio(2_000) + audio(2_500, level = 0))

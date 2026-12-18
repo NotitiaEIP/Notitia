@@ -10,7 +10,8 @@ import { insideTauri, tauri } from "./tauri";
 import { actionsPane } from "./views/actions";
 import { askBeforeRecording } from "./views/consent";
 import { detailPane } from "./views/detail";
-import { focusSearch, meetingList } from "./views/list";
+import { focusSearch, listShows, meetingList } from "./views/list";
+import { openReceived } from "./views/meetingFile";
 import { openQuick } from "./views/quickOpen";
 import { recorderBar } from "./views/recorderBar";
 import { openSettings } from "./views/settings";
@@ -19,12 +20,44 @@ import { sidebar } from "./views/sidebar";
 // In a window of Tauri the core answers. In a browser (npm run dev) a stand-in does, so the design can be worked on.
 const app = new App(insideTauri() ? tauri : createDemo());
 
-function toast(message: string): void {
-  const note = h("div", { class: "toast", role: "status" }, message);
+const TOAST_MS = 6000;
+const ARRIVAL_TOAST_MS = 4000;
+
+function toast(message: string, action?: { label: string; run: () => void }, lasts = TOAST_MS): void {
+  const note = h("div", { class: "toast", role: "status" }, h("span", {}, message));
+  if (action) {
+    const run = () => {
+      note.remove();
+      action.run();
+    };
+    note.append(h("button", { class: "toast-action", type: "button", onclick: run }, action.label));
+  }
   document.body.append(note);
-  setTimeout(() => note.remove(), 6000);
+  setTimeout(() => note.remove(), lasts);
 }
-app.onMessage(toast);
+app.onMessage((message) => toast(message));
+
+// Said to a screen reader, with nothing on screen: the row glowing in the list shows the rest.
+const announcer = h("div", { class: "sr-only", role: "status" });
+document.body.append(announcer);
+
+// The list shows what came glowing: a toast says it only when the list does not, as WhatsApp does for another chat.
+// Behind other windows, the window asks to be looked at, and says nothing more.
+app.onArrivals((news) => {
+  const message = t.arrival.received(news.meetings.length, news.from);
+  if (!document.hasFocus()) void app.backend.requestAttention().catch(() => undefined);
+  if (listShows(news.meetings)) {
+    announcer.textContent = message;
+    return;
+  }
+  const [first] = news.meetings;
+  const one = news.meetings.length === 1 ? first : undefined;
+  const all = () => {
+    app.setNav({ kind: "all" });
+    app.setSearch("");
+  };
+  toast(message, { label: one ? t.arrival.open : t.arrival.show, run: () => (one ? app.show(one) : all()) }, ARRIVAL_TOAST_MS);
+});
 
 function toggleRecording(): void {
   if (isRecording(app.store.state.recorder)) void app.recording("stop");
@@ -90,6 +123,8 @@ if (root) {
       } else if (state.ready && !state.openError && !built) {
         built = true;
         replace(root, shell());
+        // Once the meetings are open: a file received before has nowhere to go.
+        app.receiveFiles(() => openReceived(app));
       }
     },
     { permanent: true },

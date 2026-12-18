@@ -49,6 +49,7 @@ export interface Meeting {
   device: string;
   title?: string;
   speakers?: string[];
+  edited?: Edited;
   minutes: MinutesState;
   transcript?: Line[];
 }
@@ -91,14 +92,20 @@ export interface Folder {
   name: string;
 }
 
-// What the app keeps about a meeting beside the core: where it is filed, and what the user retyped by hand.
+// How the user filed a meeting, which the core keeps apart from it and syncs (docs/adr/0020-lien-entre-appareils.md,
+// rule 39). A folder deleted since is left out.
 export interface Entry {
   pinned?: boolean;
   folder?: string;
   tags?: string[];
-  // Seconds since 1970.
-  trashedAt?: number;
-  edits?: { summary?: string; decisions?: string[]; lines?: Record<string, string> };
+  trashedAt?: string;
+}
+
+// What the user retyped by hand, laid over what the core wrote: lines by their place in the audio, in milliseconds.
+export interface Edited {
+  summary?: string;
+  decisions?: string[];
+  lines?: Record<string, string>;
 }
 
 export interface Organisation {
@@ -114,24 +121,103 @@ export type OrganisationChange =
   | { type: "tags"; meeting: string; tags: string[] }
   | { type: "trash"; meetings: string[] }
   | { type: "restore"; meetings: string[] }
-  | { type: "deleteForever"; meetings: string[] }
-  | { type: "emptyTrash" }
+  // For good, only what is in the trash: all of it when no meeting is named.
+  | { type: "purge"; meetings?: string[] }
   | { type: "createFolder"; name: string }
   | { type: "renameFolder"; folder: string; name: string }
-  | { type: "deleteFolder"; folder: string }
-  | { type: "summary"; meeting: string; text: string | null }
-  | { type: "decisions"; meeting: string; decisions: string[] | null }
-  | { type: "line"; meeting: string; atMs: number; text: string | null };
+  | { type: "deleteFolder"; folder: string };
+
+// A device linked to this one (docs/adr/0020-lien-entre-appareils.md, rule 19). The core never lists this one.
+export interface LinkedDevice {
+  key: string;
+  device: string;
+  name: string;
+  // When it last synced with this computer: absent until it has.
+  syncedAt?: string;
+}
+
+// Why two devices did not open, or one was refused on the way (rule 22).
+export type Verdict = "newer" | "older" | "forgotten" | "unknown" | "expired" | "broken" | "locked";
+
+// A value two devices wrote and one lost: meeting is null for the settings and the devices. Never a word of a meeting.
+export interface Conflict {
+  meeting: string | null;
+  what: string;
+  kept: string;
+  lost: string;
+}
+
+// A conflict as the core tells the apps it, the name of the value read for them: field is the value's own name
+// ("title", "done"...), action the action it is of, when it is one's.
+export interface Unread extends Conflict {
+  meeting: string;
+  field: string;
+  action?: string;
+}
+
+// A conflict shown to the user, named as the core told it.
+export type Shown = Pick<Conflict, "what" | "kept" | "lost">;
+
+// How a connection ended (core/tests/fixtures/bridge/connection.json). `pairing` marks the end of a QR scanned, apart
+// from the synchronisations of the devices already linked, which reach this computer at any time.
+export type ConnectionEnd = (
+  | { type: "synced"; peer: string; documents: number; audios: number; conflicts: Conflict[] }
+  | { type: "refused"; why: Verdict }
+  | { type: "cut"; opened: boolean }
+) & { pairing?: true };
+
+// How a meeting sent as a file ended, written or opened (core/tests/fixtures/bridge/file.json). An import names the
+// meetings it added or changed, and apart the ones deleted on this computer, which it does not bring back.
+export type FileEnd =
+  | { type: "written"; meetings: number; audios: number }
+  | { type: "imported"; meetings: string[]; audios: number; conflicts: Conflict[]; deleted: string[] }
+  | { type: "refused"; why: "code" | "foreign" | "newer" | "broken" | "locked" | "absent" }
+  | { type: "cut" };
+
+// A file saved: how it ended, and once written the code that opens it, to give apart.
+export interface FileSent {
+  end: FileEnd;
+  code?: string;
+}
+
+// A person of one meeting, with the place in the palette no other person of the meeting has while there are places
+// left, and the other ways the meeting writes them: "Clement" in the minutes beside "Clément" who spoke.
+export interface Named {
+  name: string;
+  colour: number;
+  otherSpellings?: string[];
+}
+
+// Who is who, as the core colours people for every app (docs/adr/0024-personnes.md): each spelling with the place of
+// its person, and the people of each meeting that names someone, each once.
+export interface People {
+  colours: Record<string, number>;
+  meetings: Record<string, Named[]>;
+}
+
+// Where a meeting new here came from: a linked device, by its key, or a file read.
+export type Arrival = { type: "link"; key: string } | { type: "file" };
 
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }
-  | { type: "changed"; meeting: Meeting; at: number }
+  // arrived once, when it came new from another device or a file.
+  | { type: "changed"; meeting: Meeting; at: number; arrived?: Arrival }
   | { type: "removed"; meetings: string[] }
   | { type: "unsaved"; meetings: string[] }
   | ({ type: "recorder" } & Recorder)
   | ({ type: "engines" } & Engines)
   | { type: "settings"; keepAudio: KeepAudio }
   | ({ type: "organisation" } & Organisation)
+  // Before the meetings that bring a name, and after a removal: a name never shows without its colour.
+  | ({ type: "people" } & People)
+  | { type: "devices"; devices: LinkedDevice[] }
+  // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
+  // computer, as kept and lost name it.
+  | { type: "conflicts"; device: string; conflicts: Unread[] }
+  // The meetings that came from elsewhere and that the user has not opened on this computer yet.
+  | { type: "unopened"; meetings: string[] }
+  // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
+  | { type: "connection"; end: ConnectionEnd }
   // Told by the app at each start and resume, and when it changes mid-meeting: whether what the computer plays, the
   // voices of a call, is recorded beside the microphone.
   | { type: "computerSound"; heard: boolean };
@@ -140,13 +226,26 @@ export type Edit =
   | { type: "rename"; title: string }
   | { type: "setDone"; action: string; done: boolean }
   | { type: "setOwner"; action: string; owner?: string }
-  | { type: "setDue"; action: string; due?: string }
-  | { type: "setReminder"; action: string; on: boolean };
+  // today is the computer's: the core counts from it the last day an action may be due on, and refuses a date out of
+  // the days it offers (docs/adr/0017-tableau-des-actions.md).
+  | { type: "setDue"; action: string; due?: string; today: string }
+  | { type: "setReminder"; action: string; on: boolean }
+  // Without its text, what the core wrote is shown again.
+  | { type: "retypeSummary"; text?: string }
+  | { type: "retypeDecisions"; decisions?: string[] }
+  | { type: "retypeLine"; atMs: number; text?: string };
 
 export type Change =
   | { type: "edit"; meeting: string; edit: Edit }
   | { type: "delete"; meetings: string[] }
-  | { type: "rewrite"; meeting: string };
+  | { type: "rewrite"; meeting: string }
+  // For good, on every linked device after the next synchronisation.
+  | { type: "forgetDevice"; key: string }
+  // The user read the conflicts of a meeting, on this computer only: the ones shown, so that one noted since stays
+  // unread, or all of them when none is named.
+  | { type: "dismissConflicts"; meeting: string; conflicts?: Shown[] }
+  // The user opened a meeting, on this computer only: one that came from elsewhere is no longer unopened.
+  | { type: "opened"; meeting: string };
 
 // What the settings show of the installation.
 export interface Info {

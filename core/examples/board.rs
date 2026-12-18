@@ -1,5 +1,8 @@
 // What the board of the actions costs (T-84): the meetings lent to a session, the board asked as an app asks it, and
-// the text it tells, as the bridge sends it. At the scale of a user of a year, then ten times that.
+// the text it tells, as the bridge sends it. Then who is who (T-162): the table of the people made again, as a change
+// that moves a name makes it, and the text told; and a first synchronisation, which makes and tells it again after
+// each meeting received. At the scale of a user of a year, then ten times that. One action in four asks for a reminder
+// (T-163): drawn without the generator, so the meetings are the same as before it.
 // Optimised as an app is: cargo run --release --example board
 #![expect(clippy::print_stdout, clippy::disallowed_methods, reason = "a measure reads the clock and prints")]
 
@@ -9,8 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use notitia::meeting::{Action, ActionId, Change, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
-use notitia::{Event, Listener, Request, Session};
+use notitia::meeting::{Action, ActionId, Change, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
+use notitia::people::People;
+use notitia::{Event, Listener, Request, Session, library};
 use time::macros::{date, utc_datetime};
 
 const NAMES: [&str; 12] = [
@@ -28,19 +32,27 @@ const NAMES: [&str; 12] = [
     "Inès",
 ];
 const ASKS: usize = 30;
+// The people a user meets in a year beside the team: each meeting names a few of them.
+const OTHERS: usize = 60;
 
-// The size of the last board told, and how many were.
+// The size of the last board told, and how many were; the size of the last table of the people.
 #[derive(Default)]
 struct Screen {
     bytes: AtomicUsize,
     told: AtomicUsize,
+    people: AtomicUsize,
 }
 
 impl Listener for Screen {
     fn on_event(&self, event: &Event) {
-        if let Event::Board(_) = event {
-            self.bytes.store(event.json().map_or(0, |text| text.len()), Ordering::Relaxed);
-            self.told.fetch_add(1, Ordering::Relaxed);
+        let size = || event.json().map_or(0, |text| text.len());
+        match event {
+            Event::Board(_) => {
+                self.bytes.store(size(), Ordering::Relaxed);
+                self.told.fetch_add(1, Ordering::Relaxed);
+            }
+            Event::Library(library::Event::People(_)) => self.people.store(size(), Ordering::Relaxed),
+            _ => {}
         }
     }
 }
@@ -68,13 +80,19 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                         owner: owned.then(|| NAMES[next(NAMES.len())].to_owned()),
                         due: dated.then(|| today + time::Duration::days(next(90) as i64 - 30)),
                         done: next(10) < 7,
-                        reminder: false,
+                        reminder: rank % 4 == 0,
                         source: None,
                         marks: Marks::default(),
                         extra: Extra::new(),
                     })
                 })
                 .collect::<Result<_, Box<dyn Error>>>()?;
+            let speakers = (0..2 + next(5))
+                .map(|_| match next(3) {
+                    0 => format!("Invité {}", next(OTHERS)),
+                    _ => NAMES[next(NAMES.len())].to_owned(),
+                })
+                .collect();
             Ok(Meeting {
                 id: MeetingId::new(format!("recorded-{index}"))?,
                 started_at,
@@ -87,7 +105,8 @@ fn meetings(count: usize, actions: usize) -> Result<Vec<Meeting>, Box<dyn Error>
                 recorded_on: None,
                 marks: Marks::default(),
                 title: None,
-                speakers: Vec::new(),
+                speakers,
+                edited: Edited::default(),
                 minutes: MinutesState::Written {
                     minutes: Minutes { summary: String::new(), decisions: Vec::new(), actions, extra: Extra::new() },
                 },
@@ -109,7 +128,8 @@ fn measure(count: usize, per_meeting: usize) -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let screen = Arc::new(Screen::default());
     let session = Session::open(folder.path(), None, screen.clone())?;
-    session.apply(Request::Meetings(Change::Lend { meetings: meetings(count, per_meeting)? }));
+    let lent = meetings(count, per_meeting)?;
+    session.apply(Request::Meetings(Change::Lend { meetings: lent.clone() }));
     let mut taken = Vec::new();
     for _ in 0..ASKS {
         let again = Request::read(r#"{"type":"board","today":"2026-11-27"}"#).ok_or("the request is refused")?;
@@ -129,11 +149,48 @@ fn measure(count: usize, per_meeting: usize) -> Result<(), Box<dyn Error>> {
         screen.told.load(Ordering::Relaxed),
         peak_memory()
     );
+    let mut made = Vec::new();
+    for _ in 0..ASKS {
+        let started = Instant::now();
+        let people = People::of(&lent);
+        made.push(started.elapsed());
+        drop(people);
+    }
+    made.sort();
+    println!(
+        "{count} meetings: who is who made in {:.2} ms at best, {:.2} ms at the median, {:.2} ms at worst; {} KB \
+         of text",
+        millis(made[0]),
+        millis(made[made.len() / 2]),
+        millis(made[made.len() - 1]),
+        screen.people.load(Ordering::Relaxed) / 1_000
+    );
+    Ok(())
+}
+
+// The meetings received one after the other, oldest last as the link sends them in no order of time: the table is
+// made again and told after each, as `changing` does for every meeting a synchronisation brings.
+fn first_sync(count: usize) -> Result<(), Box<dyn Error>> {
+    let received = meetings(count, 10)?;
+    let (mut taken, mut bytes) = (Duration::ZERO, 0);
+    for told in 1..=count {
+        let started = Instant::now();
+        let people = People::of(&received[..told]);
+        taken += started.elapsed();
+        bytes += Event::Library(&library::Event::People(people)).json().map_or(0, |text| text.len());
+    }
+    println!(
+        "{count} meetings received one by one: who is who made {count} times in {:.0} ms in all, {} MB of text told",
+        taken.as_secs_f64() * 1_000.0,
+        bytes / 1_000_000
+    );
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     measure(300, 8)?;
     measure(3_000, 10)?;
+    first_sync(300)?;
+    first_sync(3_000)?;
     Ok(())
 }
