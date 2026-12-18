@@ -4,6 +4,7 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
@@ -14,6 +15,7 @@ import com.example.notitia.ui.search.runNow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -174,6 +176,27 @@ class CoreMeetingsTest {
         val kept = meetings(FakeCore(meeting("recorded-1")))
         kept.rename("recorded-1", "Point produit")
         assertEquals(listOf(meeting("recorded-1").copy(title = "Point produit")), kept.meetings.value)
+    }
+
+    // A stage comes with its meeting, in the same change of the list: never a card that shows one without the other.
+    @Test
+    fun eachMeetingHoldsTheStageTheCoreToldWithIt() {
+        val core = FakeCore()
+        val kept = meetings(core)
+        fun stages() = kept.meetings.value?.associate { it.id to it.stage }
+        val heard = MeetingStage.Hearing(Duration.ZERO)
+        core.tell(CoreEvent.Listed(listOf(meeting("recorded-1"), meeting("recorded-2")), mapOf("recorded-2" to heard)))
+        assertEquals(mapOf("recorded-1" to MeetingStage.Ready, "recorded-2" to heard), stages())
+        core.tell(CoreEvent.Changed(meeting("recorded-1"), at = 0, stage = MeetingStage.Writing))
+        core.tell(CoreEvent.Changed(meeting("recorded-2"), at = 1))
+        assertEquals(mapOf("recorded-1" to MeetingStage.Writing, "recorded-2" to MeetingStage.Ready), stages())
+        // The engines moved one: the other is kept as it is, and draws nothing again.
+        val unmoved = kept.meetings.value?.last()
+        core.tell(CoreEvent.Stages(mapOf("recorded-1" to MeetingStage.WaitingToWrite)))
+        assertEquals(mapOf("recorded-1" to MeetingStage.WaitingToWrite, "recorded-2" to MeetingStage.Ready), stages())
+        assertSame(unmoved, kept.meetings.value?.last())
+        core.tell(CoreEvent.Stages(emptyMap()))
+        assertEquals(mapOf("recorded-1" to MeetingStage.Ready, "recorded-2" to MeetingStage.Ready), stages())
     }
 
     @Test

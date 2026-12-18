@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Verdict } from "./wire";
+import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Stage, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -21,6 +21,8 @@ export interface State {
   demo: boolean;
   // The most recent first, without their lines: the order the core gives them.
   meetings: Meeting[];
+  // The stage of each meeting that is not ready, as the core says with the meeting: never one without the other.
+  stages: Record<string, Stage>;
   // Meetings whose file is behind: the core is still writing them.
   unsaved: string[];
   recorder: Recorder;
@@ -60,6 +62,7 @@ export const initial: State = {
   ready: false,
   demo: false,
   meetings: [],
+  stages: {},
   unsaved: [],
   unopened: [],
   fresh: {},
@@ -85,20 +88,25 @@ export function without<T>(record: Record<string, T>, ids: Iterable<string>): Re
 export function reduce(state: State, event: CoreEvent): State {
   switch (event.type) {
     case "listed":
-      return { ...state, ready: true, meetings: event.meetings };
+      return { ...state, ready: true, meetings: event.meetings, stages: event.stages ?? {} };
     case "changed": {
-      const others = state.meetings.filter((meeting) => meeting.id !== event.meeting.id);
+      const id = event.meeting.id;
+      const others = state.meetings.filter((meeting) => meeting.id !== id);
       const at = Math.min(Math.max(event.at, 0), others.length);
       const meetings = [...others.slice(0, at), event.meeting, ...others.slice(at)];
-      if (!event.arrived) return { ...state, meetings };
-      return { ...state, meetings, fresh: { ...state.fresh, [event.meeting.id]: event.arrived } };
+      const stages = event.stage ? { ...state.stages, [id]: event.stage } : without(state.stages, [id]);
+      if (!event.arrived) return { ...state, meetings, stages };
+      return { ...state, meetings, stages, fresh: { ...state.fresh, [id]: event.arrived } };
     }
+    case "stages":
+      return { ...state, stages: event.meetings };
     case "removed": {
       const gone = new Set(event.meetings);
       const selectedGone = state.selectedId !== undefined && gone.has(state.selectedId);
       return {
         ...state,
         meetings: state.meetings.filter((meeting) => !gone.has(meeting.id)),
+        stages: without(state.stages, gone),
         unsaved: state.unsaved.filter((id) => !gone.has(id)),
         fresh: without(state.fresh, gone),
         glowing: without(state.glowing, gone),
@@ -229,11 +237,36 @@ export function openActions(listed: Listed[]): Listed[] {
   return open.sort((a, b) => (a.action.due ?? "9999-99-99").localeCompare(b.action.due ?? "9999-99-99"));
 }
 
-// What minutes still owed wait for: the transcript whole first, then an engine that writes them.
-// A meeting that would leave in a file with its transcript or its minutes still owed: only the device that recorded it
-// writes them (docs/adr/0020-lien-entre-appareils.md, rule 15), so the file carries what is written so far.
-export function unfinished(meeting: Meeting): boolean {
-  return meeting.transcribedMs !== undefined || meeting.minutes.type === "writing";
+// undefined for a meeting that is ready.
+export function stageOf(state: State, id: string): Stage | undefined {
+  return state.stages[id];
+}
+
+// Whether its transcript or its minutes are still owed: a file sent now carries what is written so far, as only the
+// device that recorded it writes the rest (docs/adr/0020-lien-entre-appareils.md, rule 15). Each stage the core adds
+// must be placed here.
+export function owed(stage: Stage | undefined): boolean {
+  if (stage === undefined) return false;
+  switch (stage.type) {
+    case "hearing":
+    case "waitingToHear":
+    case "writing":
+    case "waitingToWrite":
+    case "elsewhere":
+      return true;
+    case "failed":
+    case "neverWritten":
+    case "nothingHeard":
+      return false;
+    default:
+      return stage satisfies never;
+  }
+}
+
+// The name of the device a meeting waits for, while it is linked to this computer.
+export function owedBy(stage: Stage | undefined, devices: LinkedDevice[]): string | undefined {
+  if (stage?.type !== "elsewhere") return undefined;
+  return devices.find((linked) => linked.device === stage.device)?.name;
 }
 
 // What the window does with the end of a file it opened: show the meeting, say it was deleted here, ask the code
@@ -258,13 +291,6 @@ export function opening(end: FileEnd): Opening {
     default:
       return { kind: "told", why: "failed" };
   }
-}
-
-export type Owed = "transcript" | "writer" | "writing";
-
-export function owedMinutes(meeting: Meeting, engines: Engines): Owed {
-  if (meeting.transcribedMs !== undefined) return "transcript";
-  return engines.text.length === 0 ? "writer" : "writing";
 }
 
 // What the settings say of the transcription: the engine the core chose, or why it uses none. This app offers only

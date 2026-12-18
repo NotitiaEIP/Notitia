@@ -1,7 +1,6 @@
 package com.example.notitia.ui.actions
 
 import com.example.notitia.meeting.ActionId
-import com.example.notitia.meeting.MeetingStatus
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.ui.meetings.MeetingListItem
 import kotlin.test.Test
@@ -24,7 +23,6 @@ class NudgeTest {
         startedAt = LocalDateTime(2026, 10, day, hour, 0).toInstant(paris),
         duration = 30.minutes,
         speakers = emptyList(),
-        status = MeetingStatus.Ready(),
     )
 
     // Whom and about what is the board's: TrackedActionTest and core/src/actions.rs.

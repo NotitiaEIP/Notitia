@@ -7,6 +7,7 @@ import com.example.notitia.ai.OfferedEngine
 import com.example.notitia.ai.Said
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.recording.audio
@@ -238,7 +239,7 @@ class RustEnginesTest {
         val question = "Qui prépare la démo ?"
         withTimeout(20.seconds) {
             val meeting = recordedAndWrittenUp(session)
-            session.abilities.first { it.ask }
+            session.canAsk.first { it }
             var reply: SearchReply
             do {
                 search.search(question)
@@ -259,12 +260,14 @@ class RustEnginesTest {
 
     // Two seconds said between two silences, then stopped: the meeting once its minutes are written.
     private suspend fun recordedAndWrittenUp(session: CoreSession): Meeting {
-        session.abilities.first { it.hear && it.write }
         session.send(Command.Start(tracks = 1, offsetMinutes = 60))
         session.recorder.first { it is RecorderState.Recording }
         session.hear(audio(1_000, level = 0) + audio(2_000) + audio(2_500, level = 0))
         session.send(Command.Stop)
-        return checkNotNull(session.meetings.map { it?.singleOrNull() }.first { it?.minutes is MinutesState.Written })
+        val written = checkNotNull(session.meetings.map { it?.singleOrNull() }.first { it?.minutes is MinutesState.Written })
+        // Told by the core with the minutes that settle it, never by this app.
+        assertEquals(MeetingStage.Ready, written.stage)
+        return written
     }
 
     @Test

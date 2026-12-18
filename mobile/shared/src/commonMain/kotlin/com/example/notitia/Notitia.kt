@@ -74,7 +74,7 @@ class Notitia(
     // Where this device keeps the files of meetings it sends and receives: null where it cannot share one yet.
     fileShelf: FileShelf? = null,
     reminderScheduler: ReminderScheduler = NoReminderScheduler,
-    val clock: Clock = Clock.System,
+    clock: Clock = Clock.System,
 ) {
     // Tied to no screen: closing the app's window must not stop what runs for the meetings.
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -8,8 +8,9 @@ use time::UtcDateTime;
 use crate::format;
 use crate::meeting::{Meeting, MeetingId};
 
-// Raised when the index changes shape. No other app reads it: it is not part of the format.
-const VERSION: u32 = 1;
+// Raised when the index changes shape. No other app reads it: it is not part of the format. 2: whether every passage
+// of a meeting failed, which its lines alone tell (src/stage.rs).
+const VERSION: u32 = 2;
 
 // The coarsest step of a file system clock, FAT's two seconds: two writes within it may bear the same date.
 const CLOCK_STEP: u64 = 2_000_000_000;
@@ -34,6 +35,8 @@ struct Kept {
     file: Stat,
     // Without its lines.
     meeting: Meeting,
+    // Read in its lines before they were left out: a launch tells a meeting where nothing was heard without opening it.
+    unheard: bool,
 }
 
 // What the files of the meetings said when they were last read: a cache, which the files overrule. It holds
@@ -78,14 +81,14 @@ impl Index {
     // The meeting as its file held it, when the file has the size and the date it had then. Equal, never older
     // than: a clock set back cannot fool it. A file as recent as the index is not trusted, as in Git: a later
     // write within the same step of the clock would leave it the same date.
-    pub fn trusted(&self, id: &MeetingId, file: Stat) -> Option<&Meeting> {
+    pub fn trusted(&self, id: &MeetingId, file: Stat) -> Option<(&Meeting, bool)> {
         let kept = self.meetings.get(id)?;
         let settled = file.modified.saturating_add(CLOCK_STEP) < self.read_at;
-        (kept.file == file && settled).then_some(&kept.meeting)
+        (kept.file == file && settled).then_some((&kept.meeting, kept.unheard))
     }
 
-    pub fn keep(&mut self, file: Stat, meeting: Meeting) {
-        self.meetings.insert(meeting.id.clone(), Kept { file, meeting });
+    pub fn keep(&mut self, file: Stat, meeting: Meeting, unheard: bool) {
+        self.meetings.insert(meeting.id.clone(), Kept { file, meeting, unheard });
     }
 
     pub fn len(&self) -> usize {
@@ -105,7 +108,7 @@ mod tests {
     fn a_damaged_index_is_thrown_away_or_written_back() {
         let mut index = Index::read_at(utc_datetime!(2026-11-11 8:00));
         for (named, size) in [("recorded-1", 1_200), ("sample-1", 900)] {
-            index.keep(Stat { size, modified: 1_794_300_000_000_000_000 }, meeting(named));
+            index.keep(Stat { size, modified: 1_794_300_000_000_000_000 }, meeting(named), false);
         }
         let good = index.encode().unwrap();
         each_damaged(&[&good], 1_000, |file| {

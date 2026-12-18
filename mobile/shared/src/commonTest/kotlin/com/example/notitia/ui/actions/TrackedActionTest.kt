@@ -5,7 +5,6 @@ import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.DueGroup
 import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
-import com.example.notitia.meeting.MeetingStatus
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
@@ -21,7 +20,7 @@ import kotlinx.datetime.LocalDate
 class TrackedActionTest {
 
     private val meeting = MeetingListItem(
-        "m1", "Revue de sprint 1", Instant.parse("2026-10-23T08:30:00Z"), 65.minutes, emptyList(), MeetingStatus.Ready(),
+        "m1", "Revue de sprint 1", Instant.parse("2026-10-23T08:30:00Z"), 65.minutes, emptyList(),
     )
 
     private val minutes = Minutes(

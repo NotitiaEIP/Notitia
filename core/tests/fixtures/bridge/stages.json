@@ -1,0 +1,4 @@
+{
+  "event": {"type":"stages","meetings":{"recorded-1":{"type":"hearing","heardMs":600000,"leftMs":120000},"recorded-2":{"type":"hearing","heardMs":0},"recorded-3":{"type":"waitingToHear"},"recorded-4":{"type":"writing"},"recorded-5":{"type":"waitingToWrite"},"recorded-6":{"type":"elsewhere","device":"computer-1","owes":"transcript"},"recorded-7":{"type":"elsewhere","device":"computer-1","owes":"minutes"},"recorded-8":{"type":"failed"},"recorded-9":{"type":"neverWritten"},"recorded-10":{"type":"nothingHeard"}}},
+  "ready": {"type":"stages","meetings":{}}
+}

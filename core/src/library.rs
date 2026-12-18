@@ -14,6 +14,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use std::{fmt, io, mem};
 
 use serde::Serialize;
@@ -27,6 +28,7 @@ use crate::people::{People, Roster};
 use crate::search::Suggestions;
 use crate::secret::Key;
 use crate::secret::noise::PublicKey;
+use crate::stage::{Able, Stage, Stages, every_passage_failed};
 use organisation::Kept;
 pub use organisation::{Filing, Organise, OrganiseError};
 use pairing::{Invitation, Known, Own};
@@ -50,17 +52,23 @@ pub trait Listener: Send + Sync {
 #[expect(clippy::large_enum_variant, reason = "an event lives for one call: a box would only add an allocation")]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
-    // Every meeting, the latest first: once the folder is read, and again when samples are lent.
+    // Every meeting, the latest first: once the folder is read, and again when samples are lent. With the stage of
+    // each that is not ready, absent for one that is (docs/adr/0025-etat-d-une-reunion.md).
     Listed {
         meetings: Vec<Meeting>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        stages: BTreeMap<MeetingId, Stage>,
     },
     // New when the app does not know it yet. `at` is its place in the list once changed: no app sorts. `arrived` once,
-    // when it came new from elsewhere, for the app to show it coming (US-105); absent for any other change.
+    // when it came new from elsewhere, for the app to show it coming (US-105); absent for any other change. Its stage
+    // goes with it, so that no app shows a meeting with the stage of another moment; absent when it is ready.
     Changed {
         meeting: Meeting,
         at: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         arrived: Option<Origin>,
+        #[serde(skip_serializing_if = "Stage::is_ready")]
+        stage: Stage,
     },
     Removed {
         meetings: Vec<MeetingId>,
@@ -95,6 +103,11 @@ pub enum Event {
     // moves a name or a colour, and after a removal, so that no app shows a name without its colour
     // (docs/adr/0024-personnes.md).
     People(People),
+    // The stage of every meeting that is not ready, once the engines of this device moved one: a meeting that changes
+    // carries its own.
+    Stages {
+        meetings: BTreeMap<MeetingId, Stage>,
+    },
 }
 
 // Where a document received comes from: a linked device, by its key, or a file read. Told as the meeting arrives, with
@@ -157,8 +170,9 @@ impl std::error::Error for LibraryError {}
 
 // Where the lines of a meeting are. The rest of it is always in memory.
 enum Transcript {
-    // In its file, read when the meeting is opened.
-    Written,
+    // In its file, read when the meeting is opened. `unheard`: every passage of them failed, read before they left the
+    // memory, so that its stage is told without opening the file. Lines change only in memory: it cannot go stale.
+    Written { unheard: bool },
     // Ahead of the file, a recording say: held until a write succeeds.
     Unwritten(Vec<TranscriptLine>),
     // A sample: never written.
@@ -184,6 +198,10 @@ struct Meetings {
 }
 
 pub(crate) type Clock = Box<dyn Fn() -> UtcDateTime + Send + Sync>;
+
+// The time since the library opened, on a clock that never goes back, which the hour of the device may: the pace of a
+// transcription is measured on it.
+pub(crate) type Elapsed = Box<dyn Fn() -> Duration + Send + Sync>;
 
 // What a change tells the app, and the meetings whose file must follow it.
 #[derive(Default)]
@@ -221,6 +239,7 @@ pub struct Library {
     stamper: Stamper,
     listener: Arc<dyn Listener>,
     clock: Clock,
+    elapsed: Elapsed,
     // The meetings whose file is behind. Held from a change to its file, so one change is made at a time: the
     // events and the files follow the order of the changes.
     behind: Mutex<BTreeSet<MeetingId>>,
@@ -240,6 +259,8 @@ pub struct Library {
     organisation: Mutex<Kept>,
     // Who is who, as the apps last heard it: taken after `behind`, never with another.
     people: Mutex<Roster>,
+    // Where each meeting stands, as the apps last heard it: taken after `behind`, and after `meetings` or alone.
+    stages: Mutex<Stages>,
     // The QR being shown. Same.
     invitation: Mutex<Option<Invitation>>,
     // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
@@ -254,20 +275,34 @@ pub struct Library {
 }
 
 impl Library {
-    #[expect(clippy::disallowed_methods, reason = "the one clock of the core: every rule is handed it")]
+    #[expect(clippy::disallowed_methods, reason = "the clocks of the core: every rule is handed them")]
     pub fn open(
         directory: impl Into<PathBuf>,
         key: Option<Key>,
         listener: Arc<dyn Listener>,
     ) -> Result<Self, LibraryError> {
-        Self::open_at(directory.into(), key, listener, Box::new(UtcDateTime::now))
+        let opened = Instant::now();
+        let elapsed = Box::new(move || opened.elapsed());
+        Self::open_with_clocks(directory.into(), key, listener, Box::new(UtcDateTime::now), elapsed)
     }
 
+    // The pace of a transcription stands still: a test that measures it hands its own clock.
+    #[cfg(test)]
     pub(crate) fn open_at(
         directory: PathBuf,
         key: Option<Key>,
         listener: Arc<dyn Listener>,
         clock: Clock,
+    ) -> Result<Self, LibraryError> {
+        Self::open_with_clocks(directory, key, listener, clock, Box::new(|| Duration::ZERO))
+    }
+
+    pub(crate) fn open_with_clocks(
+        directory: PathBuf,
+        key: Option<Key>,
+        listener: Arc<dyn Listener>,
+        clock: Clock,
+        elapsed: Elapsed,
     ) -> Result<Self, LibraryError> {
         let read = |_: io::Error| LibraryError::Unreadable;
         let store = Store::open(directory, key).map_err(read)?;
@@ -275,7 +310,8 @@ impl Library {
         let held = store.hold().map_err(|_| LibraryError::Busy)?;
         let device = store.device().map_err(read)?;
         let now = clock();
-        let Loaded { meetings: mut stored, index, clear, deleted, unfinished } = store.load(now).map_err(read)?;
+        let Loaded { meetings: mut stored, unheard, index, clear, deleted, unfinished } =
+            store.load(now).map_err(read)?;
         // First, before anything is repaired or told: a meeting from before the link is held by the device that has it.
         // In memory only, as the file is not written at launch: it gets the name with its next write.
         stored.iter_mut().for_each(|meeting| meeting.claimed(&device));
@@ -307,7 +343,10 @@ impl Library {
                 Some(Change::Lasted { meeting: meeting.id.clone(), duration_ms })
             })
             .collect();
-        let entries = stored.into_iter().map(|meeting| Entry { meeting, transcript: Transcript::Written });
+        let entries = stored.into_iter().map(|meeting| {
+            let transcript = Transcript::Written { unheard: unheard.contains(&meeting.id) };
+            Entry { meeting, transcript }
+        });
         let mut meetings =
             Meetings { entries: entries.collect(), traced: deleted, traces: BTreeMap::new(), put_away: HashSet::new() };
         meetings.sort();
@@ -327,7 +366,9 @@ impl Library {
         if let Some(table) = people.listed(&listed) {
             listener.on_event(&Event::People(table));
         }
-        listener.on_event(&Event::Listed { meetings: listed });
+        let mut stages = Stages::new(stamper.device());
+        let table = stages.listed(&listed, &unheard, elapsed());
+        listener.on_event(&Event::Listed { meetings: listed, stages: table });
         listener.on_event(&Event::Settings { keep_audio: settings.keep_audio });
         // After the list: the first screen does not wait for a cache, nor for the meetings that lasted, to reach the
         // disk.
@@ -340,6 +381,7 @@ impl Library {
             stamper,
             listener,
             clock,
+            elapsed,
             behind: Mutex::new(behind),
             meetings: Mutex::new(meetings),
             settings: Mutex::new(Chosen { settings, unwritten: false }),
@@ -348,6 +390,7 @@ impl Library {
             notes: Mutex::new(notes),
             organisation: Mutex::new(organisation),
             people: Mutex::new(people),
+            stages: Mutex::new(stages),
             invitation: Mutex::new(None),
             announcing: Mutex::new(()),
             suggested: Mutex::new(None),
@@ -395,7 +438,8 @@ impl Library {
         let made = make(&mut told);
         // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
         behind.extend(told.files);
-        if let Some(event) = told.event {
+        if let Some(mut event) = told.event {
+            self.stage(&mut event);
             let people = self.people_after(&event).map(Event::People);
             // A name comes with its colour, and a meeting goes before the colours of its people.
             let order = match &event {
@@ -415,11 +459,52 @@ impl Library {
         made
     }
 
+    // The stages that go with what `event` tells. Lines are read for minutes written alone, which every passage may have
+    // left empty.
+    fn stage(&self, event: &mut Event) {
+        let now = (self.elapsed)();
+        match event {
+            Event::Listed { meetings, stages } => {
+                let unheard = lock(&self.meetings).unheard();
+                *stages = lock(&self.stages).listed(meetings, &unheard, now);
+            }
+            Event::Changed { meeting, stage, .. } => {
+                let written = matches!(meeting.minutes, MinutesState::Written { .. });
+                let unheard = written && lock(&self.meetings).unheard_of(&meeting.id);
+                *stage = lock(&self.stages).changed(meeting, unheard, now);
+            }
+            Event::Removed { meetings } => lock(&self.stages).removed(meetings),
+            Event::Unsaved { .. }
+            | Event::Settings { .. }
+            | Event::Devices { .. }
+            | Event::Conflicts { .. }
+            | Event::Unopened { .. }
+            | Event::Organisation(_)
+            | Event::People(_)
+            | Event::Stages { .. } => {}
+        }
+    }
+
+    // What the engines of this device can do changed: the stages it moves are told. Under `behind`, as a change: a window
+    // heard meanwhile is told before with the engines of before, or after with these, never with stale ones after them.
+    pub(crate) fn able(&self, able: Able) {
+        let _changes = lock(&self.behind);
+        let now = (self.elapsed)();
+        let table = {
+            let meetings = lock(&self.meetings);
+            let all = meetings.entries.iter().map(|entry| (&entry.meeting, entry.unheard()));
+            lock(&self.stages).able(able, all, now)
+        };
+        if let Some(meetings) = table {
+            self.listener.on_event(&Event::Stages { meetings });
+        }
+    }
+
     // Who is who once the meetings told by `event` have changed, when it is not what the apps last heard.
     fn people_after(&self, event: &Event) -> Option<People> {
         let mut people = lock(&self.people);
         match event {
-            Event::Listed { meetings } => people.listed(meetings),
+            Event::Listed { meetings, .. } => people.listed(meetings),
             Event::Changed { meeting, .. } => people.changed(meeting),
             Event::Removed { meetings } => people.removed(meetings),
             Event::Unsaved { .. }
@@ -428,7 +513,8 @@ impl Library {
             | Event::Conflicts { .. }
             | Event::Unopened { .. }
             | Event::Organisation(_)
-            | Event::People(_) => None,
+            | Event::People(_)
+            | Event::Stages { .. } => None,
         }
     }
 
@@ -734,7 +820,7 @@ impl Meetings {
                 // Lines that could not be read leave its minutes owed, settled by the writer once they can.
                 let heard = match &entry.transcript {
                     Transcript::Unwritten(lines) => Some(lines.as_slice()),
-                    Transcript::Written | Transcript::Lent(_) => None,
+                    Transcript::Written { .. } | Transcript::Lent(_) => None,
                 };
                 entry.meeting.erased(heard, here).then(|| entry.told(at))
             }
@@ -750,7 +836,8 @@ impl Meetings {
                     }
                 }
                 self.sort();
-                (self.entries.len() > known).then(|| (Event::Listed { meetings: self.list() }, Vec::new()))
+                let listed = Event::Listed { meetings: self.list(), stages: BTreeMap::new() };
+                (self.entries.len() > known).then_some((listed, Vec::new()))
             }
         }
     }
@@ -789,7 +876,7 @@ impl Meetings {
     fn held(&self, id: &MeetingId) -> Option<(Meeting, Option<Vec<TranscriptLine>>)> {
         let entry = self.entries.iter().find(|entry| &entry.meeting.id == id)?;
         let lines = match &entry.transcript {
-            Transcript::Written => None,
+            Transcript::Written { .. } => None,
             Transcript::Unwritten(lines) | Transcript::Lent(lines) => Some(lines.clone()),
         };
         Some((entry.meeting.clone(), lines))
@@ -807,13 +894,13 @@ impl Meetings {
         let heard = entry.meeting.transcribed_ms?;
         let takes =
             edge.is_none_or(|edge| edge == heard) && entry.meeting.audio_erased_at.is_none() && entry.hears(device);
-        (takes && matches!(entry.transcript, Transcript::Written)).then_some(id)
+        (takes && matches!(entry.transcript, Transcript::Written { .. })).then_some(id)
     }
 
     // The lines of its file, held until they are written again with those added.
     fn hold(&mut self, id: &MeetingId, lines: Vec<TranscriptLine>) {
         let entry = self.entries.iter_mut().find(|entry| &entry.meeting.id == id);
-        if let Some(Entry { transcript: transcript @ Transcript::Written, .. }) = entry {
+        if let Some(Entry { transcript: transcript @ Transcript::Written { .. }, .. }) = entry {
             *transcript = Transcript::Unwritten(lines);
         }
     }
@@ -832,8 +919,19 @@ impl Meetings {
     fn written(&mut self, id: &MeetingId) {
         let entry = self.entries.iter_mut().find(|entry| &entry.meeting.id == id);
         if let Some(Entry { transcript: transcript @ Transcript::Unwritten(_), .. }) = entry {
-            *transcript = Transcript::Written;
+            let unheard = matches!(transcript, Transcript::Unwritten(lines) if every_passage_failed(lines));
+            *transcript = Transcript::Written { unheard };
         }
+    }
+
+    // The meetings whose minutes are written and whose every passage failed.
+    fn unheard(&self) -> HashSet<MeetingId> {
+        let written = self.entries.iter().filter(|entry| matches!(entry.meeting.minutes, MinutesState::Written { .. }));
+        written.filter(|entry| entry.unheard()).map(|entry| entry.meeting.id.clone()).collect()
+    }
+
+    fn unheard_of(&self, id: &MeetingId) -> bool {
+        self.entries.iter().any(|entry| &entry.meeting.id == id && entry.unheard())
     }
 }
 
@@ -844,8 +942,18 @@ impl Entry {
         self.meeting.recorded_by(device)
     }
 
+    // Its stage is the library's to give, once the change is made (Library::stage).
     fn told(&self, at: usize) -> (Event, Vec<MeetingId>) {
-        (Event::Changed { meeting: self.meeting.clone(), at, arrived: None }, Vec::from_iter(self.file()))
+        let told = Event::Changed { meeting: self.meeting.clone(), at, arrived: None, stage: Stage::Ready };
+        (told, Vec::from_iter(self.file()))
+    }
+
+    // Every passage of it failed: read in its lines where they are, kept from them once they left the memory.
+    fn unheard(&self) -> bool {
+        match &self.transcript {
+            Transcript::Written { unheard } => *unheard,
+            Transcript::Unwritten(lines) | Transcript::Lent(lines) => every_passage_failed(lines),
+        }
     }
 
     // Heard whole, kept in a file, its minutes writing: what the core's writer may settle.
@@ -858,7 +966,7 @@ impl Entry {
     fn file(&self) -> Option<MeetingId> {
         match self.transcript {
             Transcript::Lent(_) => None,
-            Transcript::Written | Transcript::Unwritten(_) => Some(self.meeting.id.clone()),
+            Transcript::Written { .. } | Transcript::Unwritten(_) => Some(self.meeting.id.clone()),
         }
     }
 }
@@ -913,6 +1021,7 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
+    use std::sync::mpsc;
     use std::{fs, thread};
 
     use serde_json::Value;
@@ -922,7 +1031,7 @@ mod tests {
     use super::*;
     use crate::audio::testing::chord;
     use crate::meeting::stamps::{keys, mark, marks, stamp};
-    use crate::meeting::testing::{heard, id, line, meeting};
+    use crate::meeting::testing::{heard, id, line, meeting, written};
     use crate::meeting::{
         Action, ActionDraft, ActionId, ActionSource, Edit, Extra, Marks, Minutes, MinutesDraft, MinutesState,
     };
@@ -958,7 +1067,7 @@ mod tests {
             self.events.lock().unwrap().push(event.clone());
             let mut list = self.list.lock().unwrap();
             match event {
-                Event::Listed { meetings } => {
+                Event::Listed { meetings, .. } => {
                     self.index_when_listed.lock().unwrap().push(self.folder.join("index").exists());
                     list.clone_from(meetings);
                 }
@@ -974,7 +1083,8 @@ mod tests {
                 | Event::Conflicts { .. }
                 | Event::Unopened { .. }
                 | Event::Organisation(_)
-                | Event::People(_) => {}
+                | Event::People(_)
+                | Event::Stages { .. } => {}
             }
         }
     }
@@ -2487,23 +2597,185 @@ mod tests {
                     },
                     with("recorded-4", MinutesState::Unavailable),
                 ],
+                stages: BTreeMap::from([
+                    (id("recorded-2"), Stage::Hearing { heard_ms: 600_000, left_ms: Some(120_000) }),
+                    (id("recorded-3"), Stage::Failed),
+                    (id("recorded-4"), Stage::NeverWritten),
+                ]),
             },
-            Event::Changed { meeting: reviewed, at: 1, arrived: None },
+            Event::Changed { meeting: reviewed, at: 1, arrived: None, stage: Stage::Ready },
             // New here, from a linked device, then from a file read.
             Event::Changed {
                 meeting: with("recorded-5", MinutesState::Unavailable),
                 at: 0,
                 arrived: Some(Origin::Link { key: PublicKey::parse(&"d7".repeat(32)).unwrap() }),
+                stage: Stage::NeverWritten,
             },
             Event::Changed {
                 meeting: with("recorded-6", MinutesState::Unavailable),
                 at: 0,
                 arrived: Some(Origin::File),
+                stage: Stage::NeverWritten,
             },
             Event::Removed { meetings: vec![id("recorded-1"), id("recorded-3")] },
             Event::Unsaved { meetings: vec![id("recorded-1")] },
             Event::Unsaved { meetings: Vec::new() },
         ];
         assert_eq!(serde_json::to_value(events).unwrap(), serde_json::from_str::<Value>(FOR_THE_APPS).unwrap());
+    }
+
+    // The stages as an app holds them: the table of the list, each meeting's own as it changes, the table again when
+    // the engines move them.
+    fn stages(phone: &Phone) -> BTreeMap<MeetingId, Stage> {
+        held(&phone.app.events.lock().unwrap())
+    }
+
+    fn held(events: &[Event]) -> BTreeMap<MeetingId, Stage> {
+        let mut held = BTreeMap::new();
+        for event in events {
+            match event {
+                Event::Listed { stages, .. } | Event::Stages { meetings: stages } => held.clone_from(stages),
+                Event::Changed { meeting, stage: Stage::Ready, .. } => drop(held.remove(&meeting.id)),
+                Event::Changed { meeting, stage, .. } => drop(held.insert(meeting.id.clone(), stage.clone())),
+                Event::Removed { meetings } => meetings.iter().for_each(|id| drop(held.remove(id))),
+                _ => {}
+            }
+        }
+        held
+    }
+
+    fn told_stages(phone: &Phone) -> usize {
+        phone.app.events.lock().unwrap().iter().filter(|event| matches!(event, Event::Stages { .. })).count()
+    }
+
+    fn being_heard(name: &str) -> Meeting {
+        Meeting { duration_ms: 3_600_000, transcribed_ms: Some(0), minutes: MinutesState::Writing, ..meeting(name) }
+    }
+
+    const HEAR_ONLY: Able = Able { hear: true, write: false };
+    const WRITE_ONLY: Able = Able { hear: false, write: true };
+
+    // A change tells its own stage, never the table: a first sync of three hundred meetings stays linear.
+    #[test]
+    fn each_meeting_told_carries_its_stage_and_the_engines_tell_only_the_stages_they_move() {
+        let owed = Meeting { minutes: MinutesState::Writing, ..meeting("recorded-3") };
+        let phone = phone(&[being_heard("recorded-1"), meeting("recorded-2"), owed]);
+        let under_way =
+            [(id("recorded-1"), Stage::Hearing { heard_ms: 0, left_ms: None }), (id("recorded-3"), Stage::Writing)];
+        assert_eq!(stages(&phone), BTreeMap::from(under_way.clone()));
+        phone.rename("recorded-3", "Point produit");
+        phone.delete(&["recorded-2"]);
+        assert_eq!(told_stages(&phone), 0);
+        // Before any offer, what is owed was told under way: an offer that can do it all moves nothing.
+        phone.library.able(Able { hear: true, write: true });
+        assert_eq!(told_stages(&phone), 0);
+        phone.library.able(WRITE_ONLY);
+        phone.library.able(WRITE_ONLY);
+        assert_eq!(told_stages(&phone), 1);
+        assert_eq!(stages(&phone)[&id("recorded-1")], Stage::WaitingToHear);
+        phone.library.able(HEAR_ONLY);
+        let waiting = [
+            (id("recorded-1"), Stage::Hearing { heard_ms: 0, left_ms: None }),
+            (id("recorded-3"), Stage::WaitingToWrite),
+        ];
+        assert_eq!(stages(&phone), BTreeMap::from(waiting));
+    }
+
+    // On the clock the core was handed when it opened, and with the window this change brings.
+    #[test]
+    fn a_meeting_heard_tells_the_time_left_at_the_pace_the_core_saw() {
+        let folder = tempfile::tempdir().unwrap();
+        Store::open(folder.path().into(), Some(key(1))).unwrap().write(&being_heard("recorded-1")).unwrap();
+        let app = Arc::new(App { folder: folder.path().into(), ..App::default() });
+        let since = Arc::new(Mutex::new(Duration::ZERO));
+        let read = since.clone();
+        let elapsed: Elapsed = Box::new(move || *read.lock().unwrap());
+        let library =
+            Library::open_with_clocks(folder.path().into(), Some(key(1)), app.clone(), Box::new(|| NOW), elapsed);
+        let phone = Phone { folder, app, library: library.unwrap() };
+        *since.lock().unwrap() = Duration::from_secs(6);
+        assert!(phone.heard("recorded-1", &["Bonjour à tous."], 0, Some(60_000)));
+        // A minute heard in 6 s: 59 minutes left in 5 min 54 s.
+        let heard = Stage::Hearing { heard_ms: 60_000, left_ms: Some(354_000) };
+        assert_eq!(stages(&phone), BTreeMap::from([(id("recorded-1"), heard)]));
+    }
+
+    fn nothing_heard(name: &str) -> Meeting {
+        Meeting { transcript: vec![line(0, " ")], minutes: written(&[]), ..meeting(name) }
+    }
+
+    // A launch that trusts its index reads no file, and still knows the meetings whose every passage failed.
+    #[test]
+    fn nothing_heard_is_kept_by_the_index_from_one_launch_to_the_next() {
+        let (phone, store) = settled(&[nothing_heard("recorded-1")]);
+        let unheard = BTreeMap::from([(id("recorded-1"), Stage::NothingHeard)]);
+        assert_eq!(stages(&phone), unheard);
+        // Of the same size and date, a file the index alone can tell: it is not read again.
+        let said = Meeting { transcript: vec![line(0, "x")], ..nothing_heard("recorded-1") };
+        store.write(&said).unwrap();
+        store.date(&id("recorded-1"), LONG_BEFORE);
+        assert_eq!(stages(&phone.relaunched()), unheard);
+    }
+
+    #[test]
+    fn a_meeting_whose_lines_are_held_says_nothing_heard_once_they_are_written() {
+        let phone = phone(&[]);
+        phone.begin("recorded-1");
+        phone.lasted("recorded-1", 60_000);
+        assert!(phone.heard("recorded-1", &[" "], 0, None));
+        let drafted = MinutesDraft::Written { summary: String::new(), decisions: Vec::new(), actions: Vec::new() };
+        phone.library.change(Change::Drafted { meeting: id("recorded-1"), minutes: drafted });
+        assert_eq!(stages(&phone), BTreeMap::from([(id("recorded-1"), Stage::NothingHeard)]));
+        // Its lines written, they left the memory: what they said is kept without them.
+        phone.rename("recorded-1", "Point produit");
+        assert_eq!(stages(&phone), BTreeMap::from([(id("recorded-1"), Stage::NothingHeard)]));
+        assert_eq!(stages(&phone.relaunched()), BTreeMap::from([(id("recorded-1"), Stage::NothingHeard)]));
+    }
+
+    // Holds the first change it is told until the test lets it go, as a slow app would.
+    #[derive(Default)]
+    struct Slow {
+        events: Mutex<Vec<Event>>,
+        told: Mutex<Option<mpsc::Sender<()>>>,
+        go: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl Listener for Slow {
+        fn on_event(&self, event: &Event) {
+            let first = matches!(event, Event::Changed { .. }).then(|| self.told.lock().unwrap().take()).flatten();
+            if let Some(told) = first {
+                told.send(()).unwrap();
+                self.go.lock().unwrap().take().unwrap().recv().unwrap();
+            }
+            self.events.lock().unwrap().push(event.clone());
+        }
+    }
+
+    // An offer made while a change is told waits for it: the stage it tells is never followed by one made with the
+    // engines of before.
+    #[test]
+    fn an_offer_made_while_a_change_is_told_is_told_after_it() {
+        let folder = tempfile::tempdir().unwrap();
+        Store::open(folder.path().into(), Some(key(1))).unwrap().write(&being_heard("recorded-1")).unwrap();
+        let ((told, telling), (go, going)) = (mpsc::channel(), mpsc::channel());
+        let app = Arc::new(Slow { told: Mutex::new(Some(told)), go: Mutex::new(Some(going)), ..Slow::default() });
+        let library = Library::open_at(folder.path().into(), Some(key(1)), app.clone(), Box::new(|| NOW)).unwrap();
+        let library = &library;
+        thread::scope(|threads| {
+            let rename = Edit::Rename { title: "Point produit".into() };
+            threads.spawn(move || library.apply(Change::Edit { meeting: id("recorded-1"), edit: rename }));
+            telling.recv().unwrap();
+            let (done, offered) = mpsc::channel();
+            threads.spawn(move || {
+                library.able(WRITE_ONLY);
+                let _ = done.send(());
+            });
+            // Long enough for an offer that would not wait to be told first.
+            let waited = offered.recv_timeout(Duration::from_millis(200)).is_err();
+            go.send(()).unwrap();
+            assert!(waited, "the offer waits for the change");
+        });
+        let told = held(&app.events.lock().unwrap());
+        assert_eq!(told, BTreeMap::from([(id("recorded-1"), Stage::WaitingToHear)]));
     }
 }

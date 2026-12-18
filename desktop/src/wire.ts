@@ -198,10 +198,26 @@ export interface People {
 // Where a meeting new here came from: a linked device, by its key, or a file read.
 export type Arrival = { type: "link"; key: string } | { type: "file" };
 
+// Where a meeting stands, as the core says beside it (core/src/stage.rs, docs/adr/0025-etat-d-une-reunion.md). A
+// meeting the core says nothing of is ready. leftMs once the core has seen its pace; device as LinkedDevice.device.
+export type Stage =
+  | { type: "hearing"; heardMs: number; leftMs?: number }
+  | { type: "waitingToHear" }
+  | { type: "writing" }
+  | { type: "waitingToWrite" }
+  | { type: "elsewhere"; device: string; owes: "transcript" | "minutes" }
+  | { type: "failed" }
+  | { type: "neverWritten" }
+  // Minutes of no word, as the engine failed on every passage: not a meeting where nothing was said.
+  | { type: "nothingHeard" };
+
 export type CoreEvent =
-  | { type: "listed"; meetings: Meeting[] }
-  // arrived once, when it came new from another device or a file.
-  | { type: "changed"; meeting: Meeting; at: number; arrived?: Arrival }
+  // With the stage of each meeting that is not ready.
+  | { type: "listed"; meetings: Meeting[]; stages?: Record<string, Stage> }
+  // arrived once, when it came new from another device or a file. stage left out when it is ready.
+  | { type: "changed"; meeting: Meeting; at: number; arrived?: Arrival; stage?: Stage }
+  // Every stage that is not ready, once the engines of this computer moved some: never at a change of a meeting.
+  | { type: "stages"; meetings: Record<string, Stage> }
   | { type: "removed"; meetings: string[] }
   | { type: "unsaved"; meetings: string[] }
   | ({ type: "recorder" } & Recorder)

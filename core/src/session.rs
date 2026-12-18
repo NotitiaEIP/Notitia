@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,7 @@ use crate::search::{Answer, Answering, Found, Kind, Question, SearchId, Searched
 use crate::secret::Key;
 use crate::secret::code::{Code, Cost};
 use crate::secret::noise::PublicKey;
+use crate::stage::Able;
 
 // The core as a whole: what the bridge of the phones and the computer's app call, the same functions for both.
 
@@ -155,6 +157,9 @@ pub struct Session {
     library: Arc<Library>,
     // A call already under way keeps the engines it started with, and anyone may read them from any thread.
     engines: Arc<Engines>,
+    // Set by the app's first offer. Before it, the catalogue is the core's alone and says nothing yet of what this
+    // device can do: the stages it would move are left under way (src/stage.rs).
+    offered: Arc<AtomicBool>,
     listener: Arc<dyn Listener>,
 }
 
@@ -195,8 +200,15 @@ impl Session {
 
     fn around(library: Library, listener: Arc<dyn Listener>, runtimes: Runtimes) -> Result<Self, LibraryError> {
         let library = Arc::new(library);
-        let told = listener.clone();
-        let engines = Arc::new(Engines::new(runtimes, move |catalogue| told.on_event(&Event::Engines(catalogue))));
+        let offered = Arc::new(AtomicBool::new(false));
+        let (told, staged, known) = (listener.clone(), library.clone(), offered.clone());
+        // The stages first: a listener that panics on the engines leaves them true.
+        let engines = Arc::new(Engines::new(runtimes, move |catalogue| {
+            if known.load(Ordering::Acquire) {
+                staged.able(Able::of(catalogue));
+            }
+            told.on_event(&Event::Engines(catalogue));
+        }));
         // A system that cannot give a thread cannot keep a meeting either.
         let answers = listener.clone();
         let tell = move |answer: &Answer| answers.on_event(&Event::Answer(answer));
@@ -208,7 +220,7 @@ impl Session {
         };
         let recorder = Recorder::spawn(library.clone(), tell).map_err(|_| LibraryError::Unreadable)?;
         engines.retell();
-        Ok(Self { pipeline, recorder, library, engines, listener })
+        Ok(Self { pipeline, recorder, library, engines, offered, listener })
     }
 
     // The QR to show for a device to link to this one, as `name`, which will connect to `address`: where this device
@@ -269,6 +281,7 @@ impl Session {
 
     // The engines of the app and the models it hands the core, in place of those it offered before.
     pub fn offer(&self, offer: Offer, lender: Arc<dyn Lender>) {
+        self.offered.store(true, Ordering::Release);
         // Before the app is told: a listener that panics does not keep the pipeline from the engines.
         self.engines.offer(offer, &lender, || self.pipeline.offered());
     }
@@ -823,6 +836,38 @@ mod tests {
         assert_eq!(chosen(&session).as_deref(), Some("a"));
         session.offer(Offer::read("[]").unwrap(), Lending::answering(&[]));
         assert_eq!(chosen(&session), None);
+    }
+
+    // Panics on the engines once one can hear, and keeps what it was told before.
+    #[derive(Default)]
+    struct Failing(App);
+
+    impl Listener for Failing {
+        fn on_event(&self, event: &Event) {
+            self.0.on_event(event);
+            if matches!(event, Event::Engines(catalogue) if catalogue.speech().is_some()) {
+                panic!("a faulty listener");
+            }
+        }
+    }
+
+    // Until the app offers its engines, the catalogue is the core's alone: what is owed stays told under way. Then the
+    // stages the engines move come before them, so a listener that fails on these leaves them told.
+    #[test]
+    fn the_stages_the_engines_move_are_told_before_them_and_never_before_the_first_offer() {
+        let folder = tempfile::tempdir().unwrap();
+        kept(&folder, &[Meeting { minutes: MinutesState::Writing, ..meeting("recorded-1") }]);
+        let app = Arc::new(Failing::default());
+        let session = Session::open(folder.path(), Some(key(1)), app.clone()).unwrap();
+        let kinds = || Vec::from_iter(app.0.told().into_iter().map(|event| event["type"].clone()));
+        assert!(!kinds().contains(&Value::from("stages")));
+        let listed = app.0.told().into_iter().find(|event| event["type"] == "listed").unwrap();
+        assert_eq!(listed["stages"], serde_json::json!({"recorded-1": {"type": "writing"}}));
+        let offer = || session.offer(offered(&["ear"]), Lending::answering(&[]));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(offer)).is_err());
+        let told = app.0.told();
+        assert_eq!(kinds()[told.len() - 2..], ["stages", "engines"]);
+        assert_eq!(told[told.len() - 2]["meetings"], serde_json::json!({"recorded-1": {"type": "waitingToWrite"}}));
     }
 
     #[test]

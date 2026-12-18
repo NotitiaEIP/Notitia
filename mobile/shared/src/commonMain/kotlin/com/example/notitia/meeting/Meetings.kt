@@ -16,8 +16,9 @@ interface Meetings {
     // writes them again with the next change.
     val unsaved: StateFlow<Set<String>>
 
-    // What the engines of this device can do now: a meeting that owes more waits for a model.
-    val abilities: StateFlow<Abilities>
+    // A question can be answered: an embedding engine, a text engine and the key of the app. Where a meeting stands
+    // with the engines is the core's to say (MeetingStage).
+    val canAsk: StateFlow<Boolean>
 
     // Every action as the core places it on the day shown, with the meetings it was read in. null until it is there.
     val board: StateFlow<ActionBoard?>
@@ -88,7 +89,7 @@ class PreviewMeetings(
 ) : Meetings {
     override val meetings: StateFlow<List<Meeting>?> = MutableStateFlow(shown)
     override val unsaved: StateFlow<Set<String>> = MutableStateFlow(emptySet())
-    override val abilities: StateFlow<Abilities> = MutableStateFlow(Abilities(hear = true, write = true))
+    override val canAsk: StateFlow<Boolean> = MutableStateFlow(false)
     override val board: StateFlow<ActionBoard?> = MutableStateFlow(placed)
     override val lingering: StateFlow<Set<ActionId>> = MutableStateFlow(emptySet())
     override val conflicts: StateFlow<UnreadConflicts> = MutableStateFlow(unread)
@@ -126,10 +127,3 @@ class PreviewMeetings(
     override fun seen(meetings: Set<String>) = Unit
 }
 
-// As the core tells it in its engines event: a kind of work no engine can do waits for a model, and nothing is marked.
-// ask: a question can be answered, which also takes the key of the app.
-data class Abilities(val hear: Boolean, val write: Boolean, val ask: Boolean = false) {
-    companion object {
-        val None = Abilities(hear = false, write = false)
-    }
-}

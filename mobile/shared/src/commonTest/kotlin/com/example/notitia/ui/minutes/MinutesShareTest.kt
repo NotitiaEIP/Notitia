@@ -1,6 +1,5 @@
 package com.example.notitia.ui.minutes
 
-import com.example.notitia.meeting.MeetingStatus
 import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.ui.meetings.MeetingListItem
 import kotlin.test.Test
@@ -38,7 +37,6 @@ class MinutesShareTest {
             startedAt = LocalDateTime(2026, 10, 20, 23, 30).toInstant(paris),
             duration = 30.minutes,
             speakers = emptyList(),
-            status = MeetingStatus.Ready(),
         ),
         speakers = emptyList(),
         decisions = decisions,

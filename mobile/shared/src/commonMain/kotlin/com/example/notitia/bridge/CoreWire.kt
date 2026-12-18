@@ -7,6 +7,7 @@ import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.Milliseconds
 import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Origin
@@ -240,16 +241,29 @@ internal sealed interface Arrival {
 // A meeting comes without its lines.
 @Serializable
 internal sealed interface CoreEvent {
-    // Every meeting, the latest first.
+    // Every meeting, the latest first, and the stage of each that is not ready.
     @Serializable
     @SerialName("listed")
-    data class Listed(val meetings: List<Meeting>) : CoreEvent
+    data class Listed(val meetings: List<Meeting>, val stages: Map<String, MeetingStage> = emptyMap()) : CoreEvent {
+        fun staged() = meetings.map { it.copy(stage = stages[it.id] ?: MeetingStage.Ready) }
+    }
 
     // New when the app does not know it yet. at is its place in the list once changed: the core alone sorts. arrived
-    // once, when it came new from another device or a file.
+    // once, when it came new from another device or a file. stage left out when it is ready.
     @Serializable
     @SerialName("changed")
-    data class Changed(val meeting: Meeting, val at: Int, val arrived: Arrival? = null) : CoreEvent
+    data class Changed(
+        val meeting: Meeting,
+        val at: Int,
+        val arrived: Arrival? = null,
+        val stage: MeetingStage = MeetingStage.Ready,
+    ) : CoreEvent
+
+    // The stage of every meeting that is not ready, once the engines of this device moved some: never at a change of
+    // a meeting, which tells its own.
+    @Serializable
+    @SerialName("stages")
+    data class Stages(val meetings: Map<String, MeetingStage>) : CoreEvent
 
     @Serializable
     @SerialName("removed")

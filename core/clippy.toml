@@ -20,4 +20,7 @@ disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "the clock of the core is handed to it" },
     { path = "time::OffsetDateTime::now_utc", reason = "the clock of the core is handed to it" },
     { path = "time::UtcDateTime::now", reason = "the clock of the core is handed to it" },
+    # A clock read once may be read again without its name: the time since is a reading too.
+    { path = "std::time::Instant::elapsed", reason = "the clock of the core is handed to it" },
+    { path = "std::time::SystemTime::elapsed", reason = "the clock of the core is handed to it" },
 ]

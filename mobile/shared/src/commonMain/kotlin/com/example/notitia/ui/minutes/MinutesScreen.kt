@@ -53,13 +53,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MeetingFiles
-import com.example.notitia.meeting.MeetingStatus
+import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.ui.actions.SheetReveal
@@ -130,7 +129,6 @@ private const val SUMMARY_FOLDED_LINES = 3
 fun MinutesRoute(
     meeting: Meeting,
     item: MeetingListItem,
-    abilities: Abilities,
     transcript: suspend () -> List<TranscriptLine>?,
     onSetDone: (ActionId, Boolean) -> Unit,
     onRewrite: () -> Unit,
@@ -161,16 +159,12 @@ fun MinutesRoute(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         onBackCompleted = onBack,
     )
-    // The lines are read only for minutes written empty, to tell an engine that failed from a silent meeting.
-    val everyPassageFailed by produceState(false, meeting.id, meeting.minutes) {
-        val written = (meeting.minutes as? MinutesState.Written)?.minutes
-        value = written?.isEmpty() == true && transcript()?.let(::everyPassageFailed) == true
-    }
-    val notice = meeting.minutesNotice(abilities, everyPassageFailed)
+    val notice = item.stage.notice()
     MinutesArrival(meeting)
     MinutesScreen(
         minutes = minutes,
         notice = notice,
+        owedBy = item.owedBy,
         now = now,
         backLabel = backLabel,
         backDescription = backDescription,
@@ -195,7 +189,7 @@ fun MinutesRoute(
     if (sending) {
         SendFileSheet(
             meeting = meeting.id,
-            unfinished = item.status !is MeetingStatus.Ready,
+            unfinished = item.stage is MeetingStage.Owed,
             files = files,
             reveal = reveal,
             onDismiss = { sending = false },
@@ -229,6 +223,7 @@ fun MinutesScreen(
     onDelete: () -> Unit,
     onShare: (() -> Unit)?,
     notice: MinutesNotice? = null,
+    owedBy: String? = null,
     onRewrite: () -> Unit = {},
     transcript: suspend () -> List<TranscriptLine>? = { emptyList() },
     revision: Any? = null,
@@ -308,7 +303,7 @@ fun MinutesScreen(
             }
             when {
                 tab != 0 -> transcriptItems(lines)
-                notice != null -> item { Notice(stringResource(notice.text), Modifier.padding(top = spacing.xxl)) }
+                notice != null -> item { Notice(notice.said(owedBy), Modifier.padding(top = spacing.xxl)) }
                 else -> item { Column { MinutesContent(minutes, onToggleAction) } }
             }
         }

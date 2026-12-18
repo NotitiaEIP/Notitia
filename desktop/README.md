@@ -105,7 +105,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | `main_front` | Ramène la fenêtre principale au premier plan : un clic sur la durée, dans la petite fenêtre |
 
 L'événement `core` porte le texte JSON des événements du cœur (`listed`, `changed`, `removed`, `unsaved`, `recorder`,
-`engines`, `settings`, `devices`, `conflicts`, `organisation`, tout le classement après chaque changement) et ceux de l'app :
+`engines`, `stages`, où en est chaque réunion qui n'est pas prête quand les moteurs changent, `settings`, `devices`, `conflicts`, `organisation`, tout le classement après chaque changement) et ceux de l'app :
 `connection`, la fin de chaque connexion d'un téléphone (`{"type":"connection","end":…}`, la fin telle que
 `core/tests/fixtures/bridge/connection.json` la donne), et `computerSound` (`heard`), qui dit si le son de l'ordinateur
 est enregistré à côté du micro. L'événement `file`, sans contenu, dit qu'un fichier attend son
@@ -389,6 +389,7 @@ L'identité est celle de l'app Mac (`macos/docs/DESIGN.md`) : **sobre et discrè
 - Les espacements 2, 4, 8, 12, 16, 24, 40 et les rayons 6, 10, 14 du Mac (`style.css`, en variables). Largeur de lecture : 760.
 - Trois colonnes comme la fenêtre du Mac : barre latérale, liste, détail. La barre d'enregistrement flotte au bas de la fenêtre, toujours visible. Quand la fenêtre est derrière une autre, la petite fenêtre d'un enregistrement prend le relais, avec les mêmes couleurs et les mêmes icônes.
 - Pas d'emoji, des icônes au trait dessinées pour l'app (`src/icons.ts`), pas de bibliothèque d'icônes.
+- Une réunion qui n'est pas prête le dit sous son titre, comme la carte du téléphone, avec l'état que le cœur donne (ADR 0025) : « Transcription 40 % · environ 3 min », « En attente d'un modèle », « En cours sur Pixel 10 », « Compte rendu à venir ». Pendant la transcription, une barre de 3 px court au pied de la ligne, comme celle de Safari sous la barre d'adresse, sans changer sa hauteur. Elle glisse vers chaque nouvelle valeur en 600 ms, et un reflet la parcourt tant que la réunion avance (1,4 s, puis 1 s de repos). La liste reconstruit ses lignes à chaque changement : `list.ts` garde la dernière valeur montrée et une horloge commune au reflet, pour que rien ne saute ni ne reparte.
 - Accessible au clavier : tout se fait au clavier, le focus se voit, les rôles ARIA sont posés, les animations
   s'arrêtent si le système le demande. Raccourcis : `Ctrl+Maj+R` enregistre ou arrête, `Ctrl+F` cherche, `Ctrl+K` ouvre une réunion, `Ctrl+,` ouvre les réglages, `↑` `↓` changent de réunion.
 - Le `DESIGN.md` de la racine (violet, Schibsted Grotesk) vaut pour le téléphone. Comme l'app Mac, l'ordinateur suit

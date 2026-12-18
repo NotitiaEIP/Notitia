@@ -8,7 +8,6 @@ import com.example.notitia.ai.EngineRequest
 import com.example.notitia.ai.OfferedEngine
 import com.example.notitia.ai.Said
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
-import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.RecorderState
@@ -214,18 +213,14 @@ class CoreSessionTest {
     }
 
     @Test
-    fun theEnginesAreOfferedOnceTheCoreIsOpenThenAtEachEmissionAndWhatTheyCanDoIsTold() {
+    fun theEnginesAreOfferedOnceTheCoreIsOpenThenAtEachEmission() {
         val offering = Offering()
         assertEquals(emptyList(), offering.offered())
-        assertEquals(Abilities.None, offering.session.abilities.value)
         val (ear, pen) = ear() to pen()
         offering.offer(ear)
-        assertEquals(Abilities(hear = true, write = false), offering.session.abilities.value)
         offering.offer(ear, pen)
-        assertEquals(Abilities(hear = true, write = true), offering.session.abilities.value)
         offering.offer()
         assertEquals(listOf(listOf("ear"), listOf("ear", "pen"), emptyList()), offering.offered())
-        assertEquals(Abilities.None, offering.session.abilities.value)
         assertEquals(listOf(ear.offered, pen.offered), offering.core.offers[1].first)
     }
 

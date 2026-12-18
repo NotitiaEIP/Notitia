@@ -1,6 +1,6 @@
 import { BackendError, type Backend, type RecordingCommand, SOUND_RATE } from "./backend";
 import { dayKey } from "./format";
-import type { Change, CoreEvent, Edit, Edited, Entry, FileEnd, FileSent, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder } from "./wire";
+import type { Change, CoreEvent, Edit, Edited, Entry, FileEnd, FileSent, Info, Line, Meeting, Minutes, Organisation, OrganisationChange, Recorder, Stage } from "./wire";
 
 const DEMO_CODE = "K7Q2M-XR9PD";
 
@@ -13,6 +13,38 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 interface Stored {
   meeting: Meeting;
   lines: Line[];
+}
+
+// A window of 30 s heard every 3 s: ten times faster than it was said, as a model on a recent computer.
+const WINDOW_MS = 30_000;
+const HEARD_EVERY_MS = 3_000;
+
+// As the core says it (core/src/stage.rs), for the few stages the demo goes through: the time left at its own pace.
+function stageOf(meeting: Meeting): Stage | undefined {
+  const heard = meeting.transcribedMs;
+  if (heard !== undefined) {
+    const leftMs = ((meeting.durationMs - heard) / WINDOW_MS) * HEARD_EVERY_MS;
+    return { type: "hearing", heardMs: Math.min(heard, meeting.durationMs), ...(heard > 0 ? { leftMs } : {}) };
+  }
+  switch (meeting.minutes.type) {
+    case "writing":
+      return { type: "writing" };
+    case "failed":
+      return { type: "failed" };
+    case "unavailable":
+      return { type: "neverWritten" };
+    case "written":
+      return undefined;
+  }
+}
+
+function stagesOf(stored: Stored[]): Record<string, Stage> {
+  return Object.fromEntries(
+    stored.flatMap(({ meeting }) => {
+      const stage = stageOf(meeting);
+      return stage ? [[meeting.id, stage] as const] : [];
+    }),
+  );
 }
 
 function sample(): Stored[] {
@@ -55,6 +87,19 @@ function sample(): Stored[] {
     actions: [{ id: "b1", text: "Envoyer le lien de la bêta", owner: "Clément", done: false, reminder: false }],
   };
   return [
+    {
+      meeting: {
+        id: "demo-4",
+        startedAt: ago(40 * MINUTE),
+        durationMs: 36 * MINUTE,
+        transcribedMs: 9 * MINUTE,
+        modifiedAt: ago(4 * MINUTE),
+        device: "demo",
+        title: "Point produit",
+        minutes: { type: "writing" },
+      },
+      lines: [{ atMs: 0, speaker: "Clément", text: "On reprend la feuille de route du trimestre." }],
+    },
     {
       meeting: {
         id: "demo-1",
@@ -147,8 +192,19 @@ export function createDemo(): Backend {
   const changed = (id: string) => {
     const at = rank(id);
     const entry = stored[at];
-    if (entry) tell({ type: "changed", meeting: entry.meeting, at });
+    const stage = entry && stageOf(entry.meeting);
+    if (entry) tell({ type: "changed", meeting: entry.meeting, at, ...(stage ? { stage } : {}) });
   };
+  // The meeting heard goes on a window at a time, then its minutes are written.
+  const hear = () => {
+    const entry = stored.find((candidate) => candidate.meeting.transcribedMs !== undefined);
+    if (!entry || entry.meeting.transcribedMs === undefined) return clearInterval(hearing);
+    const heard = entry.meeting.transcribedMs + WINDOW_MS;
+    entry.meeting = { ...entry.meeting, transcribedMs: heard < entry.meeting.durationMs ? heard : undefined };
+    changed(entry.meeting.id);
+    if (entry.meeting.transcribedMs === undefined) setTimeout(() => write(entry.meeting.id), 1_500);
+  };
+  let hearing: ReturnType<typeof setInterval> | undefined;
   const setRecorder = (next: Recorder) => {
     recorder = next;
     tell({ type: "recorder", ...next });
@@ -240,7 +296,9 @@ export function createDemo(): Backend {
     async open(onEvent): Promise<Info> {
       emit = onEvent;
       tellEngines();
-      tell({ type: "listed", meetings: stored.map((entry) => entry.meeting) });
+      tell({ type: "listed", meetings: stored.map((entry) => entry.meeting), stages: stagesOf(stored) });
+      clearInterval(hearing);
+      hearing = setInterval(hear, HEARD_EVERY_MS);
       tellOrganisation();
       tell({ type: "recorder", ...recorder });
       return {

@@ -8,6 +8,7 @@
 | Modifiée | Le 27 novembre 2026 par T-97 (#266) : l'audio effacé ferme la transcription, et un `heard` refusé d'une réunion passée à autre chose n'est pas mis de côté ([ADR 0015](0015-audio-30-jours.md)) |
 | Modifiée | Le 28 novembre 2026 par T-83 (#248) : un appel d'un modèle du cœur est gardé contre la boucle de plantages, et son modèle rendu au repos ([ADR 0018](0018-modeles-du-coeur.md)) |
 | Modifiée | Le 15 décembre 2026 par T-157 (#405) : l'index de recherche, dernier travail de `next`, seulement quand rien n'est enregistré ([ADR 0023](0023-recherche.md)) |
+| Modifiée | Le 18 décembre 2026 par T-164 (#418) : le cœur dit l'état de chaque réunion et le temps restant, que les apps ne calculent plus (point 10, [ADR 0025](0025-etat-d-une-reunion.md)) |
 | Modifiée | Le 15 décembre 2026 par T-158 (#406) : une question passe avant tout travail, enregistrement compris, et arrête l'appel en cours, refait après ([ADR 0023](0023-recherche.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
@@ -65,12 +66,12 @@ Le traitement vit dans le cœur (`core/src/pipeline.rs`), sur un fil à lui, `no
 9. **Supprimer et fermer** :
    - `forget` attend la fin d'une lecture en cours, de quelques millisecondes à 1,7 s pour une heure de silence, et arrête l'appel au moteur en cours. Ce qu'il a entendu n'est pas gardé, et la réunion ne revient pas ;
    - fermer la session arrête l'appel en cours et attend qu'il rende la main : un moteur de l'app ne s'interrompt pas en plein milieu. Plus rien n'est écrit ensuite, si bien qu'une autre session peut ouvrir le même dossier.
-10. **Pas d'événement `progress`.** L'avancement se lit dans la réunion, que chaque `changed` porte entière, ce qui fait une seule source par valeur :
-    - `transcribedMs` sur `durationMs` donne la part transcrite ;
-    - un compte rendu `writing` sans `transcribedMs` dit « compte rendu en cours » ;
-    - l'événement `engines` sans moteur de voix dit « en attente d'un moteur ».
+10. **Pas d'événement `progress`.** L'avancement se lit dans l'état que chaque `changed` porte avec sa réunion (ADR 0025, depuis T-164) :
+    - `hearing` donne la part entendue, `heardMs`, bornée à la durée, et le temps restant au rythme que le cœur a vu ;
+    - `writing` dit « compte rendu en cours » ;
+    - `waitingToHear` et `waitingToWrite` disent « en attente d'un modèle ».
 
-    Le pont ne change pas.
+    Avant T-164, chaque app déduisait ces états de `transcribedMs`, du compte rendu et de l'événement `engines`.
 
 ### Ce qui change par rapport à Kotlin
 
@@ -124,7 +125,7 @@ Les tests le prouvent aussi :
 **Ce qu'on paie.**
 - Le fichier de la réunion est réécrit à chaque fenêtre : environ 4 Mo pour une heure, 40 Mo pour trois heures, puisque cela croît comme le carré de la durée. Chaque écriture est forcée sur la flash, soit environ 40 ms par fenêtre sur un téléphone.
 - Fermer la session attend la fin de l'appel au moteur en cours : jusqu'à 60 s pour la gateway.
-- Pendant l'enregistrement, `transcribedMs` peut dépasser `durationMs` de moins de 10 s, la durée n'étant tenue à jour que toutes les 10 s. L'écran borne la part transcrite.
+- Pendant l'enregistrement, `transcribedMs` peut dépasser `durationMs` de moins de 10 s, la durée n'étant tenue à jour que toutes les 10 s. Le cœur borne la part entendue qu'il dit (`heardMs`, ADR 0025).
 - Une réunion mise de côté pour un défaut qui passe attend le prochain lancement.
 
 **Ce qui reste ouvert.**
@@ -132,7 +133,7 @@ Les tests le prouvent aussi :
 - **Le branchement des apps (T-59).** L'app offre ses moteurs et lit `transcribedMs`. Elle offre à nouveau quand un moteur revient : modèle téléchargé, réseau retrouvé. Fait par T-59 (#190) :
   - la plateforme donne ses moteurs comme un flux, et chaque émission est une offre ;
   - un moteur qui répond `unavailable` est offert de nouveau 30 s plus tard, une seule fois en attente, puisque le cœur n'a pas d'horloge (ADR 0009). Hors réseau, cela fait deux appels par minute, qui échouent tout de suite. La gateway répond `unavailable` sans réseau, après un délai dépassé, ou sur un HTTP 429 ou 5xx, et `failed` sur tout autre refus : une coupure en pleine réunion ne laisse aucun passage perdu ;
-  - la carte montre la part entendue, `transcribedMs` sur `durationMs` bornée à 100 %, et le temps restant à l'allure vue depuis qu'elle s'est mise à avancer, rien avant. Sans moteur de voix, elle dit « En attente d'un modèle » ;
+  - la carte montre la part entendue, `transcribedMs` sur `durationMs` bornée à 100 %, et le temps restant à l'allure vue depuis qu'elle s'est mise à avancer, rien avant. Sans moteur de voix, elle dit « En attente d'un modèle ». Depuis T-164, c'est le cœur qui le calcule et le dit (ADR 0025) ;
   - `transcribed` n'existe plus : le cœur entend chaque réunion, et le point 1 ne connaît plus que `begin` pour poser le champ.
 - **Le réveil du cœur en tâche de fond** : WorkManager sur Android, une tâche de fond sur iPhone. C'est la partie téléphone de T-38.
 - **Transcrire seulement après la réunion**, si le moteur de T-06 ne tient pas le temps réel sur un téléphone.

@@ -3,7 +3,7 @@ import { BackendError } from "../backend";
 import { sheet } from "../dialog";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
-import { opening, unfinished } from "../state";
+import { opening, owed, stageOf } from "../state";
 import { t } from "../strings";
 import type { FileSent, Meeting } from "../wire";
 
@@ -38,7 +38,7 @@ export function sendMeeting(app: App, meeting: Meeting): void {
       body,
       h("h2", { class: "sheet-title" }, t.file.send),
       h("p", { class: "muted" }, t.file.sendBody),
-      unfinished(meeting) && h("p", { class: "notice-line" }, icon("alert", 15), t.file.unfinished),
+      owed(stageOf(app.store.state, meeting.id)) && h("p", { class: "notice-line" }, icon("alert", 15), t.file.unfinished),
       failed && h("p", { class: "notice-line", role: "alert" }, icon("alert", 15), failed),
       h("div", { class: "sheet-actions" }, h("button", { class: "button", type: "button", onclick: () => opened.close() }, t.cancel), save),
     );

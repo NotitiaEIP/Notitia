@@ -5,22 +5,59 @@ import { dayKey, dayLabel, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
 import { daysLeft, entryOf, minutesShown } from "../organisation";
-import { type State, isRecording, titleOf, visibleMeetings } from "../state";
+import { type State, isRecording, owed, owedBy, stageOf, titleOf, visibleMeetings } from "../state";
 import { t } from "../strings";
-import type { Meeting } from "../wire";
+import type { LinkedDevice, Meeting, Stage } from "../wire";
 
-function status(meeting: Meeting, recordingId: string | undefined): string | undefined {
-  if (meeting.id === recordingId) return t.list.recordingNow;
-  switch (meeting.minutes.type) {
+// What the line under the title says of a meeting that is not ready, as the card of the phone says it.
+function stageLine(stage: Stage | undefined, share: number, devices: LinkedDevice[]): string | undefined {
+  switch (stage?.type) {
+    case undefined:
+      return undefined;
+    case "hearing":
+      return t.list.hearing(Math.round(share * 100), stage.leftMs === undefined ? undefined : duration(stage.leftMs));
+    case "waitingToHear":
+    case "waitingToWrite":
+      return t.list.waiting;
     case "writing":
       return t.list.pending;
+    case "elsewhere":
+      return t.list.elsewhere(owedBy(stage, devices));
     case "failed":
       return t.list.failed;
-    case "unavailable":
+    case "neverWritten":
       return t.list.unavailable;
-    case "written":
-      return undefined;
+    case "nothingHeard":
+      return t.list.nothingHeard;
   }
+}
+
+// The bar of a meeting heard glides to each window (GLIDE_MS, as the phone's), and a light crosses it while it moves:
+// one pass, then a rest (LIGHT_MS, @keyframes progress-light in style.css).
+const GLIDE_MS = 600;
+const LIGHT_MS = 2400;
+const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+// Each change of the state draws every row again: a bar drawn mid-glide goes on from where it was, and a row drawn
+// for nothing new moves nothing. From the share each bar last went to, and since when.
+const glides = new Map<string, { from: number; to: number; since: number }>();
+
+function progress(id: string, share: number): HTMLElement {
+  const now = performance.now();
+  const last = glides.get(id);
+  const glide = last?.to === share ? last : { from: last?.to ?? share, to: share, since: now };
+  glides.set(id, glide);
+  const width = (part: number) => `${(part * 100).toFixed(2)}%`;
+  const fill = h("span", { class: "progress-fill" });
+  // Through the CSSOM, which the window's policy allows where it refuses a style attribute. Every light on one clock,
+  // so a row drawn again lights where it was.
+  fill.style.width = width(glide.to);
+  fill.style.setProperty("--light", `${-Math.round(now % LIGHT_MS)}ms`);
+  const gone = now - glide.since;
+  if (glide.from !== glide.to && gone < GLIDE_MS && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    fill.animate([{ width: width(glide.from) }, { width: width(glide.to) }], { duration: GLIDE_MS, delay: -gone, easing: EASE_OUT });
+  }
+  return h("span", { class: "progress", "aria-hidden": "true" }, fill);
 }
 
 function row(app: App, meeting: Meeting, selected: boolean, recordingId: string | undefined, unsaved: boolean, inTrash: boolean): HTMLElement {
@@ -28,8 +65,13 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
   const entry = entryOf(state.organisation, meeting.id);
   const started = new Date(meeting.startedAt);
   const summary = minutesShown(meeting)?.summary;
-  const note = status(meeting, recordingId);
   const live = meeting.id === recordingId;
+  // The meeting being recorded is heard as it is said: its row says it records, without a bar.
+  const stage = live ? undefined : stageOf(state, meeting.id);
+  const share = stage?.type === "hearing" && meeting.durationMs > 0 ? Math.min(1, stage.heardMs / meeting.durationMs) : 0;
+  const note = live ? t.list.recordingNow : stageLine(stage, share, state.devices);
+  // What is owed is said before a summary, which a meeting heard again may still hold.
+  const sub = live || owed(stage) ? note : summary || note;
   const tags = entry.tags ?? [];
   const toCheck = conflictsOf(state, meeting.id).length > 0;
   const unopened = state.unopened.includes(meeting.id);
@@ -53,7 +95,7 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
       h("span", { class: "meeting-title" }, titleOf(meeting)),
       h("span", { class: "meeting-time" }, time(started)),
     ),
-    h("span", { class: "meeting-sub" }, summary ? summary : (note ?? "")),
+    h("span", { class: sub === summary ? "meeting-sub" : "meeting-sub stage" }, sub ?? ""),
     glow
       ? h("span", { class: "meeting-meta arrival-from" }, arrivalLine(glow.arrived, state.devices))
       : h(
@@ -65,6 +107,7 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
           toCheck && h("span", { class: "warn-text to-check" }, icon("alert", 13), t.conflicts.toCheck),
           ...tags.slice(0, 3).map((tag) => h("span", { class: "chip" }, tag)),
         ),
+    stage?.type === "hearing" && progress(meeting.id, share),
   );
   // Each state change draws the rows again: the glow goes on from where it is, never starts over. Through the CSSOM,
   // which the window's policy allows where it refuses a style attribute.
@@ -228,6 +271,7 @@ export function meetingList(app: App, record: () => void): HTMLElement {
       rows.push(row(app, meeting, meeting.id === state.selectedId, recordingId, state.unsaved.includes(meeting.id), inTrash));
     }
     replace(list, ...rows);
+    for (const id of glides.keys()) if (state.stages[id]?.type !== "hearing") glides.delete(id);
   };
   const render = () => {
     draw();
@@ -251,6 +295,7 @@ export function meetingList(app: App, record: () => void): HTMLElement {
     const same =
       state.ready === previous.ready &&
       state.meetings === previous.meetings &&
+      state.stages === previous.stages &&
       state.search === previous.search &&
       state.selectedId === previous.selectedId &&
       state.unsaved === previous.unsaved &&
