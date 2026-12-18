@@ -5,6 +5,7 @@
 | Statut | Proposée le 17 novembre 2026, acceptée à la fusion de sa PR |
 | Modifiée | Le 26 novembre 2026 par T-96 (#265) : la durée d'une réunion est scellée dans son `.notitia` |
 | Modifiée | Le 27 novembre 2026 par T-97 (#266) : l'audio est effacé après les jours gardés ([ADR 0015](0015-audio-30-jours.md)) |
+| Modifiée | Le 10 décembre 2026 par US-73 (#161) : la capture sur deux pistes est faite sous Linux ([ADR 0021](0021-son-de-l-ordinateur.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Amine pour l'ordinateur |
 | Tâche d'origine | T-79 (#239), première étape de T-58 (#189) |
@@ -102,5 +103,5 @@ Le fichier scellé, mesuré le 17 novembre 2026 avec T-80 (#240), sur le même p
 
 - Le débit. Les trois quarts des paquets d'une voix de synthèse ne remplissent pas 24 kbit/s. T-59 essaiera 16 et 20 kbit/s sur le jeu d'évaluation de T-91 (#39). La taille d'un paquet est dans l'en-tête : la changer ne casse aucun fichier.
 - Le temps d'encodage sur un téléphone, mesuré dans T-58.
-- La capture en 16 kHz sur deux pistes, à prouver sur chaque ordinateur par T-05 (#22).
+- La capture en 16 kHz sur deux pistes, à prouver sur chaque ordinateur par T-05 (#22). Faite sous Linux par US-73 (#161) : le micro sur la piste 0, le moniteur de la sortie par défaut sur la piste 1 ([ADR 0021](0021-son-de-l-ordinateur.md)). Restent Windows (US-72, #160) et le Mac (US-71, #36).
 - Un vrai iPhone.

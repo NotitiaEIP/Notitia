@@ -36,15 +36,15 @@ Aucun bot n'entre dans la réunion : l'ordinateur enregistre ce qui sort de ses 
 
 | Système | Par où passe le son de la visio | Ce qu'on en sait |
 | --- | --- | --- |
-| Mac | ScreenCaptureKit | [Circleback](https://circleback.ai/blog/how-we-rebuilt-our-electron-recording-engine-in-swift) a réécrit son enregistrement ainsi, en Swift |
-| Windows | La sortie audio lue en boucle | La voie habituelle sur Windows. À prouver par notre prototype |
-| Linux | PipeWire ou PulseAudio | Hyprnote passe par PulseAudio. Le [portail de capture](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) de Linux ne couvre que l'image, pas le son |
+| Mac | ScreenCaptureKit | [Circleback](https://circleback.ai/blog/how-we-rebuilt-our-electron-recording-engine-in-swift) a réécrit son enregistrement ainsi, en Swift. À faire : US-71 (#36) |
+| Windows | La sortie audio lue en boucle (loopback de WASAPI) | La voie habituelle sur Windows, que cpal ouvre déjà. À faire : US-72 (#160). D'ici là, le micro seul |
+| Linux | Le moniteur de la sortie par défaut, par le protocole de PulseAudio, que PipeWire parle aussi | **Fait** par US-73 (#161), [ADR 0021](../adr/0021-son-de-l-ordinateur.md). Hyprnote passe aussi par PulseAudio. Le [portail de capture](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) de Linux ne couvre que l'image, pas le son |
 
-Rien de cette partie n'est encore prouvé chez nous. C'est le premier critère de la tâche T-05 : enregistrer une minute d'une vraie visio, son de l'ordinateur et micro, sur chaque système.
+Sous Linux, l'app lit ce que joue la sortie par défaut, en lectures de 20 ms, et la suit quand elle change (un casque branché en pleine visio). Le micro va sur la piste 0, le son de l'ordinateur sur la piste 1, et la barre d'enregistrement dit si le son de l'ordinateur est capté. La façon de l'essayer avec une vraie visio est dans [desktop/README.md](../../desktop/README.md#enregistrer-une-visio). Le premier critère de la tâche T-05, une minute d'une vraie visio enregistrée sur chaque système, reste à tenir pour Windows et le Mac.
 
 ## Ce qui reste à prouver
 
-- La capture du son sur les trois systèmes, par un prototype.
+- La capture du son sur Windows (US-72) et sur le Mac (US-71). Sous Linux, elle est faite (US-73), et reste à vérifier sur Fedora.
 - Le rendu de l'interface sur au moins deux distributions Linux.
 - La façon de détecter qu'une réunion commence.
 - Le canal de distribution : store du système ou téléchargement sur notitia.fr.

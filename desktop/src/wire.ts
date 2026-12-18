@@ -217,7 +217,10 @@ export type CoreEvent =
   // The meetings that came from elsewhere and that the user has not opened on this computer yet.
   | { type: "unopened"; meetings: string[] }
   // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
-  | { type: "connection"; end: ConnectionEnd };
+  | { type: "connection"; end: ConnectionEnd }
+  // Told by the app at each start and resume, and when it changes mid-meeting: whether what the computer plays, the
+  // voices of a call, is recorded beside the microphone.
+  | { type: "computerSound"; heard: boolean };
 
 export type Edit =
   | { type: "rename"; title: string }

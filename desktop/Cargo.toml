@@ -1,5 +1,5 @@
-# The app for Windows and Linux: `host` holds everything that is not a window (the core, the key, the microphone) and
-# is tested anywhere; `src-tauri` is the window, kept as thin as it can be.
+# The app for Windows and Linux: `host` holds everything that is not a window (the core, the key, the microphone, what
+# the computer plays) and is tested anywhere; `src-tauri` is the window, kept as thin as it can be.
 [workspace]
 members = ["host", "src-tauri"]
 default-members = ["host"]
