@@ -1,0 +1,50 @@
+name: Retry runners
+
+# GitHub's macOS arm64 runners sometimes have no room: a job that no runner takes is cancelled after about 15 minutes,
+# and the run turns red though nothing failed. Such a run starts its fallen jobs again, at its third attempt at most.
+on:
+  workflow_run:
+    workflows: [Build, macOS]
+    types: [completed]
+
+# Reads job lists and starts a run again: the code of the pull request is never checked out.
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: retry
+    # A run superseded by a newer push ends `cancelled`, not `failure`: it is left alone.
+    if: ${{ github.repository_owner == 'NotitiaEIP' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start again the jobs no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          # Started again, a run joins the concurrency group of its branch and would cancel a newer run there.
+          latest=$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$latest" != "$RUN" ]; then
+            echo "A newer run of this branch exists: nothing to start again."
+            exit 0
+          fi
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '.jobs[]')
+          # Cancelled before any runner took it: no runner name.
+          untaken=$(jq -r 'select(.conclusion == "cancelled" and (.runner_name // "") == "") | .name' <<< "$jobs")
+          # A gate (core-ok) fails whenever its matrix did not pass: only the jobs it waits on tell why.
+          failed=$(jq -r 'select(.conclusion == "failure" and (.name | endswith("-ok") | not)) | .name' <<< "$jobs")
+          if [ -z "$untaken" ]; then
+            echo "Every job had a runner: nothing to start again."
+          elif [ -n "$failed" ]; then
+            echo "::notice::Not started again: these jobs failed for real: $(paste -sd, <<< "$failed")"
+          else
+            echo "::notice::No runner took $(paste -sd, <<< "$untaken"): attempt $((ATTEMPT + 1))."
+            gh run rerun "$RUN" --failed
+          fi
