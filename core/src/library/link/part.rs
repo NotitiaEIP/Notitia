@@ -144,6 +144,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use std::fs;
 
     use time::Duration;
@@ -159,7 +160,7 @@ mod tests {
         let phone = Device::new(1, NOW, &[recorded_on_the_phone()]);
         phone.record("recorded-1", 3, 1);
         let computer = Device::new(2, NOW, &[]);
-        computer.library.receive(phone.sent(&named("recorded-1")).unwrap()).unwrap();
+        computer.library.receive(phone.sent(&named("recorded-1")).unwrap(), &Origin::first_sync()).unwrap();
         (phone, computer)
     }
 
@@ -252,7 +253,7 @@ mod tests {
         assert!(computer.library.intake(&claim, None));
         take(&computer, &claim, 0..3);
         phone.apply(Change::Erased { meeting: id("recorded-1") });
-        computer.library.receive(phone.sent(&named("recorded-1")).unwrap()).unwrap();
+        computer.library.receive(phone.sent(&named("recorded-1")).unwrap(), &Origin::first_sync()).unwrap();
         assert_eq!(computer.library.settle_part(&claim, 1, 150, None), Settled::Gone);
         assert!(!computer.path("recorded-1.audio").exists() && !computer.path("recorded-1.audio.part").exists());
     }

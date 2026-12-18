@@ -108,6 +108,8 @@ internal open class FakeCore(
             is ForgetDevice -> Unit
             // The same: the core forgets what it noted and tells the conflicts left.
             is DismissConflicts -> Unit
+            // The same: the core keeps the meetings unopened and tells those left.
+            is Opened -> Unit
             // The same: the core keeps where a device was reached, with its last sync.
             is Reached -> Unit
             // The same: the core keeps the choice on this device and tells it with the devices.

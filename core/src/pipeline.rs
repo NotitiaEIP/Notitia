@@ -702,6 +702,7 @@ enum Instead {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::mpsc;
@@ -1175,7 +1176,7 @@ mod tests {
             minutes: MinutesState::Writing,
             ..meeting("recorded-1")
         };
-        library.receive(Document::Meeting(elsewhere.clone())).unwrap();
+        library.receive(Document::Meeting(elsewhere.clone()), &Origin::first_sync()).unwrap();
         // Its audio, as far as it has come: enough for an engine to be called, were the meeting heard here.
         let mut writer = library.record(&id("recorded-1"), 1).unwrap();
         frames(&sentences(&[5_000])).iter().for_each(|frame| writer.write(&[*frame]).unwrap());

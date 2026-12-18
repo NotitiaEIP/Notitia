@@ -9,9 +9,9 @@ use super::file::{FileEnd, Imported};
 use super::message::{MOST_DOCUMENT_BYTES, Message, Opened, Outgoing};
 use crate::audio::FRAMES_PER_SECOND;
 use crate::audio::opus::{PACKET_BYTES, Packet};
-use crate::library::Noted;
 use crate::library::link::{Claim, Document, Inventory, Name, Settled, Want};
 use crate::library::pairing::Standing;
+use crate::library::{Noted, Origin};
 use crate::meeting::MeetingId;
 use crate::meeting::merge::Conflict;
 use crate::opening::Refused;
@@ -208,6 +208,14 @@ impl Exchange {
         }
     }
 
+    // Where what this device takes comes from. A file being written sends and takes nothing.
+    fn origin(&self) -> Origin {
+        match &self.peer {
+            Peer::Linked { key, .. } => Origin::Link { key: *key },
+            Peer::Writing(_) | Peer::Reading(_) => Origin::File,
+        }
+    }
+
     // What this device says, until `room` bytes are waiting or it has nothing more to say: a window of an audio at a
     // time, so no more than that is read from the disk ahead of what the app takes.
     pub fn send(&mut self, out: &mut Outgoing, room: usize) -> Result<(), Refused> {
@@ -367,7 +375,7 @@ impl Exchange {
         }
         self.trusted()?;
         let Some(document) = Document::read(name, bytes) else { return Ok(()) };
-        if let Ok(received) = self.session.receive(document) {
+        if let Ok(received) = self.session.receive(document, &self.origin()) {
             self.documents += 1;
             let meeting = name.meeting();
             if received.deleted

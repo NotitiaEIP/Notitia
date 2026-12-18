@@ -195,9 +195,13 @@ export interface People {
   meetings: Record<string, Named[]>;
 }
 
+// Where a meeting new here came from: a linked device, by its key, or a file read.
+export type Arrival = { type: "link"; key: string } | { type: "file" };
+
 export type CoreEvent =
   | { type: "listed"; meetings: Meeting[] }
-  | { type: "changed"; meeting: Meeting; at: number }
+  // arrived once, when it came new from another device or a file.
+  | { type: "changed"; meeting: Meeting; at: number; arrived?: Arrival }
   | { type: "removed"; meetings: string[] }
   | { type: "unsaved"; meetings: string[] }
   | ({ type: "recorder" } & Recorder)
@@ -210,6 +214,8 @@ export type CoreEvent =
   // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
   // computer, as kept and lost name it.
   | { type: "conflicts"; device: string; conflicts: Unread[] }
+  // The meetings that came from elsewhere and that the user has not opened on this computer yet.
+  | { type: "unopened"; meetings: string[] }
   // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).
   | { type: "connection"; end: ConnectionEnd };
 
@@ -234,7 +240,9 @@ export type Change =
   | { type: "forgetDevice"; key: string }
   // The user read the conflicts of a meeting, on this computer only: the ones shown, so that one noted since stays
   // unread, or all of them when none is named.
-  | { type: "dismissConflicts"; meeting: string; conflicts?: Shown[] };
+  | { type: "dismissConflicts"; meeting: string; conflicts?: Shown[] }
+  // The user opened a meeting, on this computer only: one that came from elsewhere is no longer unopened.
+  | { type: "opened"; meeting: string };
 
 // What the settings show of the installation.
 export interface Info {

@@ -328,6 +328,7 @@ mod tests {
     use super::*;
     use crate::library::Choice;
     use crate::library::link::{Inventory, Name, Want};
+    use crate::library::testing;
     use crate::meeting::merge::Conflict;
     use crate::meeting::testing::id;
     use crate::meeting::{Change, Edit, KeepAudio};
@@ -531,6 +532,48 @@ mod tests {
         assert!(!phone.meetings().contains(&id("recorded-1")));
         assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
         assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+    }
+
+    // The meetings told as arrived, with where each came from.
+    fn arrivals(peer: &Peer) -> Vec<(Value, Value)> {
+        let changed = peer.told.all("changed").into_iter();
+        changed
+            .filter(|event| event.get("arrived").is_some())
+            .map(|event| (event["meeting"]["id"].clone(), event["arrived"].clone()))
+            .collect()
+    }
+
+    fn unopened(peer: &Peer) -> Value {
+        peer.told.last("unopened").unwrap()["meetings"].clone()
+    }
+
+    // The first sync with a device copies its history, which is no news. A meeting new since arrives once, told
+    // before it is unopened, and stays unopened, relaunch or not, until the user opens it (US-105).
+    #[test]
+    fn only_a_meeting_new_since_the_first_sync_arrives_and_stays_unopened_until_it_is_opened() {
+        let (phone, computer) = linked_and_apart();
+        assert_eq!((arrivals(&phone), arrivals(&computer)), (Vec::new(), Vec::new()));
+        assert_eq!((unopened(&phone), unopened(&computer)), (serde_json::json!([]), serde_json::json!([])));
+        testing::write(computer.folder.path(), 2, &Peer::called(2), &[recorded("recorded-3", 2)]);
+        let computer = computer.relaunched();
+        connect(&phone, &computer);
+        let key = linked_key(&phone, &computer);
+        let from_computer = serde_json::json!({"type": "link", "key": key});
+        assert_eq!(arrivals(&phone), [(Value::from("recorded-3"), from_computer)]);
+        assert_eq!(unopened(&phone), serde_json::json!(["recorded-3"]));
+        assert_eq!(arrivals(&computer), Vec::new(), "nothing was new to the computer");
+        rename(&computer, "recorded-3", "Point produit");
+        connect(&phone, &computer);
+        assert_eq!(arrivals(&phone).len(), 1, "a meeting arrives once, whatever changes after");
+        let phone = phone.relaunched();
+        assert_eq!(unopened(&phone), serde_json::json!(["recorded-3"]));
+        let opened =
+            |peer: &Peer| peer.session.apply(Request::read(r#"{"type":"opened","meeting":"recorded-3"}"#).unwrap());
+        opened(&phone);
+        assert_eq!(unopened(&phone), serde_json::json!([]));
+        let told = phone.told.count("unopened");
+        opened(&phone);
+        assert_eq!(phone.told.count("unopened"), told, "opened again, nothing to tell");
     }
 
     #[test]

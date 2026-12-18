@@ -1,0 +1,5 @@
+{
+  "event": {"type":"unopened","meetings":["recorded-5","recorded-6"]},
+  "none": {"type":"unopened","meetings":[]},
+  "opened": {"type":"opened","meeting":"recorded-5"}
+}

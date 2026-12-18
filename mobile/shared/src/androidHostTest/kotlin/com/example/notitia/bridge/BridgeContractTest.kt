@@ -109,6 +109,8 @@ class BridgeContractTest {
                 ),
             ),
             CoreEvent.Changed(reviewed, at = 1),
+            CoreEvent.Changed(meeting("recorded-5", MinutesState.Unavailable), at = 0, arrived = Arrival.Link("d7".repeat(32))),
+            CoreEvent.Changed(meeting("recorded-6", MinutesState.Unavailable), at = 0, arrived = Arrival.File),
             CoreEvent.Removed(setOf("recorded-1", "recorded-3")),
             CoreEvent.Unsaved(setOf("recorded-1")),
             CoreEvent.Unsaved(emptySet()),
@@ -171,6 +173,16 @@ class BridgeContractTest {
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
         assertEquals(CoreEvent.Devices(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
         assertEquals(fixture.getValue("syncByHand"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), SyncByHand(key, true)))
+    }
+
+    // The meetings that came from elsewhere are told unopened, and opened, in the text the core writes and reads.
+    @Test
+    fun theMeetingsUnopenedAreToldAndOpenedAsTheCoreReadsAndWritesThem() {
+        val fixture = CoreJson.parseToJsonElement(examples.resolve("unopened.json").readText()).jsonObject
+        val read = { name: String -> CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(name)) }
+        assertEquals(CoreEvent.Unopened(setOf("recorded-5", "recorded-6")), read("event"))
+        assertEquals(CoreEvent.Unopened(emptySet()), read("none"))
+        assertEquals(fixture.getValue("opened"), CoreJson.encodeToJsonElement(CoreRequest.serializer(), Opened("recorded-5")))
     }
 
     // The conflicts of the meetings are told, and dismissed, in the text the core writes and reads.

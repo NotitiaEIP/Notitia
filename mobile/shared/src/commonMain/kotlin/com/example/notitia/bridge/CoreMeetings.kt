@@ -21,6 +21,7 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
     override val board: StateFlow<ActionBoard?> = session.board
     override val lingering: StateFlow<Set<ActionId>> = session.lingering
     override val conflicts: StateFlow<UnreadConflicts> = session.conflicts
+    override val unopened: StateFlow<Set<String>> = session.unopened
     override val people: StateFlow<People?> = session.people
 
     override fun showBoard(today: LocalDate) = session.showBoard(today)
@@ -47,6 +48,8 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
 
     override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) =
         session.send(DismissConflicts(meeting, shown.map { Shown(it.what, it.kept, it.lost) }))
+
+    override fun opened(meeting: String) = session.send(Opened(meeting))
 
     private fun edit(meeting: String, edit: MeetingEdit) = session.send(Change.Edit(meeting, edit))
 }

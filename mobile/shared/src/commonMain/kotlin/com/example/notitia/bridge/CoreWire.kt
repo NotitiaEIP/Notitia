@@ -105,6 +105,11 @@ internal data class SyncByHand(val key: String, val on: Boolean) : CoreRequest
 @SerialName("dismissConflicts")
 internal data class DismissConflicts(val meeting: String, val conflicts: List<Shown>? = null) : CoreRequest
 
+// The user opened a meeting that came from elsewhere: the core no longer tells it as unopened.
+@Serializable
+@SerialName("opened")
+internal data class Opened(val meeting: String) : CoreRequest
+
 // A conflict shown to the user, named as the core told it.
 @Serializable
 internal data class Shown(val what: String, val kept: String, val lost: String)
@@ -214,6 +219,18 @@ internal sealed interface Command : CoreRequest {
     data object Dismiss : Command
 }
 
+// Where a meeting new here came from: a linked device, by its key, or a file read.
+@Serializable
+internal sealed interface Arrival {
+    @Serializable
+    @SerialName("link")
+    data class Link(val key: String) : Arrival
+
+    @Serializable
+    @SerialName("file")
+    data object File : Arrival
+}
+
 // A meeting comes without its lines.
 @Serializable
 internal sealed interface CoreEvent {
@@ -222,10 +239,11 @@ internal sealed interface CoreEvent {
     @SerialName("listed")
     data class Listed(val meetings: List<Meeting>) : CoreEvent
 
-    // New when the app does not know it yet. at is its place in the list once changed: the core alone sorts.
+    // New when the app does not know it yet. at is its place in the list once changed: the core alone sorts. arrived
+    // once, when it came new from another device or a file.
     @Serializable
     @SerialName("changed")
-    data class Changed(val meeting: Meeting, val at: Int) : CoreEvent
+    data class Changed(val meeting: Meeting, val at: Int, val arrived: Arrival? = null) : CoreEvent
 
     @Serializable
     @SerialName("removed")
@@ -253,6 +271,12 @@ internal sealed interface CoreEvent {
     @Serializable
     @SerialName("conflicts")
     data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
+
+    // The meetings that came from elsewhere and that the user has not opened here yet: once the meetings are listed,
+    // then after the change that brought one or the request that opened it.
+    @Serializable
+    @SerialName("unopened")
+    data class Unopened(val meetings: Set<String>) : CoreEvent
 
     // How the user files the meetings, at launch and at each change, made on the computer and received here. Only
     // what it changes is read: a meeting put in the trash leaves the board, and its reminders with it.

@@ -480,6 +480,10 @@ mod tests {
         // Nothing of the meeting is in clear, and the colleague knows nobody for it.
         assert!(!file.windows(b"Bonjour".len()).any(|window| window == b"Bonjour"));
         assert!(colleague.told.last("devices").is_none_or(|told| told["devices"] == json!([])));
+        // Told as arrived from a file, then unopened (US-105).
+        let changed = colleague.told.last("changed").unwrap();
+        assert_eq!((&changed["meeting"]["id"], &changed["arrived"]), (&json!("recorded-1"), &json!({"type": "file"})));
+        assert_eq!(colleague.told.last("unopened").unwrap()["meetings"], json!(["recorded-1"]));
     }
 
     // The meeting, its audio from the start, and nothing of the device that wrote it: no settings, no devices, no

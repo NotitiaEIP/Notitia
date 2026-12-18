@@ -199,6 +199,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use time::Duration;
 
     use super::*;
@@ -215,7 +216,7 @@ mod tests {
         let phone = Device::new(1, NOW, &[recorded_on_the_phone()]);
         phone.record("recorded-1", 3, 1);
         let computer = Device::new(2, NOW, &[]);
-        computer.library.receive(phone.sent(&named("recorded-1")).unwrap()).unwrap();
+        computer.library.receive(phone.sent(&named("recorded-1")).unwrap(), &Origin::first_sync()).unwrap();
         (phone, computer)
     }
 

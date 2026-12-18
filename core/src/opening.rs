@@ -504,6 +504,7 @@ fn nothing(payload: impl AsRef<[u8]>) -> Result<(), Refused> {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::Origin;
     use std::sync::Mutex;
 
     use tempfile::TempDir;
@@ -851,7 +852,7 @@ mod tests {
         assert_eq!(refused(&ends.opens), Some(Refused::Forgotten), "it is told, and it stops there");
         assert_eq!(phone.library.standing(&phone.key()), Standing::Unknown, "its own key is not forgotten");
         let document = phone.library.document(&Name::Devices).unwrap();
-        assert!(computer.library.receive(document).unwrap().conflicts.is_empty());
+        assert!(computer.library.receive(document, &Origin::first_sync()).unwrap().conflicts.is_empty());
         assert_eq!(computer.library.standing(&phone.key()), Standing::Linked);
         assert_eq!(phone.library.standing(&computer.key()), Standing::Linked);
         assert_eq!(phone.library.standing(&stranger.key()), Standing::Unknown);
@@ -986,7 +987,7 @@ mod tests {
     // `to` receives the "My devices" of `from`, as a sync sends it.
     fn sync(from: &Phone, to: &Phone) {
         let document = from.library.document(&Name::Devices).unwrap();
-        let received = to.library.receive(document).unwrap();
+        let received = to.library.receive(document, &Origin::first_sync()).unwrap();
         assert!(received.conflicts.is_empty(), "a name told twice by two devices is no conflict");
     }
 

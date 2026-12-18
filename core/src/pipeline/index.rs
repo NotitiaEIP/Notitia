@@ -102,6 +102,7 @@ impl Worker {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use crate::library::Origin;
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::{Arc, Mutex, mpsc};
@@ -239,7 +240,7 @@ pub(super) mod tests {
 
     // Received from the device that recorded it, as the link brings it.
     pub(in crate::pipeline) fn received(library: &Library, meeting: &Meeting) -> MeetingId {
-        library.receive(Document::Meeting(meeting.clone())).unwrap();
+        library.receive(Document::Meeting(meeting.clone()), &Origin::first_sync()).unwrap();
         meeting.id.clone()
     }
 

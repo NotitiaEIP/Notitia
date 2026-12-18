@@ -13,6 +13,7 @@ use time::{Duration, UtcDateTime};
 use super::tests::Device;
 use super::{Document, Name, Received};
 use crate::library::Choice;
+use crate::library::Origin;
 use crate::meeting::merge::Conflict;
 use crate::meeting::testing::{heard, id, line, written};
 use crate::meeting::{
@@ -218,7 +219,7 @@ impl Linked {
     // here: the audio goes when it is shorter kept or erased, and the audio of a meeting new here comes with it.
     fn take(&mut self, sent: &Sent) -> Received {
         let new = matches!(&sent.document, Document::Meeting(copy) if self.whole(&copy.id).is_none());
-        let received = self.device().library.receive(sent.document.clone()).unwrap();
+        let received = self.device().library.receive(sent.document.clone(), &Origin::first_sync()).unwrap();
         if let Document::Meeting(copy) = &sent.document {
             let kept = self.whole(&copy.id);
             if new && sent.audio && kept.is_some_and(|kept| kept.audio_erased_at.is_none()) {
