@@ -45,11 +45,13 @@ import com.example.notitia.ui.components.NotitiaTabBar
 import com.example.notitia.ui.components.offerUndo
 import com.example.notitia.ui.components.rememberToday
 import com.example.notitia.ui.components.rememberMicrophoneAccess
+import com.example.notitia.ui.meetings.FollowArrivals
 import com.example.notitia.ui.meetings.MeetingSelection
 import com.example.notitia.ui.meetings.MeetingsScreen
 import com.example.notitia.ui.meetings.MeetingsViewModel
 import com.example.notitia.ui.meetings.OpenFileSheet
 import com.example.notitia.ui.meetings.SelectionToolbar
+import com.example.notitia.ui.meetings.label
 import com.example.notitia.ui.meetings.listItem
 import com.example.notitia.ui.meetings.status
 import com.example.notitia.ui.minutes.MinutesRoute
@@ -108,6 +110,9 @@ fun App(
     val lingering by meetingsModel.lingering.collectAsStateWithLifecycle()
     val conflicts by meetingsModel.conflicts.collectAsStateWithLifecycle()
     val people by meetingsModel.people.collectAsStateWithLifecycle()
+    val unopened by meetingsModel.unopened.collectAsStateWithLifecycle()
+    val fresh by meetingsModel.fresh.collectAsStateWithLifecycle()
+    val devices by notitia.deviceLinks.devices.collectAsStateWithLifecycle()
     // The board of the actions follows the day, wherever the screens are: the list of meetings reads what is late in it.
     val today = rememberToday()
     LaunchedEffect(today) { meetingsModel.showBoard(today) }
@@ -131,7 +136,11 @@ fun App(
 
         @Composable
         fun Meeting.item() =
-            listItem(status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)), toCheck = id in conflicts)
+            listItem(
+                status(abilities, placed.lateByMeeting[id] ?: 0, pace.remaining(this)),
+                toCheck = id in conflicts,
+                unopened = id in unopened,
+            )
         val meetings = stored.map { it.item() }
         var actionsView by rememberSaveable { mutableStateOf(ActionsView.ByDue) }
         val snackbars = remember { SnackbarHostState() }
@@ -142,6 +151,11 @@ fun App(
         val openedMeeting = stored.zip(meetings).firstOrNull { (meeting, _) -> meeting.id == openedMeetingId }
         var settingsOpen by rememberSaveable { mutableStateOf(false) }
         val selection = rememberSaveable(saver = MeetingSelection.saver()) { MeetingSelection() }
+        // Wherever it is opened from: the list, the search, an action, a message, a file. Known unopened only once the
+        // core has said it, which may come after the meeting a file brought is already open.
+        LaunchedEffect(openedMeetingId, unopened) {
+            openedMeetingId?.takeIf { it in unopened }?.let(meetingsModel::opened)
+        }
         // A reminder opens its action's sheet, or the list by due date when several actions share its day.
         LaunchedEffect(reminderTap) {
             val keys = reminderTap?.actionKeys ?: return@LaunchedEffect
@@ -191,10 +205,31 @@ fun App(
         val player = rememberSaveable(recordingStart, saver = RecordingPlayerState.Saver) {
             RecordingPlayerState(PlayerPosition.Collapsed, openOnStart = true)
         }
+        val recordingCovers = recordingStart != null && player.isExpanded
+        val listShown = tab == Tab.Meetings && openedMeeting == null && !settingsOpen && !recordingCovers
+        FollowArrivals(
+            arrivals = meetingsModel.arrivals,
+            devices = { notitia.deviceLinks.devices.value },
+            listShown = listShown,
+            recording = recordingStart != null,
+            snackbars = snackbars,
+            onOpen = { id ->
+                openedMeetingId = id
+                openedActionKey = null
+                settingsOpen = false
+            },
+            onShowList = {
+                tab = Tab.Meetings
+                openedMeetingId = null
+                openedActionKey = null
+                settingsOpen = false
+                selection.end()
+            },
+        )
 
         // Over everything, tab bar included, as a modal: nothing behind the veil can be touched, or read.
         // The gesture only exists on the search screen, and not over a recording shown full screen.
-        val onSearch = tab == Tab.Search && openedMeeting == null && !(recordingStart != null && player.isExpanded)
+        val onSearch = tab == Tab.Search && openedMeeting == null && !recordingCovers
         ModalNavigationDrawer(
             drawerState = historyDrawer,
             gesturesEnabled = historyDrawer.isOpen || onSearch,
@@ -284,6 +319,9 @@ fun App(
                                     onSettings = { settingsOpen = true },
                                     onDelete = meetingsModel::delete,
                                     modifier = screenModifier,
+                                    arrivals = fresh.mapValues { (_, origin) -> origin.label(devices) },
+                                    shown = !recordingCovers,
+                                    onSeen = meetingsModel::seen,
                                 )
                                 Tab.Actions -> {
                                     // The board's own meetings: the text of an action and its place are of one instant.

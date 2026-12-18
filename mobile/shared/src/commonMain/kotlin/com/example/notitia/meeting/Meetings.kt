@@ -1,7 +1,9 @@
 package com.example.notitia.meeting
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.datetime.LocalDate
 
 // What the screens ask of the meetings, which the Rust core holds: each change is a value, never a function, so it
@@ -28,6 +30,13 @@ interface Meetings {
 
     // The meetings that came from another device or a file and that the user has not opened here yet.
     val unopened: StateFlow<Set<String>>
+
+    // The meetings arrived since the app started whose card the list has not shown yet, with where each came from:
+    // their card glows once, when it first shows.
+    val fresh: StateFlow<Map<String, Origin>>
+
+    // Each meeting as it arrives, once: the user hears of those a sync brings together. Lost while nobody follows.
+    val arrivals: Flow<Arrived>
 
     // Who is who, as the core colours people for every app. null until it is there.
     val people: StateFlow<People?>
@@ -64,6 +73,9 @@ interface Meetings {
 
     // The user opened a meeting, on this device only: one that came from elsewhere is no longer unopened.
     fun opened(meeting: String)
+
+    // The list showed the cards of these meetings: they glowed, and are fresh no more.
+    fun seen(meetings: Set<String>)
 }
 
 // For previews, which have no core: the meetings, the board, the conflicts and the people they are given, which nothing
@@ -81,6 +93,8 @@ class PreviewMeetings(
     override val lingering: StateFlow<Set<ActionId>> = MutableStateFlow(emptySet())
     override val conflicts: StateFlow<UnreadConflicts> = MutableStateFlow(unread)
     override val unopened: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+    override val fresh: StateFlow<Map<String, Origin>> = MutableStateFlow(emptyMap())
+    override val arrivals: Flow<Arrived> = emptyFlow()
     override val people: StateFlow<People?> = MutableStateFlow(known)
 
     override fun showBoard(today: LocalDate) = Unit
@@ -108,6 +122,8 @@ class PreviewMeetings(
     override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = Unit
 
     override fun opened(meeting: String) = Unit
+
+    override fun seen(meetings: Set<String>) = Unit
 }
 
 // As the core tells it in its engines event: a kind of work no engine can do waits for a model, and nothing is marked.

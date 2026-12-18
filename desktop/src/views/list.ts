@@ -1,4 +1,5 @@
 import type { App } from "../app";
+import { arrivalLine } from "../arrivals";
 import { conflictsOf } from "../conflicts";
 import { dayKey, dayLabel, duration, time } from "../format";
 import { h, replace } from "../dom";
@@ -31,10 +32,12 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
   const live = meeting.id === recordingId;
   const tags = entry.tags ?? [];
   const toCheck = conflictsOf(state, meeting.id).length > 0;
-  return h(
+  const unopened = state.unopened.includes(meeting.id);
+  const glow = state.glowing[meeting.id];
+  const element = h(
     "button",
     {
-      class: selected ? "meeting-row selected" : "meeting-row",
+      class: ["meeting-row", selected && "selected", glow && "arriving"].filter(Boolean).join(" "),
       type: "button",
       role: "option",
       "aria-selected": selected ? "true" : "false",
@@ -45,21 +48,55 @@ function row(app: App, meeting: Meeting, selected: boolean, recordingId: string 
       "span",
       { class: "meeting-line" },
       live && h("span", { class: "live-dot", "aria-hidden": "true" }),
+      unopened && h("span", { class: "unopened-dot", role: "img", "aria-label": t.arrival.unopened }),
       entry.pinned && !inTrash && h("span", { class: "pinned-mark", title: t.nav.pinned }, icon("pin", 13)),
       h("span", { class: "meeting-title" }, titleOf(meeting)),
       h("span", { class: "meeting-time" }, time(started)),
     ),
     h("span", { class: "meeting-sub" }, summary ? summary : (note ?? "")),
-    h(
-      "span",
-      { class: "meeting-meta" },
-      inTrash && entry.trashedAt !== undefined && h("span", {}, t.org.daysLeft(daysLeft(entry.trashedAt))),
-      !live && meeting.durationMs > 0 && h("span", {}, duration(meeting.durationMs)),
-      unsaved && h("span", {}, t.list.unsaved),
-      toCheck && h("span", { class: "warn-text to-check" }, icon("alert", 13), t.conflicts.toCheck),
-      ...tags.slice(0, 3).map((tag) => h("span", { class: "chip" }, tag)),
-    ),
+    glow
+      ? h("span", { class: "meeting-meta arrival-from" }, arrivalLine(glow.arrived, state.devices))
+      : h(
+          "span",
+          { class: "meeting-meta" },
+          inTrash && entry.trashedAt !== undefined && h("span", {}, t.org.daysLeft(daysLeft(entry.trashedAt))),
+          !live && meeting.durationMs > 0 && h("span", {}, duration(meeting.durationMs)),
+          unsaved && h("span", {}, t.list.unsaved),
+          toCheck && h("span", { class: "warn-text to-check" }, icon("alert", 13), t.conflicts.toCheck),
+          ...tags.slice(0, 3).map((tag) => h("span", { class: "chip" }, tag)),
+        ),
   );
+  // Each state change draws the rows again: the glow goes on from where it is, never starts over. Through the CSSOM,
+  // which the window's policy allows where it refuses a style attribute.
+  if (glow) element.style.setProperty("--arrived", `${-Math.round(performance.now() - glow.since)}ms`);
+  return element;
+}
+
+// The meetings arrived out of sight in the list, above or below, and the first of them: what the pill says.
+function away(list: HTMLElement, fresh: string[]): { first: HTMLElement; up: boolean; count: number } | undefined {
+  const view = list.getBoundingClientRect();
+  const rows = fresh
+    .map((id) => list.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`))
+    .filter((row): row is HTMLElement => row !== null && !halfShown(row, view));
+  const first = rows.sort((a, b) => a.offsetTop - b.offsetTop)[0];
+  if (!first) return undefined;
+  return { first, up: first.getBoundingClientRect().top < view.top, count: rows.length };
+}
+
+// A row that only peeks has not been seen.
+function halfShown(row: HTMLElement, view: DOMRect): boolean {
+  const box = row.getBoundingClientRect();
+  return (Math.min(view.bottom, box.bottom) - Math.max(view.top, box.top)) * 2 >= box.height;
+}
+
+// In front of the user: the window shown, the meetings' section, no sheet over it.
+function inFront(): boolean {
+  return document.visibilityState === "visible" && document.querySelector('.columns[data-section="meetings"]') !== null && document.querySelector("dialog[open]") === null;
+}
+
+// Whether the list shows the rows of these meetings, glowing or about to: then nothing else needs to say they came.
+export function listShows(ids: string[]): boolean {
+  return inFront() && ids.every((id) => document.querySelector(`.meeting-list [data-id="${CSS.escape(id)}"]`) !== null);
 }
 
 function title(state: State): string {
@@ -109,15 +146,57 @@ export function meetingList(app: App, record: () => void): HTMLElement {
   const list = h("div", { class: "meeting-list", role: "listbox", "aria-label": t.sections.meetings });
   const heading = h("h1", {});
   const tools = h("div", { class: "pane-tools" });
+  const pill = h("button", { class: "arrivals-pill", type: "button", hidden: true });
   const root = h(
     "section",
     { class: "list-pane" },
     h("header", { class: "pane-header" }, heading, tools),
     h("div", { class: "search" }, icon("search", 15), search),
-    list,
+    h("div", { class: "list-frame" }, list, pill),
   );
+  let target: HTMLElement | undefined;
+  pill.addEventListener("click", () => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  });
+  const showPill = () => {
+    const found = inFront() ? away(list, Object.keys(app.store.state.fresh)) : undefined;
+    target = found?.first;
+    pill.hidden = found === undefined;
+    if (found) replace(pill, icon("arrowUp", 14), t.arrival.waiting(found.count));
+    pill.classList.toggle("down", found !== undefined && !found.up);
+  };
 
-  const render = () => {
+  // A row of a meeting arrived is seen once at least half of it is in the list, in front of the user.
+  let watching: IntersectionObserver | undefined;
+  const watch = () => {
+    watching?.disconnect();
+    const fresh = Object.keys(app.store.state.fresh);
+    if (fresh.length === 0) return;
+    watching = new IntersectionObserver(
+      (entries) => {
+        if (!inFront()) return;
+        const seen = entries.filter((entry) => entry.intersectionRatio >= 0.5).flatMap((entry) => (entry.target as HTMLElement).dataset["id"] ?? []);
+        if (seen.length > 0) app.seen(seen);
+      },
+      { root: list, threshold: 0.5 },
+    );
+    for (const id of fresh) {
+      const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      if (row) watching.observe(row);
+    }
+  };
+  // Back in front: the rows on screen are looked at again. A list the language replaced looks no more.
+  const look = () => {
+    if (!root.isConnected) return watching?.disconnect();
+    watch();
+    showPill();
+  };
+  document.addEventListener("visibilitychange", look);
+  document.addEventListener("close", look, true);
+  list.addEventListener("scroll", showPill, { passive: true });
+
+  const draw = () => {
     const state = app.store.state;
     const visible = visibleMeetings(state);
     const inTrash = state.nav.kind === "trash";
@@ -150,6 +229,10 @@ export function meetingList(app: App, record: () => void): HTMLElement {
     }
     replace(list, ...rows);
   };
+  const render = () => {
+    draw();
+    look();
+  };
 
   // Up and down move the choice, as in any list of the system.
   list.addEventListener("keydown", (event) => {
@@ -174,12 +257,18 @@ export function meetingList(app: App, record: () => void): HTMLElement {
       state.nav === previous.nav &&
       state.organisation === previous.organisation &&
       state.conflicts === previous.conflicts &&
+      state.unopened === previous.unopened &&
+      state.fresh === previous.fresh &&
+      state.glowing === previous.glowing &&
+      state.devices === previous.devices &&
       state.prefs === previous.prefs &&
       recordingOf(state) === recordingOf(previous) &&
       isRecording(state.recorder) === isRecording(previous.recorder);
     if (!same) render();
   });
-  render();
+  draw();
+  // Once the list is in the window.
+  queueMicrotask(look);
   return root;
 }
 

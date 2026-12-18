@@ -468,6 +468,15 @@ ol {
   font-weight: 700;
 }
 
+/* Holds the list and the pill of the meetings arrived out of sight, over it. */
+.list-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .meeting-list {
   flex: 1;
   overflow-y: auto;
@@ -541,6 +550,107 @@ ol {
 .meeting-row.selected .meeting-meta,
 .meeting-row.selected .meeting-sub {
   color: color-mix(in srgb, var(--on-accent) 82%, transparent);
+}
+
+/* ---- A meeting arrived from another device or a file */
+
+/* Until it is opened here, as an unread mail in Mail. */
+.unopened-dot {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.meeting-row.selected .unopened-dot {
+  background: var(--on-accent);
+}
+
+/* The row lights up the first time it shows, then fades: 150 ms up, 1.5 s down (LINE_MS in arrivals.ts holds the
+   line after it). --arrived, a negative delay, lets a row drawn again go on from where it was. A chosen row, such as
+   the one a file just opened, keeps its own colour and glows around it. */
+.meeting-row.arriving:not(.selected) {
+  animation: arrival-glow 1650ms cubic-bezier(0.23, 1, 0.32, 1) var(--arrived, 0ms);
+}
+
+.meeting-row.arriving.selected {
+  animation: arrival-halo 1650ms cubic-bezier(0.23, 1, 0.32, 1) var(--arrived, 0ms);
+}
+
+@keyframes arrival-halo {
+  0% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  9% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes arrival-glow {
+  0% {
+    background-color: transparent;
+  }
+  9% {
+    background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.meeting-meta.arrival-from {
+  color: var(--accent);
+  animation: arrival-line 250ms ease-out var(--arrived, 0ms) both;
+}
+
+@keyframes arrival-line {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.arrivals-pill {
+  position: absolute;
+  top: var(--space-s);
+  left: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 6px var(--space-m);
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+  animation: pill-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.arrivals-pill[hidden] {
+  display: none;
+}
+
+.arrivals-pill.down .icon {
+  transform: rotate(180deg);
+}
+
+@keyframes pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
 }
 
 /* ---- Detail */
@@ -1169,6 +1279,9 @@ body.floating {
   bottom: var(--space-xl);
   left: var(--space-xl);
   z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
   max-width: 420px;
   padding: var(--space-s) var(--space-m);
   border-radius: var(--radius-m);
@@ -1176,6 +1289,30 @@ body.floating {
   color: var(--window);
   font-size: 13px;
   box-shadow: var(--shadow);
+}
+
+.toast-action {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--accent) 55%, var(--window));
+  font: inherit;
+  font-weight: 600;
+}
+
+.toast-action:hover {
+  text-decoration: underline;
+}
+
+/* Read by a screen reader, never seen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (max-width: 1100px) {
@@ -1189,7 +1326,8 @@ body.floating {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-dot {
+  .live-dot,
+  .arrivals-pill {
     animation: none;
   }
   .meter-fill {

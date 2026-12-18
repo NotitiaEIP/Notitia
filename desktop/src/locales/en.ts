@@ -31,6 +31,24 @@ export const en: Strings = {
     unsaved: "Saving…",
   },
 
+  arrival: {
+    unopened: "New",
+    fromDevice: (name: string) => `From ${name}`,
+    fromAnother: "From another device",
+    fromFile: "From a file",
+    received: (count: number, name?: string) =>
+      count === 1
+        ? name === undefined
+          ? "Meeting received from another device"
+          : `Meeting received from ${name}`
+        : name === undefined
+          ? `${count} meetings received from another device`
+          : `${count} meetings received from ${name}`,
+    open: "Open",
+    show: "Show",
+    waiting: (count: number) => (count === 1 ? "1 new meeting" : `${count} new meetings`),
+  },
+
   detail: {
     noSelectionTitle: "No meeting selected",
     noSelectionBody: "Pick a meeting in the list, or record one.",

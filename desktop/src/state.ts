@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Verdict } from "./wire";
+import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -37,6 +37,11 @@ export interface State {
   // The meetings that came from elsewhere and that the user has not opened here, as the core says once the meetings
   // are listed and at each change.
   unopened: string[];
+  // The meetings arrived since the window opened whose row has not shown yet, with where each came from: their row
+  // glows once, when it first shows. Never told by the core.
+  fresh: Record<string, Arrival>;
+  // The rows glowing, since when (performance.now()), with the line that says where they came from.
+  glowing: Record<string, { arrived: Arrival; since: number }>;
   // The end of the last connection to this computer, and how many have ended: the panel of a QR reads only those that
   // ended after it showed it.
   connection?: { end: ConnectionEnd; count: number };
@@ -55,6 +60,8 @@ export const initial: State = {
   meetings: [],
   unsaved: [],
   unopened: [],
+  fresh: {},
+  glowing: {},
   recorder: { state: "idle" },
   engines: { speech: [], text: [], embedding: [], refused: [] },
   organisation: empty,
@@ -65,6 +72,12 @@ export const initial: State = {
   search: "",
 };
 
+export function without<T>(record: Record<string, T>, ids: Iterable<string>): Record<string, T> {
+  const left = { ...record };
+  for (const id of ids) delete left[id];
+  return left;
+}
+
 // What the core says, applied to what the window shows. The window keeps no copy that it changes itself
 // (docs/adr/0004-pont-json.md): a request goes out, an event comes back.
 export function reduce(state: State, event: CoreEvent): State {
@@ -74,7 +87,9 @@ export function reduce(state: State, event: CoreEvent): State {
     case "changed": {
       const others = state.meetings.filter((meeting) => meeting.id !== event.meeting.id);
       const at = Math.min(Math.max(event.at, 0), others.length);
-      return { ...state, meetings: [...others.slice(0, at), event.meeting, ...others.slice(at)] };
+      const meetings = [...others.slice(0, at), event.meeting, ...others.slice(at)];
+      if (!event.arrived) return { ...state, meetings };
+      return { ...state, meetings, fresh: { ...state.fresh, [event.meeting.id]: event.arrived } };
     }
     case "removed": {
       const gone = new Set(event.meetings);
@@ -83,6 +98,8 @@ export function reduce(state: State, event: CoreEvent): State {
         ...state,
         meetings: state.meetings.filter((meeting) => !gone.has(meeting.id)),
         unsaved: state.unsaved.filter((id) => !gone.has(id)),
+        fresh: without(state.fresh, gone),
+        glowing: without(state.glowing, gone),
         selectedId: selectedGone ? undefined : state.selectedId,
         detail: selectedGone ? undefined : state.detail,
       };

@@ -5,11 +5,13 @@ import com.example.notitia.ai.OfferedModel
 import com.example.notitia.meeting.Abilities
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MinutesState
+import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.meeting.RecordingProblem
@@ -96,6 +98,8 @@ internal class CoreSession(
     private val linked = MutableStateFlow(emptyList<LinkedDevice>())
     private val noted = MutableStateFlow(UnreadConflicts.None)
     private val notOpened = MutableStateFlow(emptySet<String>())
+    private val notSeen = MutableStateFlow(emptyMap<String, Origin>())
+    private val arrivedSteps = MutableSharedFlow<Arrived>(extraBufferCapacity = Int.MAX_VALUE)
     private val changed = MutableStateFlow(0L)
 
     // What the board is asked with: the day the screens show, and the actions ticked there that keep their place.
@@ -163,6 +167,13 @@ internal class CoreSession(
     // The meetings that came from elsewhere and that the user has not opened here, as the core tells them: none until
     // it has.
     val unopened: StateFlow<Set<String>> = notOpened.asStateFlow()
+
+    // The meetings arrived since the session opened whose card the list has not shown yet. Kept while the process
+    // lives, never told by the core: a meeting glows once, on this run.
+    val fresh: StateFlow<Map<String, Origin>> = notSeen.asStateFlow()
+
+    // Each meeting as it arrives, once. Dropped while nobody follows.
+    val arrivals: Flow<Arrived> = arrivedSteps.asSharedFlow()
 
     // How many times the core told of a change to what a link carries: a meeting, but the one being recorded, which no
     // link sends; a removal; the settings; the devices linked, by key or name, never by the time or the address of a
@@ -269,6 +280,8 @@ internal class CoreSession(
 
     // Kept in place before the tick is sent, the board asked once it is applied: no board made after the tick shows
     // the action leave and come back.
+    fun seen(meetings: Set<String>) = notSeen.update { it - meetings }
+
     fun tick(id: ActionId, done: Boolean) {
         lingered.update { if (done) it + id else it - id }
         send(Change.Edit(id.meetingId, MeetingEdit.SetDone(id.actionId, done)))
@@ -407,9 +420,15 @@ internal class CoreSession(
                 }
                 if (was?.holdsActions() == true || read.meeting.holdsActions()) askBoard()
                 if (read.meeting.id != (recording.value as? RecorderState.Active)?.meetingId) count()
+                read.arrived?.let { arrival ->
+                    val arrived = Arrived(read.meeting.id, arrival.origin())
+                    notSeen.update { it + (arrived.meeting to arrived.origin) }
+                    arrivedSteps.tryEmit(arrived)
+                }
             }
             is CoreEvent.Removed -> {
                 list { told -> told.filterNot { it.id in read.meetings } }
+                notSeen.update { it - read.meetings }
                 askBoard()
                 count()
             }

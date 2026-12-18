@@ -46,6 +46,7 @@ object NotitiaSizes {
     val recordIcon = 32.dp
     val recordingControl = 56.dp
     val recordingDot = 10.dp
+    val unopenedDot = 10.dp
     val stopSquare = 28.dp
     val stopOutline = 3.dp
     val waveBar = 4.dp
@@ -126,6 +127,12 @@ object NotitiaMotion {
     const val FADE_THROUGH_MS = 300
     const val FADE_THROUGH_OUT_MS = 105
     const val ARRIVE_MS = 400
+    // A meeting from another device lights up as it first shows, then fades, as a message come in on Slack; the line
+    // that says where it came from stays long enough to be read.
+    const val ARRIVAL_GLOW_MS = 1500
+    // Of the tint of a chosen card, so a glow is never read as a choice.
+    const val ARRIVAL_GLOW_PEAK = 0.4f
+    const val ARRIVAL_LINE_MS = 3000
     const val REVEAL_STAGGER_MS = 60
     val easeOut: Easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
     private val emphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
