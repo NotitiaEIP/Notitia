@@ -1,7 +1,7 @@
 // What the board of the actions costs (T-84): the meetings lent to a session, the board asked as an app asks it, and
 // the text it tells, as the bridge sends it. Then who is who (T-162): the table of the people made again, as a change
-// that moves a name makes it, and the text told; and a first synchronisation, which makes and tells it again after
-// each meeting received. At the scale of a user of a year, then ten times that. One action in four asks for a reminder
+// that moves a name makes it, and the text told; and a first synchronisation, which tells each meeting received with
+// its people and makes the table once at its end (T-165). At the scale of a user of a year, then ten times that. One action in four asks for a reminder
 // (T-163): drawn without the generator, so the meetings are the same as before it.
 // Optimised as an app is: cargo run --release --example board
 #![expect(clippy::print_stdout, clippy::disallowed_methods, reason = "a measure reads the clock and prints")]
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use notitia::meeting::{Action, ActionId, Change, Edited, Extra, Marks, Meeting, MeetingId, Minutes, MinutesState};
-use notitia::people::People;
+use notitia::people::{People, Roster};
 use notitia::{Event, Listener, Request, Session, library};
 use time::macros::{date, utc_datetime};
 
@@ -168,22 +168,37 @@ fn measure(count: usize, per_meeting: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-// The meetings received one after the other, oldest last as the link sends them in no order of time: the table is
-// made again and told after each, as `changing` does for every meeting a synchronisation brings.
+// The meetings received one after the other, oldest last as the link sends them in no order of time, gathered as a
+// connection gathers them: each told with its people, and the table made once at the end. Then the same, each meeting
+// making the table again as it did before T-165, for the comparison.
 fn first_sync(count: usize) -> Result<(), Box<dyn Error>> {
     let received = meetings(count, 10)?;
-    let (mut taken, mut bytes) = (Duration::ZERO, 0);
-    for told in 1..=count {
-        let started = Instant::now();
-        let people = People::of(&received[..told]);
-        taken += started.elapsed();
-        bytes += Event::Library(&library::Event::People(people)).json().map_or(0, |text| text.len());
+    let size = |change| Event::Library(&library::Event::People(change)).json().map_or(0, |text| text.len());
+    let mut roster = Roster::default();
+    let (mut bytes, mut largest) = (0, 0);
+    roster.listed(&[]);
+    let started = Instant::now();
+    roster.gather();
+    for meeting in &received {
+        let told = roster.changed(meeting).map_or(0, size);
+        (bytes, largest) = (bytes + told, largest.max(told));
     }
+    let end = roster.gathered().map_or(0, size);
+    let taken = started.elapsed();
     println!(
-        "{count} meetings received one by one: who is who made {count} times in {:.0} ms in all, {} MB of text told",
+        "{count} meetings received in one sync: who is who in {:.1} ms in all, {} KB of text told, the largest          event {} KB while it lasts and {} KB at its end",
         taken.as_secs_f64() * 1_000.0,
-        bytes / 1_000_000
+        (bytes + end) / 1_000,
+        largest / 1_000,
+        end / 1_000
     );
+    let mut roster = Roster::default();
+    roster.listed(&[]);
+    let started = Instant::now();
+    for meeting in &received[..count / 10] {
+        roster.changed(meeting);
+    }
+    println!("  without a gathering, the first tenth alone took {:.0} ms", started.elapsed().as_secs_f64() * 1_000.0);
     Ok(())
 }
 

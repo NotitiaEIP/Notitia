@@ -1,18 +1,38 @@
 package com.example.notitia.meeting
 
-// A value of a meeting that this device and another both wrote, of which one version was kept, as the core tells it.
-// field is the value's own name ("title", "done"...), action the action it is of, kept and lost the two devices by their
-// id in the marks, as LinkedDevice.device names them, and what the value whole, as the core knows it.
-data class MeetingConflict(val what: String, val field: String, val action: String?, val kept: String, val lost: String)
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
-// The conflicts the user has not read, by meeting, and this device as kept and lost name it: null until the core has
-// told it.
-data class UnreadConflicts(val device: String?, val byMeeting: Map<String, List<MeetingConflict>>) {
-    operator fun get(meeting: String): List<MeetingConflict> = byMeeting[meeting].orEmpty()
+// One line of the banner of a meeting, as the core names it (docs/adr/0020-lien-entre-appareils.md, rule 38): what
+// changed, whose version was kept and whose lost, absent both when the two versions were written under one device's
+// name, and the conflicts it says, sent back once the user has read them.
+@Serializable
+data class ConflictLine(
+    val subject: ConflictSubject,
+    val kept: ConflictSide? = null,
+    val lost: ConflictSide? = null,
+    val shown: List<ShownConflict>,
+)
+
+// `of` is the core's name of the value: "title", "done"... text the action's, absent when the minutes no longer hold it.
+@Serializable
+data class ConflictSubject(val of: String, val text: String? = null)
+
+// kind is "here", "linked" with the device's name, or "another".
+@Serializable
+data class ConflictSide(@SerialName("is") val kind: String, val name: String? = null)
+
+// A conflict as the core noted it: what the app sends back, never reads.
+@Serializable
+data class ShownConflict(val what: String, val kept: String, val lost: String)
+
+// The lines of the meetings the user has not read, by meeting.
+data class UnreadConflicts(val byMeeting: Map<String, List<ConflictLine>>) {
+    operator fun get(meeting: String): List<ConflictLine> = byMeeting[meeting].orEmpty()
 
     operator fun contains(meeting: String): Boolean = byMeeting[meeting].orEmpty().isNotEmpty()
 
     companion object {
-        val None = UnreadConflicts(device = null, byMeeting = emptyMap())
+        val None = UnreadConflicts(byMeeting = emptyMap())
     }
 }

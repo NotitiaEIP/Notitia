@@ -7,6 +7,7 @@
 | Relue par | Alexandre |
 | Modifiée | Le 28 novembre 2026 par T-83 (#248) : le C++ de whisper.cpp entre dans le cœur par une crate à part, seule à tenir du code `unsafe` ([ADR 0018](0018-modeles-du-coeur.md), [ADR 0019](0019-whisper.md)) |
 | Modifiée | Le 18 décembre 2026 par T-164 (#418) : `Library::open` lit aussi l'horloge qui ne recule jamais, et `Instant::elapsed` et `SystemTime::elapsed` sont refusés ([ADR 0025](0025-etat-d-une-reunion.md)) |
+| Modifiée | Le 21 décembre 2026 par T-165 (#419) : chaque verrou de la bibliothèque a un rang, et un verrou pris hors de l'ordre fait échouer les tests |
 | Tâche d'origine | T-88 (#254) |
 
 ## Contexte
@@ -29,6 +30,7 @@ Ce qu'un outil peut vérifier, un outil le vérifie, à chaque PR.
 | Un format est pour toujours | `audio-v1.audio` rejoint les témoins, et l'empreinte SHA-256 de chaque témoin est épinglée. Une réunion lue se réécrit à l'identique | `cargo test` |
 | L'heure est donnée au cœur, jamais lue | `Instant::now`, `SystemTime::now`, `UtcDateTime::now` et `OffsetDateTime::now_utc` refusés, sauf les deux horloges de `Library::open` : l'heure, et le temps écoulé depuis l'ouverture, qui mesure le rythme d'une transcription (ADR 0025). `Instant::elapsed` et `SystemTime::elapsed` aussi, car ils relisent une horloge sans la nommer. Un test ou un exemple qui chronomètre le déclare. La feature `local-offset` de `time` refusée | clippy, `./notitia check` |
 | Une mémoire sûre | `#![forbid(unsafe_code)]` dans le cœur. Le pont, que UniFFI écrit, est une crate à part. Le C++ des modèles aussi (`notitia-ggml`), où chaque bloc `unsafe` dit pourquoi il tient (`clippy::undocumented_unsafe_blocks`), et que seul `notitia` peut prendre (`wrappers` dans `deny.toml`) | Compilateur, clippy, `./notitia check` |
+| Jamais d'interblocage dans la bibliothèque | Chaque verrou de `Library` a un rang (`library/ranked.rs`), et l'ordre des rangs est la seule source de l'ordre des verrous. En debug, chaque thread retient les rangs qu'il tient, et prendre un verrou dont le rang n'est pas plus haut que tous ceux-là panique en nommant les deux, avant même d'attendre. En release, il ne reste que le `Mutex` | `cargo test` |
 | Une source hors de crates.io, épinglée | whisper.cpp est un sous-module épinglé sur le commit de sa version (`core/ggml/whisper.cpp`), récupéré en partie par `core/ggml/fetch.sh` : cargo-deny ne le voit pas, la relecture de la PR qui déplace l'épingle le voit, et un test refuse une version autre que celle écrite dans `notitia-ggml` | `cargo test` |
 
 1. **Les avis de sécurité n'arrêtent pas toutes les PR.** Leur base change chaque jour : un avis publié dans la nuit bloquerait la PR d'interface d'un coéquipier qui ne touche aucune crate. La PR qui change les crates est arrêtée, et le lundi signale le reste. Un avis écarté porte son identifiant et sa raison dans `deny.toml`.

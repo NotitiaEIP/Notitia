@@ -132,8 +132,11 @@ export function reduce(state: State, event: CoreEvent): State {
       return { ...state, organisation, nav: gone ? { kind: "all" } : nav };
     }
     case "people": {
-      const { type: _type, ...people } = event;
-      return { ...state, people };
+      const held = event.whole ? { colours: {}, meetings: {} } : state.people;
+      const meetings = { ...held.meetings };
+      for (const id of event.gone ?? []) delete meetings[id];
+      Object.assign(meetings, event.meetings);
+      return { ...state, people: { colours: event.colours ?? held.colours, meetings } };
     }
     case "settings":
       return { ...state, keepAudio: event.keepAudio };

@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::engine::Catalogue;
 use crate::meeting::{Meeting, MeetingId, Minutes, MinutesState, TranscriptLine};
+use crate::retold::Retold;
 
 /// What an app shows of a meeting, as data: the words are the app's. `Ready` is never written, so a table holds only
 /// the meetings that are not.
@@ -152,12 +153,12 @@ pub(crate) struct Stages {
     here: String,
     able: Option<Able>,
     marks: HashMap<MeetingId, Mark>,
-    told: BTreeMap<MeetingId, Stage>,
+    told: Retold<BTreeMap<MeetingId, Stage>>,
 }
 
 impl Stages {
     pub(crate) fn new(here: &str) -> Self {
-        Self { here: here.to_owned(), able: None, marks: HashMap::new(), told: BTreeMap::new() }
+        Self { here: here.to_owned(), able: None, marks: HashMap::new(), told: Retold::default() }
     }
 
     // Every meeting, as `listed` tells them: the table goes with the list.
@@ -168,8 +169,9 @@ impl Stages {
         now: Duration,
     ) -> BTreeMap<MeetingId, Stage> {
         let all = meetings.iter().map(|meeting| (meeting, unheard.contains(&meeting.id)));
-        self.told = self.table(all, now);
-        self.told.clone()
+        let table = self.table(all, now);
+        self.told.tell(table.clone());
+        table
     }
 
     // The stage that goes with a meeting changed. Every other meeting being heard and still is seen again: a meeting
@@ -178,18 +180,20 @@ impl Stages {
         let others = self.marks.iter_mut().filter(|(other, mark)| **other != meeting.id && mark.moved.is_none());
         others.for_each(|(_, mark)| mark.since.at = now);
         let stage = self.stage(meeting, unheard, now);
-        if stage.is_ready() {
-            self.told.remove(&meeting.id);
-        } else {
-            self.told.insert(meeting.id.clone(), stage.clone());
-        }
+        self.told.amend(|told| {
+            if stage.is_ready() {
+                told.remove(&meeting.id);
+            } else {
+                told.insert(meeting.id.clone(), stage.clone());
+            }
+        });
         stage
     }
 
     pub(crate) fn removed(&mut self, meetings: &[MeetingId]) {
         for id in meetings {
             self.marks.remove(id);
-            self.told.remove(id);
+            self.told.amend(|told| told.remove(id));
         }
     }
 
@@ -202,10 +206,7 @@ impl Stages {
     ) -> Option<BTreeMap<MeetingId, Stage>> {
         self.able = Some(able);
         let table = self.table(meetings, now);
-        (table != self.told).then(|| {
-            self.told = table;
-            self.told.clone()
-        })
+        self.told.tell(table).cloned()
     }
 
     fn table<'a>(
@@ -454,7 +455,7 @@ mod tests {
         assert_eq!(Vec::from_iter(table.keys()), [&id("recorded-1"), &id("recorded-3")]);
         stages.changed(&meeting("recorded-3"), false, seconds(1));
         stages.removed(&[id("recorded-1")]);
-        assert!(stages.told.is_empty() && stages.marks.is_empty());
+        assert!(stages.told.heard().is_none_or(BTreeMap::is_empty) && stages.marks.is_empty());
     }
 
     #[test]

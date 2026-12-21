@@ -37,6 +37,12 @@ impl Told {
         events.filter(|event| event["type"] == kind).collect()
     }
 
+    // The kinds of every event, in the order the app read them.
+    pub fn kinds(&self) -> Vec<String> {
+        let told = self.0.lock().unwrap();
+        told.iter().map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap()["type"].to_string()).collect()
+    }
+
     pub fn last(&self, kind: &str) -> Option<serde_json::Value> {
         self.all(kind).pop()
     }
