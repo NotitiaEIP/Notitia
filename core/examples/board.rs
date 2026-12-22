@@ -186,7 +186,8 @@ fn first_sync(count: usize) -> Result<(), Box<dyn Error>> {
     let end = roster.gathered().map_or(0, size);
     let taken = started.elapsed();
     println!(
-        "{count} meetings received in one sync: who is who in {:.1} ms in all, {} KB of text told, the largest          event {} KB while it lasts and {} KB at its end",
+        "{count} meetings received in one sync: who is who in {:.1} ms in all, {} KB of text told, the largest \
+         event {} KB while it lasts and {} KB at its end",
         taken.as_secs_f64() * 1_000.0,
         (bytes + end) / 1_000,
         largest / 1_000,

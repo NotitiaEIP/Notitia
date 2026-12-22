@@ -83,14 +83,13 @@ Le 21 décembre 2026, avec T-165, la synchronisation rassemble ses réunions (po
 
 | | Ordinateur | Pixel 10 (Android 17) |
 | --- | --- | --- |
-| 300 réunions reçues en une synchronisation | 2,9 ms, 211 Ko dits en tout | à mesurer |
-| 3 000 réunions reçues en une synchronisation | 29,7 ms, 1,8 Mo dits en tout | à mesurer |
+| 300 réunions reçues en une synchronisation | 2,9 ms, 211 Ko dits en tout | 4,0 ms |
+| 3 000 réunions reçues en une synchronisation | 29,7 ms, 1,8 Mo dits en tout | 51 ms, contre 36 s avant |
 | Le plus gros événement pendant la synchronisation | 1 Ko | |
 | L'événement de la fin, pour 300 et 3 000 réunions | 86 Ko et 853 Ko | |
 
-Le coût suit le nombre de réunions, et non plus son carré : dix fois plus de réunions coûtent dix fois plus. Pendant la synchronisation, chaque événement tient en 1 Ko. L'événement de la fin, lui, est presque la table entière : une première synchronisation reçoit les réunions dans un ordre qui n'est pas celui du temps, si bien que la plupart des rangs provisoires bougent une fois. Il se dit une fois par synchronisation, comme la table du lancement, et dépasse le seuil de 300 Ko au même endroit qu'elle, à dix fois l'échelle d'une année. Le dire en moins demanderait de retenir les rangs, que l'option écartée exclut.
+Le coût suit le nombre de réunions, et non plus son carré : dix fois plus de réunions coûtent dix fois plus, sur l'ordinateur comme sur le Pixel. La table elle-même, faite au lancement et à la fin d'une synchronisation, reste à 27 ms sur le Pixel pour 3 000 réunions, au-dessus des 10 ms du seuil : une fois chacune, et 2 ms pour une année. Pendant la synchronisation, chaque événement tient en 1 Ko. L'événement de la fin, lui, est presque la table entière : une première synchronisation reçoit les réunions dans un ordre qui n'est pas celui du temps, si bien que la plupart des rangs provisoires bougent une fois. Il se dit une fois par synchronisation, comme la table du lancement, et dépasse le seuil de 300 Ko au même endroit qu'elle, à dix fois l'échelle d'une année. Le dire en moins demanderait de retenir les rangs, que l'option écartée exclut.
 
 ## Ce qui reste ouvert
 
-- La mesure de la synchronisation sur le Pixel.
 - L'app Mac (`macos/`) garde sa propre `SpeakerPalette`, choisie par l'étiquette, tant qu'elle ne lit pas le cœur.
