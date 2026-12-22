@@ -1,4 +1,5 @@
 {
-  "event": {"type":"people","colours":{"Clement":0,"Clément":0,"Lucas":1,"Zoé":2,"clement":0},"meetings":{"recorded-1":[{"name":"Clément","colour":0,"otherSpellings":["Clement"]},{"name":"Lucas","colour":1},{"name":"Zoé","colour":2}],"recorded-2":[{"name":"Lucas","colour":1},{"name":"clement","colour":0}]}},
-  "nobody": {"type":"people","colours":{},"meetings":{}}
+  "event": {"type":"people","whole":true,"colours":{"Clement":0,"Clément":0,"Lucas":1,"Zoé":2,"clement":0},"meetings":{"recorded-1":[{"name":"Clément","colour":0,"otherSpellings":["Clement"]},{"name":"Lucas","colour":1},{"name":"Zoé","colour":2}],"recorded-2":[{"name":"Lucas","colour":1},{"name":"clement","colour":0}]}},
+  "nobody": {"type":"people","whole":true,"colours":{},"meetings":{}},
+  "change": {"type":"people","colours":{"Lucas":0,"Zoé":1,"clement":2},"meetings":{"recorded-2":[{"name":"Lucas","colour":0},{"name":"Zoé","colour":1},{"name":"clement","colour":2}]},"gone":["recorded-1"]}
 }

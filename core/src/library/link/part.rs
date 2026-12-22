@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::inventory::travels;
 use crate::audio::AudioError;
 use crate::audio::opus::Packet;
 use crate::audio::sealed::Writer;
+use crate::library::ranked::Ranked;
 use crate::library::{Library, lock};
 use crate::meeting::MeetingId;
 
@@ -16,7 +17,7 @@ use crate::meeting::MeetingId;
 // Only one connection writes the part of a meeting: the right to, which a connection holds until it is over.
 pub(crate) struct Claim {
     meeting: MeetingId,
-    receiving: Arc<Mutex<BTreeSet<MeetingId>>>,
+    receiving: Arc<Ranked<BTreeSet<MeetingId>>>,
 }
 
 impl Claim {

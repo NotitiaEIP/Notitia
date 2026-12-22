@@ -736,7 +736,9 @@ mod tests {
         assert_eq!(end["conflicts"][0]["meeting"], "recorded-1");
         assert_eq!(end["conflicts"][0]["what"], "title");
         let noted = colleague.told.last("conflicts").unwrap();
-        assert_eq!(noted["conflicts"][0]["meeting"], "recorded-1", "{noted}");
+        assert_eq!(noted["meetings"][0]["meeting"], "recorded-1", "{noted}");
+        // A colleague's phone, never linked: its side is another device.
+        assert_eq!(noted["meetings"][0]["lines"][0]["lost"], json!({"is": "another"}), "{noted}");
     }
 
     // Stopped in the middle of its audio, then read again: the part goes on, and the audio is the writer's.

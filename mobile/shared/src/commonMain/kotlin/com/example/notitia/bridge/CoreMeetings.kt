@@ -4,7 +4,7 @@ import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingConflict
+import com.example.notitia.meeting.ConflictLine
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
@@ -50,8 +50,8 @@ internal class CoreMeetings(private val session: CoreSession) : Meetings {
 
     override fun setReminder(id: ActionId, on: Boolean) = edit(id.meetingId, MeetingEdit.SetReminder(id.actionId, on))
 
-    override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) =
-        session.send(DismissConflicts(meeting, shown.map { Shown(it.what, it.kept, it.lost) }))
+    override fun dismissConflicts(meeting: String, shown: List<ConflictLine>) =
+        session.send(DismissConflicts(meeting, shown.flatMap { it.shown }))
 
     override fun opened(meeting: String) = session.send(Opened(meeting))
 

@@ -1,14 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use time::UtcDateTime;
 
+use super::conflicts::{self, MeetingLines};
 use super::pairing::Standing;
 use super::store::{Decoded, Found};
 use super::{Event, Library, Origin, lock};
 use crate::format::versioned;
 use crate::meeting::merge::Conflict;
-use crate::meeting::{ActionId, Extra, MeetingId, instant, key};
+use crate::meeting::{Extra, MeetingId, instant};
+use crate::retold::Retold;
 use crate::secret::noise::PublicKey;
 
 // What the synchronisations left on this device alone (docs/adr/0020-lien-entre-appareils.md, rule 34): when each
@@ -96,27 +98,6 @@ impl Noted {
     }
 }
 
-// A conflict as the apps are told it: what this device noted, with the value it names read for them, the action it is
-// of and its own name, so that no app reads `actions/<id>/done` itself. Never sent to another device, which is told the
-// conflict as noted.
-#[derive(Clone, Serialize)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
-pub struct Unread {
-    #[serde(flatten)]
-    noted: Noted,
-    field: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    action: Option<ActionId>,
-}
-
-impl From<Noted> for Unread {
-    fn from(noted: Noted) -> Self {
-        let (action, field) = key::split(&noted.conflict.what);
-        let field = field.to_owned();
-        Self { noted, field, action }
-    }
-}
-
 // A conflict an app showed the user, named as it was told it: what else it was told is left.
 #[derive(Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -128,6 +109,9 @@ pub(super) struct Notes {
     synced: Synced,
     // Read from a newer app, or not read at all: never written over, the notes living in memory alone.
     frozen: bool,
+    // The conflicts as the apps last heard them named (src/library/conflicts.rs): never sent to another device, which
+    // is told the conflicts as noted.
+    named: Retold<Vec<MeetingLines>>,
 }
 
 impl Notes {
@@ -138,7 +122,7 @@ impl Notes {
             Ok(Found::Absent | Found::Lost) => (Synced::default(), false),
             Ok(Found::Foreign) | Err(_) => (Synced::default(), true),
         };
-        Self { synced, frozen }
+        Self { synced, frozen, named: Retold::default() }
     }
 }
 
@@ -183,15 +167,6 @@ impl Synced {
         self.by_hand.retain(|key| linked(key));
         (self.devices.len(), self.by_hand.len()) != before
     }
-
-    fn noted(&self) -> Vec<Noted> {
-        self.conflicts
-            .iter()
-            .flat_map(|(meeting, told)| {
-                told.iter().map(|conflict| Noted { meeting: meeting.clone(), conflict: conflict.clone() })
-            })
-            .collect()
-    }
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Decoded<Synced> {
@@ -202,8 +177,9 @@ pub(super) fn encode(synced: &Synced) -> Option<Vec<u8>> {
     versioned::encode(synced, VERSION)
 }
 
-// The notes are under their own lock, taken after `behind` or `announcing` and never before another: the events they
-// tell follow the order of the notes.
+// The events the notes tell follow the order of the notes: they are told under their lock (Rank::Notes), the names of
+// the conflicts read there from the devices and the meetings, so that a line is never told from a name or a text that a
+// change made meanwhile has replaced.
 impl Library {
     // A connection with `key` ended synced. Told with the devices; nothing for a key that is not linked any more. The
     // rest of what is kept of the device stays: its address, and what a newer app keeps there.
@@ -257,16 +233,18 @@ impl Library {
     }
 
     // What a meeting received lost, under `behind`, as the meeting it was merged into: a meeting deleted meanwhile is
-    // not noted.
-    pub(super) fn note_conflicts(&self, meeting: &MeetingId, conflicts: &[Conflict]) {
+    // not noted. Whether the notes changed, and were told.
+    pub(super) fn note_conflicts(&self, meeting: &MeetingId, conflicts: &[Conflict]) -> bool {
         if conflicts.is_empty() || !self.keeps(meeting) {
-            return;
+            return false;
         }
         let mut notes = lock(&self.notes);
-        if notes.synced.note(meeting, conflicts) {
+        let noted = notes.synced.note(meeting, conflicts);
+        if noted {
             self.keep_notes(&notes);
-            self.tell_conflicts(&notes);
+            self.tell_conflicts(&mut notes);
         }
+        noted
     }
 
     // What the other device of a connection noted when it merged what this one sent: the meeting is the one this device
@@ -281,7 +259,7 @@ impl Library {
         let mut notes = lock(&self.notes);
         if notes.synced.dismiss(meeting, shown) {
             self.keep_notes(&notes);
-            self.tell_conflicts(&notes);
+            self.tell_conflicts(&mut notes);
         }
     }
 
@@ -320,7 +298,7 @@ impl Library {
             self.keep_notes(&notes);
         }
         if conflicts {
-            self.tell_conflicts(&notes);
+            self.tell_conflicts(&mut notes);
         }
         if unopened {
             self.tell_unopened(&notes);
@@ -338,7 +316,7 @@ impl Library {
         if notes.synced.keep_meetings(|meeting| !gone.contains(meeting)) != (false, false) {
             self.keep_notes(&notes);
         }
-        self.tell_conflicts(&notes);
+        self.tell_conflicts(&mut notes);
         self.tell_unopened(&notes);
     }
 
@@ -355,10 +333,50 @@ impl Library {
         (notes.synced.devices.clone(), notes.synced.by_hand.clone())
     }
 
-    fn tell_conflicts(&self, notes: &Notes) {
-        let device = self.device().to_owned();
-        let conflicts = notes.synced.noted().into_iter().map(Unread::from).collect();
-        self.listener.on_event(&Event::Conflicts { device, conflicts });
+    // Once the devices changed: a side named by a device linked, renamed or forgotten. Not before the conflicts are
+    // first told at launch, which would put them before the devices.
+    pub(super) fn rename_conflicts(&self) {
+        let mut notes = lock(&self.notes);
+        if notes.named.was_told() {
+            self.tell_conflicts(&mut notes);
+        }
+    }
+
+    // Once `meeting` changed, under `behind`: the text of an action it names. Nothing is made for a meeting without
+    // conflicts, so that a sync of a thousand meetings names nothing a thousand times.
+    pub(super) fn reread_conflicts(&self, meeting: &MeetingId) {
+        let mut notes = lock(&self.notes);
+        if notes.synced.conflicts.contains_key(meeting) {
+            self.tell_conflicts(&mut notes);
+        }
+    }
+
+    // Told only as far as the lines differ from what the apps last heard.
+    fn tell_conflicts(&self, notes: &mut Notes) {
+        let lines = self.conflict_lines(&notes.synced.conflicts);
+        if let Some(meetings) = notes.named.tell(lines) {
+            self.listener.on_event(&Event::Conflicts { meetings: meetings.clone() });
+        }
+    }
+
+    // Under the notes: the names first, then the texts, each for an instant. A device is named only while "My devices"
+    // can be read, as the devices event tells them.
+    fn conflict_lines(&self, noted: &BTreeMap<MeetingId, Vec<Conflict>>) -> Vec<MeetingLines> {
+        if noted.is_empty() {
+            return Vec::new();
+        }
+        let names: HashMap<String, String> = {
+            let known = self.known();
+            let linked = known.devices.linked.values().map(|paired| (paired.device.clone(), paired.name.clone()));
+            if known.is_open() { linked.collect() } else { HashMap::new() }
+        };
+        let meetings = lock(&self.meetings);
+        conflicts::lines(
+            noted,
+            self.device(),
+            |device| names.get(device).cloned(),
+            |meeting, action| meetings.action_text(meeting, action),
+        )
     }
 
     fn tell_unopened(&self, notes: &Notes) {
@@ -446,21 +464,15 @@ mod tests {
         }
     }
 
+    // The other device of a connection is told the conflicts as noted: never the text of an action, nor a name, which
+    // only the apps of this device are told (src/library/conflicts.rs).
     #[test]
-    fn the_apps_are_told_the_action_and_the_value_each_conflict_names() {
-        let told = |what: &str| {
-            let noted = Noted { meeting: id("recorded-1"), conflict: lost(what, "device-2", "device-1") };
-            serde_json::to_value(Unread::from(noted)).unwrap()
-        };
-        let named = |what: &str| json!({"meeting":"recorded-1","what":what,"kept":"device-2","lost":"device-1"});
-        let with = |what: &str, extra: serde_json::Value| {
-            let mut value = named(what);
-            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            value
-        };
-        assert_eq!(told("title"), with("title", json!({"field":"title"})));
-        assert_eq!(told("actions/0/owner"), with("actions/0/owner", json!({"field":"owner","action":"0"})));
-        assert_eq!(told("actions/../done"), with("actions/../done", json!({"field":"actions/../done"})));
+    fn another_device_is_told_a_conflict_without_a_word_of_the_meeting() {
+        let noted = Noted { meeting: id("recorded-1"), conflict: lost("actions/0/owner", "device-2", "device-1") };
+        assert_eq!(
+            serde_json::to_value(noted).unwrap(),
+            json!({"meeting":"recorded-1","what":"actions/0/owner","kept":"device-2","lost":"device-1"})
+        );
     }
 
     #[test]
@@ -495,9 +507,7 @@ mod tests {
         assert!(!synced.note(&id("recorded-1"), &[lost("title", "device-2", "device-1")]), "told once");
         assert!(synced.note(&id("recorded-1"), &[lost("summary", "device-1", "device-2")]));
         assert!(synced.note(&id("recorded-1"), &[lost("title", "device-1", "device-2")]));
-        let told = serde_json::to_value(synced.noted()).unwrap();
-        let noted =
-            |what: &str, kept: &str, lost: &str| json!({"meeting":"recorded-1","what":what,"kept":kept,"lost":lost});
-        assert_eq!(told, json!([noted("summary", "device-1", "device-2"), noted("title", "device-1", "device-2")]));
+        let told = &synced.conflicts[&id("recorded-1")];
+        assert_eq!(*told, [lost("summary", "device-1", "device-2"), lost("title", "device-1", "device-2")]);
     }
 }
