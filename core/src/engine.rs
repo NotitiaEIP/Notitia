@@ -8,6 +8,8 @@ use crate::library::lock;
 pub mod compiled;
 pub mod known;
 pub mod lent;
+#[cfg(feature = "llama")]
+pub mod llama;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 

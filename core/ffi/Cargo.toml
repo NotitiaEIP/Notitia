@@ -17,6 +17,7 @@ uniffi.workspace = true
 # Whisper heard in the core, for the Android build alone until a Mac can test the iPhone's (docs/adr/0019-whisper.md).
 [features]
 whisper = ["notitia/whisper"]
+llama = ["notitia/llama"]
 
 [dev-dependencies]
 notitia = { path = "..", features = ["testing"] }

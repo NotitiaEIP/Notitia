@@ -1,12 +1,14 @@
-use super::{Job, Worker};
+use super::guard::Call;
+use super::{Guarded, Instead, Job, Worker};
 use crate::engine::{EngineError, TextEngine};
 use crate::library::lock;
 use crate::meeting::{Change, MeetingId, MinutesDraft};
 use crate::minutes::{self, Step};
 
 impl Worker {
-    // One call of the minutes, its draft kept until the next, then the minutes settled once written.
-    pub(super) fn write(&mut self, id: &MeetingId, offers: u64, engine: &dyn TextEngine) {
+    // One call of the minutes, its draft kept until the next, then the minutes settled once written. `recording`: a
+    // meeting is being recorded.
+    pub(super) fn write(&mut self, id: &MeetingId, offers: u64, recording: bool, engine: &dyn TextEngine) {
         let Ok(meeting) = self.library.meeting(id) else { return self.set_aside(id) };
         // Settled, or to be heard again, since it was listed.
         if !matches!(Job::owed(&meeting), Some(Job::Write(_))) {
@@ -26,8 +28,38 @@ impl Worker {
         }
         let mut draft = self.drafts.remove(id).unwrap_or_default();
         let stop = self.call(id);
-        let written = draft.step(&meeting.transcript, minutes::day(&meeting), engine, &stop);
+        let day = minutes::day(&meeting);
+        let written = match engine.model() {
+            None => Ok(draft.step(&meeting.transcript, day, engine, &stop)),
+            Some(model) => {
+                let call = |model| Call::Write { model, meeting: id.clone() };
+                match self.guarded(model, call, recording, &stop) {
+                    Guarded::Go(calling) => {
+                        let written = draft.step(&meeting.transcript, day, engine, &stop);
+                        calling.ended(&written, stop.stopped());
+                        Ok(written)
+                    }
+                    Guarded::Instead(instead) => Err(instead),
+                }
+            }
+        };
         *lock(&self.shared.call) = None;
+        let written = match written {
+            Ok(written) => written,
+            // It ended the app twice on these minutes: failed, written again when the user asks.
+            Err(Instead::GiveUp) => Err(EngineError::Failed),
+            Err(instead) => {
+                self.drafts.insert(id.clone(), draft);
+                match instead {
+                    Instead::Defer => {
+                        self.deferred.insert(id.clone());
+                    }
+                    Instead::Aside => self.set_aside(id),
+                    Instead::Wait | Instead::GiveUp => {}
+                }
+                return;
+            }
+        };
         let minutes = match written {
             Ok(Step::Done(minutes)) => minutes,
             Ok(Step::More) => {

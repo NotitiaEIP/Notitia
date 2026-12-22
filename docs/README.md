@@ -58,6 +58,7 @@ Une fiche se lit en deux minutes et ne change plus, sauf pour recevoir ce que la
 | [0023](adr/0023-recherche.md) | L'index de recherche : un fichier scellé par réunion, nommé par ce dont il est fait, construit par le traitement quand rien n'est enregistré | Proposée le 15 décembre 2026 |
 | [0024](adr/0024-personnes.md) | Le cœur dit qui est qui : le rang de chaque personne et les gens de chaque réunion, que chaque app colore avec la palette de son thème | Proposée le 17 décembre 2026 |
 | [0025](adr/0025-etat-d-une-reunion.md) | Le cœur dit où en est chaque réunion : neuf états, dont « en cours sur l'appareil qui l'a enregistrée », le temps restant mesuré sur une horloge qui ne recule jamais, portés par l'événement de la réunion | Proposée le 18 décembre 2026 |
+| [0026](adr/0026-llama.md) | llama.cpp, le moteur de texte du cœur : le module de l'atelier écrit le compte rendu sur le téléphone, sur le ggml de whisper.cpp | Proposée le 9 décembre 2026 |
 
 ## Ailleurs dans le repo
 

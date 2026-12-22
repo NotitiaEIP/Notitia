@@ -1,5 +1,5 @@
-// CMakeLists.txt builds whisper.cpp, its ggml and the shim the Rust side calls: the only C and C++ of the core.
-// docs/adr/0019-whisper.md.
+// CMakeLists.txt builds whisper.cpp, its ggml, llama.cpp with the feature `llama`, and the shim the Rust side calls: the
+// only C and C++ of the core. docs/adr/0019-whisper.md, docs/adr/0026-llama.md.
 #![expect(clippy::expect_used, clippy::panic, reason = "a build that cannot go on stops with its message")]
 
 use std::env;
@@ -12,9 +12,11 @@ const JOBS: usize = 4;
 fn main() {
     let arch = target("ARCH");
     let os = target("OS");
-    let whisper = Path::new("whisper.cpp");
-    if !whisper.join("CMakeLists.txt").exists() {
-        panic!("core/ggml/whisper.cpp is empty: run `bash core/ggml/fetch.sh` from the repo, or ./notitia doctor");
+    let llama = env::var_os("CARGO_FEATURE_LLAMA").is_some();
+    for (submodule, wanted) in [("whisper.cpp", true), ("llama.cpp", llama)] {
+        if wanted && !Path::new(submodule).join("CMakeLists.txt").exists() {
+            panic!("core/ggml/{submodule} is empty: run `bash core/ggml/fetch.sh` from the repo, or ./notitia doctor");
+        }
     }
     for watched in [
         "build.rs",
@@ -27,6 +29,12 @@ fn main() {
         "whisper.cpp/ggml",
     ] {
         println!("cargo:rerun-if-changed={watched}");
+    }
+    // Only where it is built: a path that does not exist would run this script again at every build.
+    if llama {
+        for watched in ["llama.cpp/CMakeLists.txt", "llama.cpp/cmake", "llama.cpp/src", "llama.cpp/include"] {
+            println!("cargo:rerun-if-changed={watched}");
+        }
     }
 
     // The instructions ggml is compiled with, which the processor must have: src/lib.rs checks the same names before
@@ -50,6 +58,15 @@ fn main() {
         ("WHISPER_BUILD_EXAMPLES", "OFF"),
         ("WHISPER_BUILD_SERVER", "OFF"),
         ("WHISPER_ALL_WARNINGS", "OFF"),
+        ("NOTITIA_LLAMA", if llama { "ON" } else { "OFF" }),
+        // The library alone: its tools, its server and its common code would bring a network library and more.
+        ("LLAMA_BUILD_COMMON", "OFF"),
+        ("LLAMA_BUILD_TESTS", "OFF"),
+        ("LLAMA_BUILD_TOOLS", "OFF"),
+        ("LLAMA_BUILD_EXAMPLES", "OFF"),
+        ("LLAMA_BUILD_SERVER", "OFF"),
+        ("LLAMA_BUILD_APP", "OFF"),
+        ("LLAMA_ALL_WARNINGS", "OFF"),
         ("GGML_ALL_WARNINGS", "OFF"),
         ("GGML_CCACHE", "OFF"),
         // Built for the processors the app runs on, never for the machine that builds it.
@@ -112,6 +129,11 @@ fn main() {
         // computer asks (desktop/.cargo/config.toml), a Windows that never installed Visual C++ runs it all the same.
         let linked_in = target("FEATURE").split(',').any(|feature| feature == "crt-static");
         cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", if linked_in { "MultiThreaded" } else { "MultiThreadedDLL" });
+        // Visual Studio reads the flags of the configuration alone, where the cmake crate writes those of a build with no
+        // optimisation, whatever the profile: ggml computed ten times slower. CMake's own flags of a release instead.
+        for language in ["C", "CXX"] {
+            cmake.define(format!("CMAKE_{language}_FLAGS_RELEASE"), "/O2 /Ob2 /DNDEBUG");
+        }
     }
     let jobs = env::var("NUM_JOBS").ok().and_then(|jobs| jobs.parse::<usize>().ok()).unwrap_or(JOBS).min(JOBS);
     // SAFETY: a build script runs on one thread, and nothing reads the environment while it changes. The cmake crate
@@ -125,7 +147,8 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", built.join("lib").display());
     // In the order the linker resolves them: each after what uses it.
-    for library in ["notitia_shim", "whisper", "ggml", "ggml-cpu", "ggml-base"] {
+    let libraries = ["notitia_shim", "llama", "whisper", "ggml", "ggml-cpu", "ggml-base"];
+    for library in libraries.into_iter().filter(|library| llama || *library != "llama") {
         println!("cargo:rustc-link-lib=static={library}");
     }
     for library in system_libraries(&os, &target("ENV")) {

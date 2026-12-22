@@ -2,3 +2,7 @@
 	path = core/ggml/whisper.cpp
 	url = https://github.com/ggml-org/whisper.cpp
 	shallow = true
+[submodule "core/ggml/llama.cpp"]
+	path = core/ggml/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp
+	shallow = true

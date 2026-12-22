@@ -4,20 +4,15 @@
 
 #include "notitia.h"
 
-#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <string>
 
 #include "ggml.h"
+#include "shared.h"
 #include "whisper.h"
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 struct notitia_whisper {
     whisper_context *context;
@@ -27,36 +22,14 @@ struct notitia_whisper {
 
 namespace {
 
-std::atomic<uint64_t> swallowed{0};
 std::once_flag quieted;
-
-// Nothing a library logs leaves the process: a log may end up where a meeting must not (product rule 1).
-void swallow(enum ggml_log_level, const char *, void *) {
-    swallowed.fetch_add(1, std::memory_order_relaxed);
-}
 
 // Once for the process, before the first model: the callback is global to whisper.cpp and to ggml.
 void quiet() {
     std::call_once(quieted, [] {
-        whisper_log_set(swallow, nullptr);
-        ggml_log_set(swallow, nullptr);
+        whisper_log_set(notitia::swallow, nullptr);
+        ggml_log_set(notitia::swallow, nullptr);
     });
-}
-
-// UTF-8 on every system: Windows opens a wide path, or a folder named after Clément is never found.
-FILE *open_file(const char *path) {
-#ifdef _WIN32
-    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
-    if (length <= 0) {
-        errno = EINVAL;
-        return nullptr;
-    }
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide.data(), length);
-    return _wfopen(wide.c_str(), L"rb");
-#else
-    return std::fopen(path, "rb");
-#endif
 }
 
 struct Reading {
@@ -107,15 +80,11 @@ const char *notitia_whisper_version(void) {
     return whisper_version();
 }
 
-uint64_t notitia_swallowed(void) {
-    return swallowed.load(std::memory_order_relaxed);
-}
-
 int notitia_whisper_open(const char *path, int threads, notitia_stopped stopped, void *stop, notitia_whisper **model) {
     *model = nullptr;
     try {
         quiet();
-        std::unique_ptr<FILE, Closing> file(open_file(path));
+        std::unique_ptr<FILE, Closing> file(notitia::open_file(path));
         if (!file) {
             return errno == ENOENT ? NOTITIA_MISSING : NOTITIA_UNREADABLE;
         }

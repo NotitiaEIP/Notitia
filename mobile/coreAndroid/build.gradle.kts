@@ -55,8 +55,8 @@ abstract class BuildCoreLibraries : CargoTask() {
     @get:Input
     abstract val cmake: Property<String>
 
-    // The phone and the emulator. Always optimised: a debug build of the core is too slow to record with. Whisper is
-    // heard in the core, its C++ built by core/ggml/build.rs.
+    // The phone and the emulator. Always optimised: a debug build of the core is too slow to record with. Whisper hears
+    // and llama.cpp writes in the core, their C++ built by core/ggml/build.rs.
     @TaskAction
     fun build() = cargo(
         mapOf(
@@ -65,7 +65,7 @@ abstract class BuildCoreLibraries : CargoTask() {
             "PATH" to cmake.get() + File.pathSeparator + System.getenv("PATH").orEmpty(),
         ),
         "ndk", "-t", "arm64-v8a", "-t", "x86_64", "-P", platform.get().toString(), "-o", libraries.get().asFile.path,
-        "build", "--release", "-p", "notitia-ffi", "--features", "whisper",
+        "build", "--release", "-p", "notitia-ffi", "--features", "whisper,llama",
     )
 }
 
@@ -123,7 +123,7 @@ val cargoPath = providers.environmentVariable("CARGO_HOME")
     .map { home -> listOf("cargo", "cargo.exe").map { File(home, "bin/$it") }.firstOrNull { it.exists() }?.path ?: "cargo" }
 
 // Every crate of the core, so one added later is never missed: a missed source would ship a stale library. With the
-// C and C++ of the models: what the submodule of whisper.cpp checks out, its headers and its CMake.
+// C and C++ of the models: what the submodules of whisper.cpp and llama.cpp check out, their headers and their CMake.
 val coreSources = core.asFileTree.matching {
     include("**/src/**", "**/build.rs", "**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
     include("ggml/shim/**", "**/include/**", "**/cmake/**", "**/CMakeLists.txt")
