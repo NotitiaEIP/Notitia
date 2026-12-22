@@ -120,10 +120,10 @@ private final class AppleEar: NSObject, AppleSpeech {
     func hear(sound: Data, language: String) -> AppleHeard {
         waiting {
             guard let transcriber = await Self.transcriber(Locale(identifier: language)) else {
-                return AppleHeard(segments: nil, problem: .notNow)
+                return AppleHeard(segments: nil, problem: .unavailable)
             }
             guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
-                return AppleHeard(segments: nil, problem: .notNow)
+                return AppleHeard(segments: nil, problem: .unavailable)
             }
             do {
                 return AppleHeard(segments: try await Self.heard(sound, by: transcriber), problem: nil)
@@ -232,7 +232,7 @@ private final class ApplePen: NSObject, AppleText {
     func write(system: String, prompt: String, replyTokens: Int32) -> AppleWritten {
         waiting {
             let model = Self.model
-            guard model.isAvailable else { return AppleWritten(text: nil, problem: .notNow) }
+            guard model.isAvailable else { return AppleWritten(text: nil, problem: .unavailable) }
             let session = LanguageModelSession(model: model, instructions: system)
             let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: Int(replyTokens))
             do {
@@ -241,7 +241,7 @@ private final class ApplePen: NSObject, AppleText {
                 switch error {
                 // iOS rations the model for an app in the background: the minutes wait.
                 case .rateLimited, .assetsUnavailable, .concurrentRequests:
-                    return AppleWritten(text: nil, problem: .notNow)
+                    return AppleWritten(text: nil, problem: .unavailable)
                 default:
                     return AppleWritten(text: nil, problem: .failed)
                 }

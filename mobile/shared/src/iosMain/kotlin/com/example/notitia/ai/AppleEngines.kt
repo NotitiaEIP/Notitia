@@ -32,8 +32,8 @@ interface AppleEmbedding {
     fun embed(texts: List<String>): AppleEmbedded
 }
 
-// NotNow: a model still downloading, or an iPhone that rests it. The work waits and is asked again.
-enum class AppleProblem { NotNow, Failed }
+// Unavailable: a model still downloading, or an iPhone that rests it. The work waits and is asked again.
+enum class AppleProblem { Unavailable, Failed }
 
 class AppleSegment(val fromMs: Long, val toMs: Long, val text: String)
 
@@ -89,4 +89,4 @@ private class Reader(private val apple: AppleEmbedding) : Engine {
 }
 
 private fun AppleProblem?.reply(): EngineReply =
-    if (this == AppleProblem.NotNow) EngineReply.Unavailable else EngineReply.Failed
+    if (this == AppleProblem.Unavailable) EngineReply.Unavailable else EngineReply.Failed
