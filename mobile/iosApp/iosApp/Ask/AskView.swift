@@ -119,13 +119,12 @@ struct AskView: View {
             current = conversation.id
         }
         let conversationId = current
-        store.phone.ask(question: question) { answer in
+        store.phone.ask(question: question) { reply in
             MainActor.assumeIsolated {
                 guard let c = store.conversations.firstIndex(where: { $0.id == conversationId }),
                       let e = store.conversations[c].exchanges.firstIndex(where: { $0.id == exchange.id })
                 else { return }
-                store.conversations[c].exchanges[e].answer = answer
-                store.conversations[c].exchanges[e].done = true
+                store.conversations[c].exchanges[e].reply = reply
             }
         }
     }
@@ -143,37 +142,66 @@ private struct ExchangeView: View {
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
-            if !exchange.done {
+            if let reply = exchange.reply {
+                if let answer = reply.answer {
+                    answered(answer, reply)
+                } else {
+                    Text(problem(reply)).foregroundStyle(.secondary)
+                }
+            } else {
                 Label("Je cherche dans vos réunions…", systemImage: "ellipsis")
                     .foregroundStyle(.secondary)
                     .symbolEffect(.variableColor.iterative)
-            } else if let answer = exchange.answer {
-                answerText(answer)
-                    .textSelection(.enabled)
-                if !answer.sources.isEmpty {
-                    Text("Sources").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(answer.sources.enumerated()), id: \.offset) { index, source in
-                                NavigationLink(value: source.meetingId) { SourceCard(number: index + 1, source: source) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func answered(_ answer: AnswerRow, _ reply: AskReply) -> some View {
+        if reply.kind == .found {
+            Text(reply.count == 1 ? "1 passage trouvé dans vos réunions." : "\(reply.count) passages trouvés dans vos réunions.")
+        } else {
+            answerText(answer)
+                .textSelection(.enabled)
+        }
+        if !answer.sources.isEmpty {
+            Text(reply.kind == .found ? "Passages" : "Sources")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(answer.sources.enumerated()), id: \.offset) { index, source in
+                        NavigationLink(value: source.meetingId) { SourceCard(number: index + 1, source: source) }
+                            .buttonStyle(.plain)
                     }
                 }
-                HStack {
-                    Button("Copier", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = answer.parts.map(\.text).joined()
-                    }
-                    ForEach(answer.followUps, id: \.self) { followUp in
-                        Button(followUp) { onFollowUp(followUp) }
-                    }
+            }
+        }
+        if reply.kind == .answered {
+            HStack {
+                Button("Copier", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = answer.parts.map(\.text).joined()
                 }
-                .buttonStyle(.bordered)
-                .font(.footnote)
-            } else {
-                Text("Je n’ai rien trouvé dans vos réunions pour répondre à cette question.")
-                    .foregroundStyle(.secondary)
+                ForEach(answer.followUps, id: \.self) { followUp in
+                    Button(followUp) { onFollowUp(followUp) }
+                }
+            }
+            .buttonStyle(.bordered)
+            .font(.footnote)
+        }
+    }
+
+    private func problem(_ reply: AskReply) -> String {
+        switch reply.kind {
+        case .unavailable:
+            "Cet iPhone ne peut pas encore répondre aux questions. L’état des modèles est dans les Réglages de Notitia. Vous pouvez déjà chercher un mot de vos réunions."
+        case .failed:
+            "Notitia n’a pas pu répondre cette fois. Reposez la question."
+        default:
+            switch reply.count {
+            case 0: "Je n’ai rien trouvé dans vos réunions pour répondre à cette question."
+            case 1: "Je n’ai rien trouvé pour l’instant. Une réunion est encore en préparation."
+            default: "Je n’ai rien trouvé pour l’instant. \(reply.count) réunions sont encore en préparation."
             }
         }
     }
@@ -208,7 +236,7 @@ private struct SourceCard: View {
             Text(source.meetingTitle ?? "Réunion")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
-            (Text(source.speaker).bold() + Text(" « \(source.text) »"))
+            (Text(source.speaker.isEmpty ? "" : source.speaker + " ").bold() + Text("« \(source.text) »"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
@@ -295,7 +323,7 @@ private struct ConversationHistory: View {
 
     private func summary(_ conversation: Conversation) -> String {
         let count = conversation.exchanges.count
-        let answer = conversation.exchanges.last?.answer?.parts.map(\.text).joined() ?? ""
+        let answer = conversation.exchanges.last?.reply?.answer?.parts.map(\.text).joined() ?? ""
         let questions = count == 1 ? "1 question" : "\(count) questions"
         return answer.isEmpty ? questions : "\(questions) · \(answer)"
     }

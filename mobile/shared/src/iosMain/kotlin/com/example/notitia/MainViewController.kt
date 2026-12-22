@@ -4,6 +4,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
+import com.example.notitia.ai.Engine
 import com.example.notitia.bridge.CoreSelfCheck
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.bridge.meetingsDirectory
@@ -12,16 +13,19 @@ import com.example.notitia.recording.IosMicrophone
 import com.example.notitia.recording.resumeAfterCalls
 import com.example.notitia.reminder.NotificationReminderScheduler
 import com.example.notitia.reminder.reminderTaps
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 private var notitia: Notitia? = null
 
 // Once per process, like the Android Application: SwiftUI may build the view controller again. Only the main
 // thread comes here.
-internal fun notitia(core: NotitiaCore): Notitia = notitia ?: Notitia(
+internal fun notitia(core: NotitiaCore, engines: Flow<List<Engine>> = flowOf(emptyList())): Notitia = notitia ?: Notitia(
     core = core,
     meetingsDirectory = meetingsDirectory(),
     meetingsKey = ::meetingsKey,
     microphone = IosMicrophone(),
+    engines = engines,
     reminderScheduler = NotificationReminderScheduler(),
 ).also {
     notitia = it

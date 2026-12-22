@@ -1,5 +1,6 @@
 package com.example.notitia.phone
 
+import com.example.notitia.ai.AppleOffer
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.KeepAudio
@@ -7,7 +8,6 @@ import com.example.notitia.meeting.People
 import com.example.notitia.meeting.RecorderState
 import com.example.notitia.notitia
 import com.example.notitia.ui.components.today
-import com.example.notitia.ui.search.SearchReply
 import com.example.notitia.ui.search.ends
 import com.example.notitia.ui.theme.PersonColors
 import kotlinx.coroutines.Job
@@ -21,8 +21,8 @@ import kotlinx.datetime.LocalDate
 
 // What the SwiftUI screens of the iPhone read and ask: plain values and callbacks on the main thread, since Swift
 // neither collects a Flow nor sees a sealed class. Android keeps its Compose screens on Notitia directly.
-class Phone(core: NotitiaCore) {
-    private val notitia = notitia(core)
+class Phone(core: NotitiaCore, models: AppleOffer) {
+    private val notitia = notitia(core, models.engines)
     private val scope = MainScope()
 
     init {
@@ -90,19 +90,21 @@ class Phone(core: NotitiaCore) {
         KeepAudio.entries.firstOrNull { it.wireName == choice }?.let { notitia.audioKeeping.keep(it) }
     }
 
-    // Asked of the core, which answers once it is done. null when nothing in the meetings answers it, when it cannot
-    // answer now, and when another search took its place.
-    fun ask(question: String, onAnswer: (AnswerRow?) -> Unit) {
+    // Asked of the core, which answers once it is done: a question from the models, a few words from the lines that say
+    // them. Failed too when another search took its place.
+    fun ask(question: String, onReply: (AskReply) -> Unit) {
         notitia.search.search(question)
         scope.launch {
             val searched = notitia.search.searched.first { it?.text != question || it.reply?.ends() == true }
-            val answer = (searched?.takeIf { it.text == question }?.reply as? SearchReply.Answered)?.answer
             val titles = notitia.meetings.meetings.value.orEmpty().associate { it.id to it.title }
-            onAnswer(answer?.let { answerRow(it, titles) })
+            onReply(askReply(searched?.takeIf { it.text == question }?.reply, titles))
         }
     }
 
     fun rename(id: String, title: String) = notitia.meetings.rename(id, title)
+
+    // Minutes that failed, or were never written: the core writes them again.
+    fun rewrite(id: String) = notitia.meetings.rewrite(id)
 
     fun delete(id: String) = notitia.meetings.delete(setOf(id))
 }

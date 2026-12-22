@@ -9,6 +9,7 @@ import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.ui.theme.PersonColors
 import com.example.notitia.ui.search.Answer
+import com.example.notitia.ui.search.SearchReply
 
 // The values Swift reads: no sealed class, no LocalDate, no nullable number. A day crosses as yyyy-MM-dd.
 
@@ -65,6 +66,12 @@ data class AnswerPartRow(val text: String, val source: Int)
 data class SourceRow(val meetingId: String, val meetingTitle: String?, val atMs: Long, val speaker: String, val text: String)
 
 data class AnswerRow(val parts: List<AnswerPartRow>, val sources: List<SourceRow>, val followUps: List<String>)
+
+enum class AskKind { Answered, Found, Nothing, Unavailable, Failed }
+
+// answer is set when Answered, and when Found with the lines as sources and no parts. count is every line found, or the
+// meetings still being prepared when Nothing answers.
+data class AskReply(val kind: AskKind, val answer: AnswerRow?, val count: Int)
 
 internal val KeepAudio.wireName: String
     get() = when (this) {
@@ -164,3 +171,26 @@ internal fun answerRow(answer: Answer, titles: Map<String, String?>) = AnswerRow
     },
     followUps = answer.followUps,
 )
+
+internal fun askReply(reply: SearchReply?, titles: Map<String, String?>): AskReply = when (reply) {
+    is SearchReply.Answered -> AskReply(AskKind.Answered, answerRow(reply.answer, titles), 0)
+    is SearchReply.Found -> if (reply.count == 0) {
+        AskReply(AskKind.Nothing, null, 0)
+    } else {
+        val lines = reply.meetings.flatMap { meeting ->
+            meeting.lines.map { line ->
+                SourceRow(
+                    meetingId = meeting.meetingId,
+                    meetingTitle = titles[meeting.meetingId],
+                    atMs = line.at.inWholeMilliseconds,
+                    speaker = line.speaker.orEmpty(),
+                    text = line.said.joinToString("") { it.text },
+                )
+            }
+        }
+        AskReply(AskKind.Found, AnswerRow(emptyList(), lines, emptyList()), reply.count)
+    }
+    is SearchReply.Unanswered -> AskReply(AskKind.Nothing, null, reply.waiting)
+    SearchReply.Unavailable -> AskReply(AskKind.Unavailable, null, 0)
+    else -> AskReply(AskKind.Failed, null, 0)
+}

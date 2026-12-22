@@ -20,6 +20,7 @@ extension MeetingRow {
         switch progress {
         case .transcribing: "Transcription en cours"
         case .writing: "Compte rendu en cours"
+        case .waiting: "En attente d’un modèle"
         case .failed: "Compte rendu à refaire"
         default: nil
         }
