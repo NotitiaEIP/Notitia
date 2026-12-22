@@ -1,5 +1,5 @@
 import type { App } from "../app";
-import { conflictLines, conflictText, conflictsOf } from "../conflicts";
+import { conflictText, conflictsOf } from "../conflicts";
 import { clock, dateLong, defaultTitle, duration, time } from "../format";
 import { h, replace } from "../dom";
 import { icon } from "../icons";
@@ -355,7 +355,7 @@ export function detailPane(app: App): HTMLElement {
           "div",
           { class: "conflict-lines" },
           h("p", { class: "conflict-title" }, t.conflicts.title),
-          ...conflictLines(meeting, unread, state.conflicts?.device, state.devices).map((line) => h("p", {}, conflictText(line))),
+          ...unread.map((line) => h("p", {}, conflictText(line))),
         ),
         h(
           "button",
@@ -366,7 +366,7 @@ export function detailPane(app: App): HTMLElement {
               void app.change({
                 type: "dismissConflicts",
                 meeting: meeting.id,
-                conflicts: unread.map(({ what, kept, lost }) => ({ what, kept, lost })),
+                conflicts: unread.flatMap((line) => line.shown),
               }),
           },
           t.conflicts.close,

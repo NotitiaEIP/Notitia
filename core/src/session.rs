@@ -448,6 +448,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::sync::{Mutex, mpsc};
 
@@ -461,8 +462,8 @@ mod tests {
     use crate::engine::compiled::Runtimes;
     use crate::engine::lent::testing::App as Lending;
     use crate::engine::{About, Engine, EngineError, Hint, Segment, SpeechEngine, Stop};
+    use crate::library::Linked;
     use crate::library::link::Name;
-    use crate::library::{Linked, Noted};
     use crate::meeting::Trace;
     use crate::meeting::merge::Conflict;
     use crate::meeting::stamps::{mark, marks, stamp};
@@ -626,17 +627,22 @@ mod tests {
     #[test]
     fn the_conflicts_are_told_and_dismissed_as_the_apps_read_them() {
         let fixture: Value = serde_json::from_str(CONFLICTS).unwrap();
-        let noted = |what: &str, kept: &str, lost: &str| Noted {
-            meeting: id("recorded-1"),
-            conflict: Conflict { what: what.into(), kept: kept.into(), lost: lost.into() },
-        };
-        let conflicts = [noted("title", "phone-2", "computer-1"), noted("actions/0/done", "computer-1", "phone-2")];
-        let told = library::Event::Conflicts {
-            device: "phone-2".into(),
-            conflicts: conflicts.into_iter().map(library::Unread::from).collect(),
-        };
+        let lost =
+            |what: &str, kept: &str, lost: &str| Conflict { what: what.into(), kept: kept.into(), lost: lost.into() };
+        let noted = BTreeMap::from([(
+            id("recorded-1"),
+            vec![
+                lost("title", "phone-2", "computer-1"),
+                lost("actions/0/done", "tablet-9", "phone-2"),
+                lost("nickname", "phone-2", "phone-2"),
+                lost("colour", "phone-2", "phone-2"),
+            ],
+        )]);
+        let name = |device: &str| (device == "computer-1").then(|| "MacBook de Clément".to_owned());
+        let text = |_: &MeetingId, action: &ActionId| (action.as_str() == "0").then(|| "Envoyer le devis".to_owned());
+        let told = library::Event::Conflicts { meetings: library::conflicts::lines(&noted, "phone-2", name, text) };
         assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
-        let none = library::Event::Conflicts { device: "phone-2".into(), conflicts: Vec::new() };
+        let none = library::Event::Conflicts { meetings: Vec::new() };
         assert_eq!(serde_json::to_value(none).unwrap(), fixture["none"]);
         let all = Request::DismissConflicts(id("recorded-1"), None);
         assert_eq!(Request::read(&fixture["dismiss"].to_string()), Some(all));

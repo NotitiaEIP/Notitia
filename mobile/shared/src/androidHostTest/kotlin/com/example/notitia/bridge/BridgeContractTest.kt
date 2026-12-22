@@ -10,6 +10,9 @@ import com.example.notitia.ai.Said
 import com.example.notitia.bridge.CoreEvent.Recorder.Phase
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.ActionSource
+import com.example.notitia.meeting.ConflictLine
+import com.example.notitia.meeting.ConflictSide
+import com.example.notitia.meeting.ConflictSubject
 import com.example.notitia.meeting.DueGroup
 import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
@@ -21,9 +24,11 @@ import com.example.notitia.meeting.MinutesAction
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Owes
+import com.example.notitia.meeting.People
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
 import com.example.notitia.meeting.RecordingProblem
+import com.example.notitia.meeting.ShownConflict
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.WrittenMinutes
 import com.example.notitia.meeting.meeting
@@ -208,17 +213,27 @@ class BridgeContractTest {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("conflicts.json").readText()).jsonObject
         val asked = { request: CoreRequest -> CoreJson.encodeToJsonElement(CoreRequest.serializer(), request) }
         assertEquals(fixture.getValue("dismiss"), asked(DismissConflicts("recorded-1")))
-        val shown = DismissConflicts("recorded-1", listOf(Shown("actions/0/done", "computer-1", "phone-2")))
+        val shown = DismissConflicts("recorded-1", listOf(ShownConflict("actions/0/done", "tablet-9", "phone-2")))
         assertEquals(fixture.getValue("dismissShown"), asked(shown))
-        val told = CoreEvent.Conflicts(
-            "phone-2",
-            listOf(
-                Conflict("recorded-1", "title", "phone-2", "computer-1", field = "title"),
-                Conflict("recorded-1", "actions/0/done", "computer-1", "phone-2", field = "done", action = "0"),
+        val others = listOf(ShownConflict("nickname", "phone-2", "phone-2"), ShownConflict("colour", "phone-2", "phone-2"))
+        val lines = listOf(
+            ConflictLine(
+                ConflictSubject("title"),
+                ConflictSide("here"),
+                ConflictSide("linked", "MacBook de Clément"),
+                listOf(ShownConflict("title", "phone-2", "computer-1")),
             ),
+            ConflictLine(
+                ConflictSubject("done", "Envoyer le devis"),
+                ConflictSide("another"),
+                ConflictSide("here"),
+                listOf(ShownConflict("actions/0/done", "tablet-9", "phone-2")),
+            ),
+            ConflictLine(ConflictSubject("other"), shown = others),
         )
+        val told = CoreEvent.Conflicts(listOf(MeetingConflicts("recorded-1", lines)))
         assertEquals(told, CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")))
-        assertEquals(CoreEvent.Conflicts("phone-2", emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
+        assertEquals(CoreEvent.Conflicts(emptyList()), CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("none")))
     }
 
     // How a connection ends, in the text the core writes: each of the three, and every reason of a refusal.
@@ -373,15 +388,20 @@ class BridgeContractTest {
     @Test
     fun whoIsWhoIsReadAsTheCoreWritesIt() {
         val fixture = CoreJson.parseToJsonElement(examples.resolve("people.json").readText()).jsonObject
-        for (example in listOf("event", "nobody")) {
-            val told = CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(example))
-            assertEquals(fixture.getValue(example), CoreJson.encodeToJsonElement(CoreEvent.serializer(), told), example)
+        val told = { example: String -> CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue(example)) as CoreEvent.People }
+        for (example in listOf("event", "nobody", "change")) {
+            assertEquals(fixture.getValue(example), CoreJson.encodeToJsonElement(CoreEvent.serializer(), told(example)), example)
         }
-        val people = (CoreJson.decodeFromJsonElement(CoreEvent.serializer(), fixture.getValue("event")) as CoreEvent.People)
-            .toPeople()
+        val people = told("event").over(null)
         assertEquals(0, people.colours["clement"])
         assertEquals(Named("Clément", 0, otherSpellings = listOf("Clement")), people.meetings.getValue("recorded-1").first())
         assertEquals(listOf(Named("Lucas", 1), Named("clement", 0)), people.meetings.getValue("recorded-2"))
+        // Then only what moved: the older meeting leaves the table, the newer is told again, and every colour.
+        val changed = told("change").over(people)
+        assertEquals(setOf("recorded-2"), changed.meetings.keys)
+        assertEquals(listOf(Named("Lucas", 0), Named("Zoé", 1), Named("clement", 2)), changed.meetings.getValue("recorded-2"))
+        assertEquals(mapOf("Lucas" to 0, "Zoé" to 1, "clement" to 2), changed.colours)
+        assertEquals(People.None, told("nobody").over(changed), "a whole table replaces what was held")
     }
 
     // A search is asked, and what the core found or answered followed, in the text the core reads and writes: the words

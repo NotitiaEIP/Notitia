@@ -331,7 +331,7 @@ mod tests {
     use crate::library::testing;
     use crate::meeting::merge::Conflict;
     use crate::meeting::testing::id;
-    use crate::meeting::{Change, Edit, KeepAudio};
+    use crate::meeting::{Change, Edit, KeepAudio, Meeting};
     use crate::opening::Refused;
     use crate::recorder::Command;
     use crate::secret::noise::PublicKey;
@@ -452,8 +452,9 @@ mod tests {
         (said["documents"].as_u64().unwrap(), said["audios"].as_u64().unwrap())
     }
 
+    // The lines of the meetings with conflicts, as the last conflicts event named them.
     fn noted(peer: &Peer) -> Value {
-        peer.told.last("conflicts").unwrap()
+        peer.told.last("conflicts").unwrap()["meetings"].clone()
     }
 
     fn dismiss(peer: &Peer, meeting: &str) {
@@ -471,7 +472,7 @@ mod tests {
             (synced_at(&phone), synced_at(&computer)),
             ("2026-12-02T10:00:00Z".into(), "2026-12-02T10:00:00Z".into())
         );
-        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&phone), serde_json::json!([]));
         rename(&phone, "recorded-1", "Revue");
         *computer.hour.lock().unwrap() = START + time::Duration::minutes(5);
         rename(&computer, "recorded-1", "Point produit");
@@ -490,14 +491,17 @@ mod tests {
             (what(from_phone), what(from_computer)),
             (vec!["title".to_owned()], vec!["keepAudio".into(), "title".into()])
         );
-        let title = serde_json::json!([
-            {"meeting": "recorded-1", "what": "title", "kept": "device-2", "lost": "device-1", "field": "title"}
-        ]);
-        assert_eq!(noted(&phone), serde_json::json!({"type": "conflicts", "device": "device-1", "conflicts": title}));
-        assert_eq!(
-            noted(&computer),
-            serde_json::json!({"type": "conflicts", "device": "device-2", "conflicts": title})
-        );
+        // Each names the other by the name its owner gave it when they were linked.
+        let title = |kept: Value, lost: Value| {
+            let shown = serde_json::json!([{"what": "title", "kept": "device-2", "lost": "device-1"}]);
+            let line = serde_json::json!({"subject": {"of": "title"}, "kept": kept, "lost": lost, "shown": shown});
+            serde_json::json!([{"meeting": "recorded-1", "lines": [line]}])
+        };
+        let here = serde_json::json!({"is": "here"});
+        let on_phone = title(serde_json::json!({"is": "linked", "name": "Ordinateur"}), here.clone());
+        let on_computer = title(here, serde_json::json!({"is": "linked", "name": "Téléphone"}));
+        assert_eq!(noted(&phone), on_phone);
+        assert_eq!(noted(&computer), on_computer);
         assert_eq!(
             (synced_at(&phone), synced_at(&computer)),
             ("2026-12-02T10:10:00Z".into(), "2026-12-02T10:05:00Z".into())
@@ -505,15 +509,113 @@ mod tests {
         drop(duo);
         // Kept sealed across a launch, and never offered to another device.
         let phone = phone.relaunched();
-        assert_eq!(noted(&phone)["conflicts"], title);
+        assert_eq!(noted(&phone), on_phone);
         assert_eq!(synced_at(&phone), "2026-12-02T10:10:00Z");
         let file = fs::read(phone.path("synced")).unwrap();
         assert!(!file.windows(b"recorded-1".len()).any(|bytes| bytes == b"recorded-1"), "sealed");
         assert_eq!(phone.inventory(), computer.inventory());
         dismiss(&phone, "recorded-1");
-        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
-        assert_eq!(noted(&computer)["conflicts"], title, "on this device only");
-        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&phone), serde_json::json!([]));
+        assert_eq!(noted(&computer), on_computer, "on this device only");
+        assert_eq!(noted(&phone.relaunched()), serde_json::json!([]));
+    }
+
+    // The names of the sides are read when they are told: a device forgotten since is another device, at once.
+    #[test]
+    fn a_device_forgotten_after_a_sync_is_another_in_the_conflicts_it_named() {
+        let (phone, computer) = linked_and_apart();
+        rename(&phone, "recorded-1", "Revue");
+        rename(&computer, "recorded-1", "Point produit");
+        connect(&phone, &computer);
+        let kept = |peer: &Peer| noted(peer)[0]["lines"][0]["kept"].clone();
+        assert_eq!(kept(&phone), serde_json::json!({"is": "linked", "name": "Ordinateur"}));
+        let told = phone.told.count("conflicts");
+        phone.session.apply(Request::ForgetDevice(PublicKey::parse(&linked_key(&phone, &computer)).unwrap()));
+        assert_eq!(kept(&phone), serde_json::json!({"is": "another"}));
+        assert_eq!(phone.told.count("conflicts"), told + 1, "told once, as the devices change");
+    }
+
+    // The conflicts a meeting received brings are told after the meeting: no line names a text the app was not told.
+    #[test]
+    fn the_conflicts_of_a_meeting_received_are_told_after_it() {
+        let (phone, computer) = linked_and_apart();
+        rename(&computer, "recorded-1", "Point produit");
+        *phone.hour.lock().unwrap() = START + time::Duration::minutes(5);
+        rename(&phone, "recorded-1", "Revue");
+        // The computer merges what the phone sends: it takes the later title, and notes the one it lost.
+        let before = computer.told.kinds().len();
+        connect(&phone, &computer);
+        let kinds = computer.told.kinds().split_off(before);
+        let at = |kind: &str| kinds.iter().position(|told| *told == format!("\"{kind}\"")).unwrap();
+        assert!(at("changed") < at("conflicts"), "{kinds:?}");
+    }
+
+    // Who is who as the app of a device holds it, from every people event it was told, in order.
+    fn people_held(peer: &Peer) -> Value {
+        let mut held = serde_json::json!({"colours": {}, "meetings": {}});
+        for change in peer.told.all("people") {
+            if change["whole"] == true {
+                held = serde_json::json!({"colours": {}, "meetings": {}});
+            }
+            if let Some(colours) = change.get("colours") {
+                held["colours"] = colours.clone();
+            }
+            for gone in change["gone"].as_array().into_iter().flatten() {
+                held["meetings"].as_object_mut().unwrap().remove(gone.as_str().unwrap());
+            }
+            for (id, named) in change["meetings"].as_object().unwrap() {
+                held["meetings"][id] = named.clone();
+            }
+        }
+        held
+    }
+
+    fn naming(meeting: &str, days_before: i64, speakers: &[&str]) -> Meeting {
+        let speakers = speakers.iter().map(|name| (*name).to_owned()).collect();
+        // Long enough to cross several turns: a sync cut on the way has received some meetings and not others.
+        let title = Some("Revue ".repeat(15_000));
+        Meeting { started_at: START - time::Duration::days(days_before), speakers, title, ..recorded(meeting, 2) }
+    }
+
+    // A first sync tells each meeting with its people, never the whole table again, and makes the table once at its
+    // end: what the phone holds then is the table it makes at its next launch. A sync cut on the way too.
+    #[test]
+    fn a_sync_tells_who_is_who_meeting_by_meeting_and_the_table_once_at_its_end() {
+        let brought = [
+            naming("recorded-3", 1, &["Zoé", "Adam"]),
+            naming("recorded-4", 3, &["Adam", "Inès"]),
+            naming("recorded-5", 2, &["Lucas"]),
+        ];
+        for cut in [false, true] {
+            let (phone, computer) = (Peer::new(1, START, &[], &[]), Peer::new(2, START, &brought, &[]));
+            let before = phone.told.count("people");
+            if cut {
+                let text = computer.session.invite("Ordinateur", "127.0.0.1:4242").unwrap();
+                let mut duo = Duo::new(phone.session.join(&text, "Téléphone").unwrap(), computer.session.answer());
+                // Cut once two meetings received are told with their people, the older second, so that the table made
+                // whole moves their colours: the third never comes.
+                while phone.told.count("people") < before + 2 {
+                    let end = usize::from(!duo.can_act(0));
+                    duo.act(end, 64);
+                }
+                // The socket closes under the phone: the table is made then, not when the app lets its connection go.
+                let during = phone.told.count("people");
+                duo.sides[0].connection.closed();
+                assert_eq!(phone.told.count("people"), during + 1, "made once the connection is cut");
+                drop(duo);
+            } else {
+                pair(&phone, &computer);
+            }
+            let told = phone.told.all("people").split_off(before);
+            assert!(told.iter().all(|change| change.get("whole").is_none()), "{told:?}");
+            assert!(told.len() <= brought.len() + 1, "{told:?}");
+            // Made whole only at the end: before, each says the meeting it came with, though an older one moves colours.
+            let meanwhile = &told[..told.len() - 1];
+            assert!(meanwhile.iter().all(|change| change["meetings"].as_object().unwrap().len() == 1), "{told:?}");
+            let held = people_held(&phone);
+            let relaunched = phone.relaunched();
+            assert_eq!(held, people_held(&relaunched), "cut: {cut}");
+        }
     }
 
     #[test]
@@ -522,16 +624,16 @@ mod tests {
         rename(&phone, "recorded-1", "Revue");
         rename(&computer, "recorded-1", "Point produit");
         connect(&phone, &computer);
-        assert_eq!(noted(&phone)["conflicts"].as_array().unwrap().len(), 1);
+        assert_eq!(noted(&phone)[0]["lines"].as_array().unwrap().len(), 1);
         computer.session.apply(Request::Meetings(Change::Delete { meetings: vec![id("recorded-1")] }));
-        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&computer), serde_json::json!([]));
         // A copy renamed meanwhile loses to the deletion: no meeting is left to tell it in.
         rename(&phone, "recorded-1", "Revue de sprint");
         connect(&phone, &computer);
-        assert_eq!(noted(&computer)["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&computer), serde_json::json!([]));
         assert!(!phone.meetings().contains(&id("recorded-1")));
-        assert_eq!(noted(&phone)["conflicts"], serde_json::json!([]));
-        assert_eq!(noted(&phone.relaunched())["conflicts"], serde_json::json!([]));
+        assert_eq!(noted(&phone), serde_json::json!([]));
+        assert_eq!(noted(&phone.relaunched()), serde_json::json!([]));
     }
 
     // The meetings told as arrived, with where each came from.

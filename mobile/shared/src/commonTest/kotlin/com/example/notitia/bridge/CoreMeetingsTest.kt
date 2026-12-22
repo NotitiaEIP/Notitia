@@ -2,12 +2,15 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
+import com.example.notitia.meeting.ConflictLine
+import com.example.notitia.meeting.ConflictSide
+import com.example.notitia.meeting.ConflictSubject
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.Named
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
+import com.example.notitia.meeting.ShownConflict
 import com.example.notitia.meeting.TranscriptLine
 import com.example.notitia.meeting.UnreadConflicts
 import com.example.notitia.meeting.meeting
@@ -59,8 +62,11 @@ class CoreMeetingsTest {
         val kept = meetings(core)
         assertEquals(People.None, kept.people.value)
         val told = People(mapOf("Zoé" to 0), mapOf("recorded-1" to listOf(Named("Zoé", 0))))
-        core.tell(CoreEvent.People(told.colours, told.meetings))
+        core.tell(CoreEvent.People(whole = true, colours = told.colours, meetings = told.meetings))
         assertEquals(told, kept.people.value)
+        // Then what moved alone: the colours stay as they were held.
+        core.tell(CoreEvent.People(meetings = mapOf("recorded-2" to listOf(Named("Zoé", 0)))))
+        assertEquals(told.copy(meetings = told.meetings + ("recorded-2" to listOf(Named("Zoé", 0)))), kept.people.value)
         assertEquals(People.None, meetings(FakeCore(opens = false)).people.value)
         val unreadable = FakeCore(meeting("recorded-1"), people = "{\"type\":\"people\",\"colours\":7}")
         assertEquals(People.None, meetings(unreadable).people.value)
@@ -111,30 +117,25 @@ class CoreMeetingsTest {
         )
     }
 
-    // The conflicts are told by meeting, and those of the settings or the devices, which name none, are not: ✕ sends
-    // back the ones shown, so that one noted since stays to be read.
+    // The lines are shown by meeting as the core names them: ✕ sends back the conflicts of the lines shown, so that one
+    // noted since stays to be read.
     @Test
     fun theConflictsOfEachMeetingAreShownAndTheOnesReadAreSentBack() {
         val core = FakeCore(meeting("recorded-1"))
         val kept = meetings(core)
         assertEquals(UnreadConflicts.None, kept.conflicts.value)
-        core.tell(
-            CoreEvent.Conflicts(
-                "phone-2",
-                listOf(
-                    Conflict("recorded-1", "title", "computer-1", "phone-2", field = "title"),
-                    Conflict(null, "keepAudio", "computer-1", "phone-2", field = "keepAudio"),
-                    Conflict("recorded-1", "actions/0/done", "phone-2", "computer-1", field = "done", action = "0"),
-                ),
-            ),
+        val title = ShownConflict("title", "computer-1", "phone-2")
+        val others = listOf(ShownConflict("nickname", "phone-2", "phone-2"), ShownConflict("colour", "phone-2", "phone-2"))
+        val lines = listOf(
+            ConflictLine(ConflictSubject("title"), ConflictSide("linked", "MacBook"), ConflictSide("here"), listOf(title)),
+            ConflictLine(ConflictSubject("other"), shown = others),
         )
-        val title = MeetingConflict("title", "title", null, "computer-1", "phone-2")
-        val done = MeetingConflict("actions/0/done", "done", "0", "phone-2", "computer-1")
-        assertEquals(UnreadConflicts("phone-2", mapOf("recorded-1" to listOf(title, done))), kept.conflicts.value)
+        core.tell(CoreEvent.Conflicts(listOf(MeetingConflicts("recorded-1", lines))))
+        assertEquals(UnreadConflicts(mapOf("recorded-1" to lines)), kept.conflicts.value)
         assertTrue("recorded-1" in kept.conflicts.value)
         assertTrue("recorded-2" !in kept.conflicts.value)
-        kept.dismissConflicts("recorded-1", listOf(title))
-        assertEquals(listOf<CoreRequest>(DismissConflicts("recorded-1", listOf(Shown("title", "computer-1", "phone-2")))), core.applied)
+        kept.dismissConflicts("recorded-1", lines)
+        assertEquals(listOf<CoreRequest>(DismissConflicts("recorded-1", listOf(title) + others)), core.applied)
     }
 
     // The core keeps the meetings unopened: the app shows what it tells, and says when one is opened.

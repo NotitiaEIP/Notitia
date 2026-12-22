@@ -69,8 +69,8 @@ interface Meetings {
 
     fun setReminder(id: ActionId, on: Boolean)
 
-    // The user read the conflicts of a meeting that were shown, on this device only: one noted since stays.
-    fun dismissConflicts(meeting: String, shown: List<MeetingConflict>)
+    // The user read the lines of a meeting that were shown, on this device only: a conflict noted since stays.
+    fun dismissConflicts(meeting: String, shown: List<ConflictLine>)
 
     // The user opened a meeting, on this device only: one that came from elsewhere is no longer unopened.
     fun opened(meeting: String)
@@ -120,7 +120,7 @@ class PreviewMeetings(
 
     override fun setReminder(id: ActionId, on: Boolean) = Unit
 
-    override fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = Unit
+    override fun dismissConflicts(meeting: String, shown: List<ConflictLine>) = Unit
 
     override fun opened(meeting: String) = Unit
 
