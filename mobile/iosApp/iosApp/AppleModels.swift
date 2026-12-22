@@ -86,10 +86,14 @@ final class AppleModels {
     }
 }
 
+// Written once by the task, read once it has signalled.
+private final class Reply<T>: @unchecked Sendable {
+    var value: T?
+}
+
 // The core waits for a reply on a thread of its own, never one of Swift's: blocking it holds no other task.
 private func waiting<T>(_ work: @escaping @Sendable () async -> T) -> T {
-    final class Reply: @unchecked Sendable { var value: T? }
-    let reply = Reply()
+    let reply = Reply<T>()
     let done = DispatchSemaphore(value: 0)
     Task.detached(priority: .userInitiated) {
         reply.value = await work()
