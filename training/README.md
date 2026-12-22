@@ -323,7 +323,9 @@ Les réglages sont dans une recette, `configs/prototype.toml` par défaut ; `--c
 
 Les fichiers de modèle ne vont jamais dans le dépôt de l'app : ils se livrent par les stores.
 
-Pour essayer un module dans la vraie app avant cela, `run serve --host 0.0.0.0` le fait répondre comme la passerelle de test ; il suffit de donner son adresse à `notitia.gateway.url` dans `mobile/local.properties`. Deux limites : Android refuse le HTTP en clair par défaut (il faut un tunnel HTTPS, ou l'autoriser dans le manifeste de debug), et l'app attend 60 secondes au plus, ce qui demande un PC avec carte NVIDIA. Ce chemin n'a pas encore été essayé avec un téléphone.
+`run package --gguf` ajoute au paquet le fichier que le cœur de l'app fait tourner sur le téléphone, sans réseau : le module fusionné dans sa base, puis converti au format GGUF de llama.cpp, en 8 bits (environ 2 Go pour Qwen3-1.7B). Le convertisseur est celui du llama.cpp que le cœur compile, au même commit : l'atelier en récupère le Python seul dans `.tools/`, à la première conversion. Le `LISEZMOI.md` du paquet donne alors les trois commandes `adb` qui le posent sur un téléphone branché, avec le build de debug de l'app : l'app le prend au lancement suivant, et ses comptes rendus sont écrits par le module. `fiche.json` garde le nom, la taille et l'empreinte du fichier. Le cœur et ses limites sont décrits dans `docs/adr/0026-llama.md`.
+
+Pour essayer un module dans la vraie app sans le poser sur le téléphone, `run serve --host 0.0.0.0` le fait répondre comme la passerelle de test ; il suffit de donner son adresse à `notitia.gateway.url` dans `mobile/local.properties`. Deux limites : Android refuse le HTTP en clair par défaut (il faut un tunnel HTTPS, ou l'autoriser dans le manifeste de debug), et l'app attend 60 secondes au plus, ce qui demande un PC avec carte NVIDIA. Ce chemin n'a pas encore été essayé avec un téléphone.
 
 ## Reprendre l'entraînement d'un collègue
 
@@ -365,7 +367,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 - Le contenu du résumé n'est pas noté, seulement sa langue : un résumé en anglais compte comme une faute de format. Les décisions, les actions, leurs responsables et leurs dates, eux, sont notés.
 - Certains tests de pièges n'ont encore que quelques cas : « peu de cas » le rappelle. `--for-test --focus pieges:<type>` en ajoute.
 - Qwen3-1.7B ne lit que du texte. Gemma 4 E2B et Qwen3.5 sont les candidats suivants : il suffit de changer le modèle de base dans la recette.
-- Pas encore de format GGUF : `run package --merged` s'arrête au modèle fusionné et donne les commandes llama.cpp. La taille « en 4 bits » du bulletin est une estimation.
+- Le GGUF est en 8 bits : 4 bits demande `llama-quantize`, un programme de llama.cpp que l'atelier ne compile pas. La taille « en 4 bits » du bulletin reste une estimation, et le module n'est noté qu'avant sa conversion : le cœur rejoue les exemples de contrôle de la fiche, pas le jeu de test.
 
 ## Ajouter un poste
 

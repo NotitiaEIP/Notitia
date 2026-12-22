@@ -7,3 +7,5 @@ datasets==5.1.0
 bitsandbytes==0.50.2
 huggingface_hub==2.3.0
 safetensors==0.8.0
+# Imported by llama.cpp's converter before it picks a tokenizer, even for Qwen's (run package --gguf).
+sentencepiece==0.2.1

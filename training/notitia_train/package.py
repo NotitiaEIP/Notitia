@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import board, store, tasks
+from . import board, gguf, store, tasks
 from .config import ROOT, hub_settings, load_config
 from .jobs import report, result
 from .models import resolve, short
@@ -44,6 +44,20 @@ Sur un PC qui a ce module : `run serve --model {spec} --host 0.0.0.0`, puis donn
 `notitia.gateway.url` dans `mobile/local.properties` de l'app. Le build de test écrit alors ses comptes rendus et ses
 réponses avec ce module. Android refuse le HTTP en clair par défaut : il faut un tunnel HTTPS, ou l'autoriser dans le
 manifeste de debug de l'app.
+{phone}"""
+
+PHONE = """
+## Le poser sur un téléphone de test
+
+Le module fusionné dans sa base, au format que le cœur charge avec llama.cpp : `{gguf}`.
+Le téléphone branché en USB, avec le build de debug de l'app installé. La commande du milieu tient entre doubles
+guillemets : sans eux, le téléphone perd les guillemets simples et ne crée pas le dossier.
+
+```
+adb push {gguf} /data/local/tmp/
+adb shell "run-as com.example.notitia sh -c 'mkdir -p files/models && cp /data/local/tmp/{gguf} files/models/'"
+adb shell rm /data/local/tmp/{gguf}
+```
 """
 
 
@@ -68,6 +82,8 @@ def main(argv):
     parser.add_argument("--model", default="run", metavar="MODELE", help="run, run:<nom> ou adapter:<dossier> (défaut : run)")
     parser.add_argument("--merged", action="store_true",
                         help="ajoute le modèle fusionné, point de départ des formats GGUF (plusieurs Go)")
+    parser.add_argument("--gguf", action="store_true",
+                        help=f"ajoute le fichier GGUF {gguf.TYPE} que le cœur charge (environ 2 Go)")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -109,9 +125,17 @@ def main(argv):
     for file in MODULE_FILES:
         shutil.copy2(adapter / file, folder / "module" / file)
         files.append({"name": f"module/{file}", "bytes": (adapter / file).stat().st_size, "sha256": sha256(adapter / file)})
-    if args.merged:
-        loaded.model.merge_and_unload().save_pretrained(str(folder / "merged"))
-        loaded.tokenizer.save_pretrained(str(folder / "merged"))
+    merged = folder / "merged"
+    if args.merged or args.gguf:
+        # Merging loads the base once more: the model that wrote the checks makes room first.
+        del loaded
+        gguf.merge(model["base"], str(adapter), merged, hub_settings()[1])
+    converted = None
+    if args.gguf:
+        converted = folder / f"{name}-{gguf.TYPE}.gguf"
+        gguf.convert(merged, converted)
+        if not args.merged:
+            shutil.rmtree(merged)
     fiche = {
         "format": FORMAT, "name": name, "created": time.strftime("%Y-%m-%d %H:%M"),
         "base": {"id": model["base"], "revision": base_revision(model["base"])},
@@ -120,6 +144,9 @@ def main(argv):
         "training": {key: trained.get(key) for key in ("data", "steps", "commit", "finished")},
         "posts": posts,
     }
+    if converted:
+        fiche["gguf"] = {"name": converted.name, "bytes": converted.stat().st_size, "sha256": sha256(converted),
+                         "type": gguf.TYPE, "llama_cpp": gguf.LLAMA_CPP}
     (folder / "fiche.json").write_text(json.dumps(fiche, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = []
     for post in posts:
@@ -128,13 +155,13 @@ def main(argv):
         lines.append(f"- **{post['title']}** (`{post['role']}`) : {state}{', champion' if post['champion'] else ''}.")
     (folder / "LISEZMOI.md").write_text(README.format(
         name=name, base=model["base"], created=fiche["created"], posts="\n".join(lines), first=posts[0]["title"],
-        spec=model["spec"]), encoding="utf-8")
-    archive = shutil.make_archive(str(folder), "zip", folder) if not args.merged else None
+        spec=model["spec"], phone=PHONE.format(gguf=converted.name) if converted else ""), encoding="utf-8")
+    # Gigabytes once merged: the module and its notes travel alone, the rest is copied as it is.
+    archive = shutil.make_archive(str(folder), "zip", folder) if not (args.merged or args.gguf) else None
 
     print(f"\nDossier prêt : {folder.relative_to(ROOT)}" + (f" (et {Path(archive).name}, à envoyer)" if archive else ""))
     print(f"Base : {short(model['base'])}. Postes : {', '.join(post['title'] for post in posts)}.")
-    if args.merged:
-        print("Pour le format GGUF 4 bits, avec llama.cpp :")
-        print(f"  python convert_hf_to_gguf.py {folder / 'merged'} --outfile notitia.gguf --outtype q8_0")
-        print("  llama-quantize notitia.gguf notitia-q4.gguf Q4_K_M")
+    if converted:
+        print(f"GGUF pour le cœur : {converted.name} ({converted.stat().st_size / 1e9:.1f} Go). LISEZMOI.md dit comment "
+              "le poser sur un téléphone de test.")
     result({"folder": folder.relative_to(ROOT).as_posix(), "posts": [{k: p[k] for k in ("role", "title", "champion", "marks")} for p in posts]})
