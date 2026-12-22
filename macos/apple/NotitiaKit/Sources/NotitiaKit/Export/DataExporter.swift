@@ -43,6 +43,29 @@ public struct ExportSnapshot: Codable, Sendable {
         public var integrityHash: String?
         /// Noms donnés aux locuteurs (« Locuteur 1 » → « Lucas »), hors empreinte.
         public var speakerNames: [String: String]?
+        /// Compte rendu écrit par le cœur, avec les corrections de l'utilisateur.
+        public var minutes: Minutes?
+        /// L'audio est dans le cœur, pas dans le coffre de l'app.
+        public var isInCore: Bool?
+    }
+
+    public struct Minutes: Codable, Sendable, Equatable {
+        public struct Action: Codable, Sendable, Equatable {
+            public var text: String
+            public var owner: String?
+            public var due: String?
+            public var done: Bool
+        }
+
+        public var summary: String
+        public var decisions: [String]
+        public var actions: [Action]
+
+        public init(_ written: CoreMeeting.Written) {
+            summary = written.summary
+            decisions = written.decisions
+            actions = written.actions.map { Action(text: $0.text, owner: $0.owner, due: $0.due, done: $0.done) }
+        }
     }
 
     public var format = "notitia-export"
@@ -52,8 +75,9 @@ public struct ExportSnapshot: Codable, Sendable {
     public var notes: [NoteEntry]
     public var recordings: [RecordingEntry]
 
+    /// `meetings` : les réunions du cœur, lues en entier, par identifiant.
     @MainActor
-    public static func make(context: ModelContext, now: Date = .now) throws -> ExportSnapshot {
+    public static func make(context: ModelContext, meetings: [String: CoreMeeting] = [:], now: Date = .now) throws -> ExportSnapshot {
         let folders = try context.fetch(FetchDescriptor<Folder>())
         let notes = try context.fetch(FetchDescriptor<Note>())
         let recordings = try context.fetch(FetchDescriptor<Recording>())
@@ -69,12 +93,14 @@ public struct ExportSnapshot: Codable, Sendable {
                           updatedAt: $0.updatedAt, trashedAt: $0.trashedAt, document: $0.document)
             },
             recordings: recordings.map {
-                RecordingEntry(id: $0.uid, noteID: $0.note?.uid, createdAt: $0.createdAt, duration: $0.duration,
+                let meeting = $0.meetingID.flatMap { meetings[$0] }
+                return RecordingEntry(id: $0.uid, noteID: $0.note?.uid, createdAt: $0.createdAt, duration: $0.duration,
                                locale: $0.localeIdentifier, engine: $0.engineName,
                                consentConfirmedAt: $0.consentConfirmedAt, hasAudio: $0.hasAudio,
-                               audioDeletedAt: $0.audioDeletedAt, segments: $0.segments,
+                               audioDeletedAt: $0.audioDeletedAt, segments: $0.transcript(from: meeting),
                                annotations: $0.annotations, integrityHash: $0.integrityHash,
-                               speakerNames: $0.speakerNames.isEmpty ? nil : $0.speakerNames)
+                               speakerNames: $0.speakerNames.isEmpty ? nil : $0.speakerNames,
+                               minutes: meeting?.shownMinutes.map(Minutes.init), isInCore: $0.isInCore ? true : nil)
             }
         )
     }
@@ -144,16 +170,19 @@ public struct DataExporter: Sendable {
                 counter += 1
             }
             usedNames.insert(candidate.path)
-            let markdown = MarkdownRenderer.render(title: title, document: note.document, segmentsByRecording: segments, annotationsByRecording: annotations)
+            var markdown = MarkdownRenderer.render(title: title, document: note.document, segmentsByRecording: segments, annotationsByRecording: annotations)
+            for minutes in snapshot.recordings.filter({ $0.noteID == note.id }).compactMap(\.minutes) {
+                markdown += "\n\n" + MarkdownRenderer.render(minutes)
+            }
             try markdown.write(to: candidate, atomically: true, encoding: .utf8)
         }
 
         // 3. Audio déchiffré
-        let audioDirectory = root.appending(path: "Audio", directoryHint: .isDirectory)
-        for recording in snapshot.recordings where recording.hasAudio {
-            try fm.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+        for recording in snapshot.recordings where recording.hasAudio && recording.isInCore != true {
             if let data = try? vault.open(recording.id) {
-                try data.write(to: audioDirectory.appending(path: "\(recording.id.uuidString).m4a"))
+                let file = Self.audioFile(recording.id, in: root)
+                try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file)
             }
         }
 
@@ -170,13 +199,18 @@ public struct DataExporter: Sendable {
         return root
     }
 
+    /// Où l'audio d'un enregistrement va dans un export.
+    public static func audioFile(_ id: UUID, in export: URL) -> URL {
+        export.appending(path: "Audio", directoryHint: .isDirectory).appending(path: "\(id.uuidString).m4a")
+    }
+
     static func readme(_ snapshot: ExportSnapshot) -> String {
         """
         Export Notitia — \(snapshot.exportedAt.formatted(date: .long, time: .shortened))
 
         Cet export contient l'intégralité des données enregistrées par Notitia sur cet appareil :
         • notitia-export.json : toutes les données dans un format structuré et réutilisable ;
-        • Notes/ : chaque note au format Markdown, rangée selon vos dossiers ;
+        • Notes/ : chaque note au format Markdown, avec le compte rendu de ses réunions, rangée selon vos dossiers ;
         • Audio/ : les enregistrements, déchiffrés (format AAC .m4a) ;
         • Attachments/ : les images insérées dans les notes.
 

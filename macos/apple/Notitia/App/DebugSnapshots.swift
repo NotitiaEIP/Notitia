@@ -60,7 +60,7 @@ enum DebugSnapshots {
                 editor.scrollTarget = transcript.id
                 try? await Task.sleep(for: .seconds(1.5))
                 capture("2-transcript-light")
-                if let cited = recording.segments.dropFirst(3).first {
+                if let cited = workspace.services.transcript(of: recording).dropFirst(3).first {
                     editor.insertQuote(recordingID: recording.uid, segmentID: cited.id, after: transcript.id)
                     editor.pane = .note
                     try? await Task.sleep(for: .seconds(1.5))

@@ -5,7 +5,8 @@ import Observation
 
 /// Lecture d'un enregistrement chiffré, synchronisée avec la transcription.
 ///
-/// L'audio est déchiffré dans un fichier temporaire supprimé dès l'arrêt de la lecture.
+/// L'audio d'une réunion du cœur se lit par morceaux, en mémoire (`CoreAudioPlayer`). Celui d'une réunion d'avant le cœur
+/// est déchiffré dans un fichier temporaire supprimé dès l'arrêt de la lecture.
 @Observable
 final class AudioPlaybackController: NSObject, AVAudioPlayerDelegate {
     private(set) var recordingID: UUID?
@@ -14,17 +15,27 @@ final class AudioPlaybackController: NSObject, AVAudioPlayerDelegate {
     var errorMessage: String?
 
     @ObservationIgnored private let vault: AudioVault
+    @ObservationIgnored private let core: CoreSession
     @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var corePlayer: CoreAudioPlayer?
     @ObservationIgnored private var temporaryFile: URL?
     @ObservationIgnored private var timer: Timer?
 
-    init(vault: AudioVault) {
+    init(vault: AudioVault, core: CoreSession) {
         self.vault = vault
+        self.core = core
     }
 
-    func play(_ id: UUID, from time: TimeInterval? = nil) {
+    func play(_ recording: Recording, from time: TimeInterval? = nil) {
+        let id = recording.uid
         if recordingID != id { stop() }
         do {
+            if recording.isInCore, let meeting = recording.meetingID {
+                try play(meeting: meeting, of: recording, from: time)
+                isPlaying = true
+                startTimer()
+                return
+            }
             if player == nil {
                 let file = try vault.decryptToTemporaryFile(id)
                 temporaryFile = file
@@ -44,17 +55,36 @@ final class AudioPlaybackController: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func play(meeting: String, of recording: Recording, from time: TimeInterval?) throws {
+        if let corePlayer {
+            if let time { try corePlayer.play(from: time) } else { try corePlayer.resume() }
+            return
+        }
+        let player = CoreAudioPlayer(core: core, meeting: meeting, duration: recording.duration)
+        player.onEnd = { [weak self] in self?.stop() }
+        player.onError = { [weak self] _ in
+            self?.stop()
+            self?.errorMessage = String(localized: "L'audio de cette réunion n'a pas pu être lu.")
+        }
+        corePlayer = player
+        recordingID = recording.uid
+        try player.play(from: time ?? 0)
+    }
+
     func pause() {
+        corePlayer?.pause()
         player?.pause()
         isPlaying = false
         timer?.invalidate()
     }
 
-    func toggle(_ id: UUID) {
-        if recordingID == id, isPlaying { pause() } else { play(id) }
+    func toggle(_ recording: Recording) {
+        if recordingID == recording.uid, isPlaying { pause() } else { play(recording) }
     }
 
     func stop() {
+        corePlayer?.stop()
+        corePlayer = nil
         player?.stop()
         player = nil
         timer?.invalidate()
@@ -72,7 +102,7 @@ final class AudioPlaybackController: NSObject, AVAudioPlayerDelegate {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.currentTime = self?.player?.currentTime ?? 0
+                self?.currentTime = self?.corePlayer?.currentTime ?? self?.player?.currentTime ?? 0
             }
         }
     }

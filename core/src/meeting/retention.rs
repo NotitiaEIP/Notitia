@@ -74,6 +74,14 @@ pub(crate) fn erase(meeting: &Meeting, device: &str, now: UtcDateTime, keep: Kee
     if meeting.recorded_by(device) { due.map(Erase::Due) } else { (due == Some(Due::Aged)).then_some(Erase::Copy) }
 }
 
+// The user asks for it now: marked as a meeting past its days, whatever was heard of it.
+pub(crate) fn erase_now(meeting: &Meeting, device: &str) -> Erase {
+    if meeting.audio_erased_at.is_some() {
+        return Erase::Marked;
+    }
+    if meeting.recorded_by(device) { Erase::Due(Due::Aged) } else { Erase::Copy }
+}
+
 impl Meeting {
     // No edge left to hear from, yet not a line although it lasts, its audio still there: an app before the core's, or
     // one without an engine, left it so. Heard from its start before its minutes are written (src/pipeline/write.rs),

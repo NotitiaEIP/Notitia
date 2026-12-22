@@ -59,6 +59,8 @@ struct AskHistoryView: View {
     /// Début du premier passage cité, comme l'aperçu d'un message.
     private func preview(of conversation: AskConversation) -> String {
         guard let last = conversation.exchanges.last else { return String(localized: "Aucune question pour l'instant") }
+        if last.isSearching { return String(localized: "Recherche en cours…") }
+        if let answer = last.answer { return answer }
         guard let first = last.sources.first else { return String(localized: "Rien trouvé dans vos réunions") }
         return "\(first.noteTitle) : \(first.passage)"
     }
@@ -177,11 +179,21 @@ struct AskConversationView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .textSelection(.enabled)
 
-            if exchange.sources.isEmpty {
+            if let answer = exchange.answer {
+                Text(answer)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if exchange.isSearching {
+                HStack(spacing: Spacing.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Recherche dans vos réunions et vos notes…").foregroundStyle(.secondary)
+                }
+            } else if exchange.sources.isEmpty {
                 Text("Je n'ai rien trouvé dans vos réunions et vos notes. Essayez avec d'autres mots, par exemple un nom ou un sujet.")
                     .foregroundStyle(.secondary)
             } else {
-                Text(exchange.sources.count == 1 ? "Une note en parle :" : "\(exchange.sources.count) notes en parlent :")
+                Text(exchange.sources.count == 1 ? "Un passage en parle :" : "\(exchange.sources.count) passages en parlent :")
                 VStack(alignment: .leading, spacing: Spacing.s) {
                     ForEach(Array(exchange.sources.enumerated()), id: \.element.id) { index, source in
                         sourceCard(source, number: index + 1)
@@ -261,11 +273,11 @@ struct AskConversationView: View {
     }
 
     private func send(_ question: String) {
-        workspace.ask.ask(question, in: workspace.context)
+        workspace.ask.ask(question, in: workspace)
     }
 
     private func copy(_ exchange: AskExchange) {
-        let text = ([exchange.question] + exchange.sources.map { "\($0.noteTitle) : « \($0.passage) »" }).joined(separator: "\n")
+        let text = ([exchange.question] + [exchange.answer].compactMap { $0 } + exchange.sources.map { "\($0.noteTitle) : « \($0.passage) »" }).joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

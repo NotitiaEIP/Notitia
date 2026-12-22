@@ -7,6 +7,7 @@ struct NoteEditorView: View {
     @Bindable var model: NoteEditorModel
     @Environment(Workspace.self) private var workspace
     @Environment(RecordingController.self) private var recorder
+    @Environment(AppServices.self) private var services
     @FocusState private var isTitleFocused: Bool
 
     private var isRecordingHere: Bool { recorder.isActive && recorder.noteID == model.note.uid }
@@ -22,6 +23,7 @@ struct NoteEditorView: View {
                     } else if isRecordingHere {
                         liveLayout
                     } else {
+                        minutes
                         blockList
                         // Zone cliquable sous le dernier bloc.
                         Color.clear
@@ -133,14 +135,25 @@ struct NoteEditorView: View {
 
     /// « Audio gardé encore 12 jours », d'après la durée choisie dans les réglages.
     private var audioRetentionText: String? {
-        guard let days = Preferences.retentionPolicy.audioRetentionDays,
-              let latest = model.note.recordings.filter(\.hasAudio).map(\.createdAt).max() else { return nil }
-        let elapsed = Calendar.current.dateComponents([.day], from: latest, to: .now).day ?? 0
+        guard let latest = model.note.recordings.filter(\.hasAudio).max(by: { $0.createdAt < $1.createdAt }),
+              let days = latest.isInCore ? services.core.keepAudio?.days : Preferences.retentionPolicy.audioRetentionDays,
+              days > 0 else { return nil }
+        let elapsed = Calendar.current.dateComponents([.day], from: latest.createdAt, to: .now).day ?? 0
         let remaining = max(days - elapsed, 0)
         return remaining == 1 ? String(localized: "Audio gardé encore 1 jour") : String(localized: "Audio gardé encore \(remaining) jours")
     }
 
     // MARK: Note
+
+    /// Le compte rendu de chaque réunion de la note, écrit par le cœur.
+    private var minutes: some View {
+        ForEach(model.note.recordings.filter { $0.meetingID != nil && $0.uid != recorder.recordingID }.sorted { $0.createdAt < $1.createdAt }) { recording in
+            MinutesCard(recording: recording, isReadOnly: model.isReadOnly)
+                .id(recording.uid)
+                .padding(.leading, Metrics.gutterWidth)
+                .padding(.bottom, Spacing.l)
+        }
+    }
 
     private var blockList: some View {
         let selected = Set(model.selectedBlockIDs)
@@ -261,13 +274,13 @@ struct EditorToolbar: ToolbarContent {
 
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                let markdown = MarkdownRenderer.render(title: model.note.displayTitle, document: NoteDocument(blocks: model.noteBlocks))
+                let markdown = model.minutesAndNoteMarkdown
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(markdown, forType: .string)
             } label: {
                 Label("Copier le compte rendu", systemImage: "doc.on.doc")
             }
-            .help("Copier la note en Markdown, pour la coller dans un mail")
+            .help("Copier le compte rendu et la note en Markdown, pour les coller dans un mail")
 
             Menu {
                 if !model.isReadOnly {

@@ -13,9 +13,27 @@ public struct ActionItem: Identifiable, Hashable, Sendable {
     public var owner: String?
     /// Échéance, une date écrite dans la ligne (« avant le 10/12 »).
     public var due: Date?
+    /// L'action du compte rendu que le cœur tient ; `nil` pour une case à cocher de la note.
+    public var core: CoreReference?
+
+    public struct CoreReference: Hashable, Sendable {
+        public var meeting: String
+        public var action: String
+        /// L'enregistrement qui montre cette réunion.
+        public var recordingID: UUID
+
+        public init(meeting: String, action: String, recordingID: UUID) {
+            self.meeting = meeting
+            self.action = action
+            self.recordingID = recordingID
+        }
+    }
+
+    /// Où faire défiler la note : le bloc de l'action, ou le compte rendu de la réunion.
+    public var anchorID: UUID { core?.recordingID ?? id }
 
     public init(id: UUID, noteID: UUID, noteTitle: String, noteDate: Date, text: String, isDone: Bool,
-                owner: String? = nil, due: Date? = nil) {
+                owner: String? = nil, due: Date? = nil, core: CoreReference? = nil) {
         self.id = id
         self.noteID = noteID
         self.noteTitle = noteTitle
@@ -24,6 +42,7 @@ public struct ActionItem: Identifiable, Hashable, Sendable {
         self.isDone = isDone
         self.owner = owner
         self.due = due
+        self.core = core
     }
 
     /// Sans responsable ou sans échéance : à compléter.
@@ -116,6 +135,17 @@ public enum ActionParser {
 
 /// Rassemble les actions des notes pour l'écran Actions. Logique pure, testée.
 public enum ActionIndex {
+    /// Les actions du compte rendu d'une réunion, avec le responsable et l'échéance que le cœur a reconnus.
+    public static func items(of meeting: CoreMeeting, recordingID: UUID, noteID: UUID, noteTitle: String,
+                             calendar: Calendar = .current) -> [ActionItem] {
+        (meeting.shownMinutes?.actions ?? []).map { action in
+            ActionItem(id: CoreID.uuid(of: "\(meeting.id)/action/\(action.id)"), noteID: noteID, noteTitle: noteTitle,
+                       noteDate: meeting.startedAt, text: action.text, isDone: action.done, owner: action.owner,
+                       due: action.due.flatMap { CoreDay.date($0, calendar: calendar) },
+                       core: .init(meeting: meeting.id, action: action.id, recordingID: recordingID))
+        }
+    }
+
     public static func items(in blocks: [Block], noteID: UUID, noteTitle: String, noteDate: Date) -> [ActionItem] {
         blocks.compactMap { block in
             guard block.kind == .todo else { return nil }

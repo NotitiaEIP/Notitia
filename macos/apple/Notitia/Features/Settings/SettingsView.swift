@@ -69,6 +69,7 @@ private struct TranscriptionSettings: View {
     @AppStorage(Preferences.Keys.annotateSounds) private var annotateSounds = true
     @AppStorage(Preferences.Keys.analyzeTone) private var analyzeTone = false
     @AppStorage(Preferences.Keys.separateSpeakers) private var separateSpeakers = true
+    @Environment(AppServices.self) private var services
     @State private var modelStatus: AppleSpeechTranscriptionEngine.ModelStatus?
     @State private var installProgress: Double?
     @State private var installError: String?
@@ -115,6 +116,8 @@ private struct TranscriptionSettings: View {
         }
         .formStyle(.grouped)
         .task(id: localeID) { await refreshStatus() }
+        .onChange(of: engineID) { services.lendEngines() }
+        .onChange(of: localeID) { services.lendEngines() }
     }
 
     @ViewBuilder
@@ -176,6 +179,8 @@ private struct TranscriptionSettings: View {
             reporter.finish()
             installProgress = nil
             await refreshStatus()
+            // Les réunions qui attendaient ce modèle se transcrivent tout de suite.
+            services.lendEngines()
         }
     }
 }
@@ -183,6 +188,7 @@ private struct TranscriptionSettings: View {
 private struct IntelligenceSettings: View {
     @AppStorage(Preferences.Keys.aiService) private var serviceID = EngineCatalog.defaultAIServiceID
     @AppStorage(Preferences.Keys.transcriptionLocale) private var localeID = "fr_FR"
+    @Environment(AppServices.self) private var services
 
     private var unavailability: String? {
         FoundationModelsAIService.unavailabilityReason(for: Locale(identifier: localeID))
@@ -207,10 +213,11 @@ private struct IntelligenceSettings: View {
                     }
                 }
             } footer: {
-                Text("Apple Intelligence reformule résumés et cartes mentales sur ce Mac, sans Internet. Chaque point doit citer une phrase de la source : les points dont la phrase est introuvable sont écartés, et un horodatage permet de réécouter la phrase. Le moteur local, lui, sélectionne les phrases telles quelles.")
+                Text("Apple Intelligence reformule résumés et cartes mentales sur ce Mac, sans Internet. Chaque point doit citer une phrase de la source : les points dont la phrase est introuvable sont écartés, et un horodatage permet de réécouter la phrase. Le moteur local, lui, sélectionne les phrases telles quelles. Le compte rendu automatique des réunions et les réponses de « Demander à Notitia » ont besoin d'Apple Intelligence.")
             }
         }
         .formStyle(.grouped)
+        .onChange(of: serviceID) { services.lendEngines() }
     }
 }
 
@@ -220,10 +227,11 @@ private struct PrivacySettings: View {
     @Environment(AppServices.self) private var services
     @Environment(\.modelContext) private var context
     @AppStorage(Preferences.Keys.askConsentBeforeRecording) private var askConsent = true
-    @AppStorage(Preferences.Keys.audioRetentionDays) private var audioRetentionDays = 0
     @AppStorage(Preferences.Keys.hasCompletedWelcome) private var hasCompletedWelcome = true
     @State private var statistics = NotitiaStore.Statistics()
     @State private var confirmErase = false
+    @State private var pendingKeepAudio: KeepAudio?
+    @State private var isWorking = false
     @State private var message: String?
 
     var body: some View {
@@ -250,16 +258,14 @@ private struct PrivacySettings: View {
 
             Section {
                 Toggle("Rappeler l'obligation d'informer les participants avant chaque enregistrement", isOn: $askConsent)
-                Picker("Conserver l'audio", selection: $audioRetentionDays) {
-                    ForEach(RetentionPolicy.audioRetentionChoices, id: \.self) { days in
-                        Text(RetentionPolicy.label(forAudioRetention: days)).tag(days ?? 0)
-                    }
+                Picker("Conserver l'audio", selection: Binding(get: { services.core.keepAudio ?? .month }, set: { pendingKeepAudio = $0 })) {
+                    ForEach(KeepAudio.allCases) { Text($0.label).tag($0) }
                 }
-                .onChange(of: audioRetentionDays) { services.runMaintenance(); refresh() }
+                .disabled(services.core.keepAudio == nil)
             } header: {
                 Text("Enregistrements")
             } footer: {
-                Text("L'audio est chiffré (AES-256-GCM) avec une clé conservée dans le trousseau de ce Mac. Quand l'audio expire, la transcription est conservée.")
+                Text("L'audio est chiffré (AES-256-GCM) avec une clé conservée dans le trousseau de ce Mac. L'audio est gardé 30 jours au plus. Quand il expire, la transcription et le compte rendu sont conservés.")
             }
 
             Section {
@@ -271,18 +277,32 @@ private struct PrivacySettings: View {
 
             Section {
                 Button("Exporter toutes mes données…", action: export)
+                    .disabled(isWorking)
                 Button("Effacer toutes mes données…", role: .destructive) { confirmErase = true }
+                    .disabled(isWorking || services.recorder.state != .idle)
+                if isWorking { ProgressView().controlSize(.small) }
                 if let message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Vos droits")
             } footer: {
-                Text("L'export contient toutes vos notes (Markdown et JSON), vos transcriptions et votre audio déchiffré. L'effacement supprime définitivement la base, l'audio, les images et la clé de chiffrement.")
+                Text("L'export contient toutes vos notes (Markdown et JSON), vos transcriptions, vos comptes rendus et votre audio déchiffré. L'effacement supprime définitivement la base, l'audio, les images et la clé de chiffrement.")
             }
         }
         .formStyle(.grouped)
         .onAppear(perform: refresh)
+        // Raccourcir la durée efface aussitôt l'audio plus ancien, y compris celui des réunions d'avant ce réglage.
+        .confirmationDialog("Conserver l'audio : \(pendingKeepAudio?.label ?? "") ?",
+                            isPresented: Binding(get: { pendingKeepAudio != nil }, set: { if !$0 { pendingKeepAudio = nil } })) {
+            Button("Appliquer", role: .destructive) {
+                if let pendingKeepAudio { services.setKeepAudio(pendingKeepAudio) }
+                pendingKeepAudio = nil
+                refresh()
+            }
+        } message: {
+            Text("L'audio plus ancien est supprimé tout de suite et définitivement. Les transcriptions et les comptes rendus restent.")
+        }
         .confirmationDialog("Effacer toutes vos données ?", isPresented: $confirmErase) {
             Button("Tout effacer définitivement", role: .destructive, action: eraseEverything)
         } message: {
@@ -291,7 +311,7 @@ private struct PrivacySettings: View {
     }
 
     private var store: NotitiaStore {
-        NotitiaStore(context: context, paths: services.paths, vault: services.vault)
+        NotitiaStore(context: context, paths: services.paths, vault: services.vault, core: services.core)
     }
 
     private func refresh() {
@@ -306,28 +326,50 @@ private struct PrivacySettings: View {
         panel.prompt = String(localized: "Exporter ici")
         panel.message = String(localized: "Choisissez le dossier où créer l'export Notitia.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try context.save()
-            let snapshot = try ExportSnapshot.make(context: context)
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            let folder = try DataExporter(paths: services.paths, vault: services.vault).export(snapshot, into: url)
-            message = String(localized: "Export créé : \(folder.lastPathComponent)")
-            NSWorkspace.shared.activateFileViewerSelecting([folder])
-        } catch {
-            message = String(localized: "Échec de l'export : \(error.localizedDescription)")
+        isWorking = true
+        message = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try context.save()
+                // Les réunions du cœur, lues en entier : la base n'en garde ni le texte ni l'audio.
+                var meetings: [String: CoreMeeting] = [:]
+                for id in services.core.meetings.map(\.id) { meetings[id] = await services.core.read(id) }
+                let snapshot = try ExportSnapshot.make(context: context, meetings: meetings)
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                let folder = try DataExporter(paths: services.paths, vault: services.vault).export(snapshot, into: url)
+                var missing = 0
+                for recording in try context.fetch(FetchDescriptor<Recording>()) where recording.isInCore && recording.hasAudio {
+                    guard let meeting = recording.meetingID else { continue }
+                    let file = DataExporter.audioFile(recording.uid, in: folder)
+                    do { try await CoreAudioExport.write(meeting, of: services.core, to: file) } catch { missing += 1 }
+                }
+                message = missing == 0
+                    ? String(localized: "Export créé : \(folder.lastPathComponent)")
+                    : String(localized: "Export créé : \(folder.lastPathComponent), sans l'audio de \(missing) réunion(s), qui n'a pas pu être lu.")
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            } catch {
+                message = String(localized: "Échec de l'export : \(error.localizedDescription)")
+            }
         }
     }
 
     private func eraseEverything() {
         services.player.stop()
-        do {
-            try store.eraseEverything()
-            hasCompletedWelcome = false
-            message = String(localized: "Toutes les données ont été effacées.")
-        } catch {
-            message = String(localized: "Échec de l'effacement : \(error.localizedDescription)")
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                // Le cœur d'abord : ses réunions reviendraient sinon dans la base vidée.
+                try await services.core.eraseEverything()
+                try store.eraseEverything()
+                hasCompletedWelcome = false
+                message = String(localized: "Toutes les données ont été effacées.")
+            } catch {
+                message = String(localized: "Échec de l'effacement : \(error.localizedDescription)")
+            }
+            refresh()
         }
-        refresh()
     }
 }

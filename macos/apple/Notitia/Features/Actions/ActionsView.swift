@@ -2,10 +2,12 @@ import NotitiaKit
 import SwiftData
 import SwiftUI
 
-/// Écran Actions, en pleine page : toutes les cases à cocher des notes, avec responsable, échéance et réunion.
-/// Le responsable s'écrit « @Nathan » ou « Nathan : » dans la ligne, l'échéance comme une date.
+/// Écran Actions, en pleine page : les actions des comptes rendus et les cases à cocher des notes, avec responsable,
+/// échéance et réunion.
+/// Dans une note, le responsable s'écrit « @Nathan » ou « Nathan : » dans la ligne, l'échéance comme une date.
 struct ActionsView: View {
     @Environment(Workspace.self) private var workspace
+    @State private var edited: ActionItem?
     @Query(filter: #Predicate<Note> { $0.trashedAt == nil }) private var notes: [Note]
     @AppStorage("actionsGrouping") private var grouping = Grouping.due
 
@@ -25,8 +27,14 @@ struct ActionsView: View {
         ActionIndex.sorted(notes.flatMap { note in
             // La note ouverte peut avoir des modifications pas encore écrites dans la base.
             let blocks = workspace.editor?.note.uid == note.uid ? workspace.editor?.blocks ?? [] : note.document.blocks
-            return ActionIndex.items(in: blocks, noteID: note.uid, noteTitle: note.displayTitle,
-                                     noteDate: note.recordings.map(\.createdAt).min() ?? note.createdAt)
+            let written = ActionIndex.items(in: blocks, noteID: note.uid, noteTitle: note.displayTitle,
+                                            noteDate: note.recordings.map(\.createdAt).min() ?? note.createdAt)
+            // Celles que le cœur a trouvées dans les réunions de la note.
+            return note.recordings.flatMap { recording in
+                recording.meetingID.flatMap(workspace.services.core.meeting).map {
+                    ActionIndex.items(of: $0, recordingID: recording.uid, noteID: note.uid, noteTitle: note.displayTitle)
+                } ?? []
+            } + written
         })
     }
 
@@ -63,7 +71,7 @@ struct ActionsView: View {
                     ContentUnavailableView {
                         Label("Aucune action", systemImage: "checkmark.circle")
                     } description: {
-                        Text("Les actions d'une réunion apparaissent ici quand vous la résumez, ou quand vous ajoutez une case à cocher dans une note. Écrivez « @Nathan » et une date dans la ligne pour le responsable et l'échéance.")
+                        Text("Les actions d'une réunion apparaissent ici une fois son compte rendu écrit, ou quand vous ajoutez une case à cocher dans une note. Écrivez « @Nathan » et une date dans la ligne pour le responsable et l'échéance.")
                     }
                     .padding(.top, Spacing.xxl)
                 } else {
@@ -207,7 +215,7 @@ struct ActionsView: View {
             .frame(width: Column.due, alignment: .leading)
 
             Button {
-                workspace.open(noteID: item.noteID, scrollTo: item.id)
+                workspace.open(noteID: item.noteID, scrollTo: item.anchorID)
             } label: {
                 Text(item.noteTitle)
                     .lineLimit(1)
@@ -221,9 +229,15 @@ struct ActionsView: View {
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
+        .popover(isPresented: Binding(get: { edited?.id == item.id }, set: { if !$0 { edited = nil } })) {
+            CoreActionEditor(action: item)
+        }
         .contextMenu {
+            if item.core != nil {
+                Button("Responsable et échéance…") { edited = item }
+            }
             Button(item.isDone ? "Rouvrir" : "Marquer comme faite") { workspace.toggle(item) }
-            Button("Ouvrir la note") { workspace.open(noteID: item.noteID, scrollTo: item.id) }
+            Button("Ouvrir la note") { workspace.open(noteID: item.noteID, scrollTo: item.anchorID) }
         }
     }
 
@@ -253,12 +267,12 @@ struct ActionsView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button(item.owner == nil ? "Qui ?" : "Pour quand ?") {
-                        workspace.open(noteID: item.noteID, scrollTo: item.id)
+                        if item.core != nil { edited = item } else { workspace.open(noteID: item.noteID, scrollTo: item.anchorID) }
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .tint(.notitia)
-                    .help(item.owner == nil ? "Ouvrir la ligne pour y écrire « @Nom »" : "Ouvrir la ligne pour y écrire une date")
+                    .help(item.core != nil ? "Compléter le responsable et l'échéance" : item.owner == nil ? "Ouvrir la ligne pour y écrire « @Nom »" : "Ouvrir la ligne pour y écrire une date")
                 }
                 .padding(.vertical, Spacing.xs)
             }

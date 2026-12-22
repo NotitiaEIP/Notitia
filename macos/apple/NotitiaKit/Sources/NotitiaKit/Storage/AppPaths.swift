@@ -19,6 +19,8 @@ public struct AppPaths: Sendable {
 
     public var storeURL: URL { root.appending(path: "Notitia.store") }
     public var recordingsDirectory: URL { root.appending(path: "Recordings", directoryHint: .isDirectory) }
+    /// Le dossier du cœur Rust : réunions et audio scellés. Lui seul y écrit.
+    public var meetingsDirectory: URL { root.appending(path: "Meetings", directoryHint: .isDirectory) }
     public var attachmentsDirectory: URL { root.appending(path: "Attachments", directoryHint: .isDirectory) }
 
     public func prepare() throws {

@@ -7,9 +7,12 @@
 │  SwiftUI : barre latérale · liste · éditeur · inspecteur · réglages       │
 │  AppKit  : BlockTextView (NSTextView) pour le texte des blocs             │
 │  Contrôleurs : Workspace (fenêtre) · NoteEditorModel · RecordingController│
+│  Core     : RustCore, le seul fichier qui voit le pont UniFFI              │
 └──────────────────────────────┬───────────────────────────────────────────┘
                                │
 ┌──────────────────────────── NotitiaKit (package Swift) ──────────────────┐
+│ Core     : MeetingCore (protocole), CoreSession, CoreWire (JSON),         │
+│            MacEngines (moteurs prêtés), MeetingLinker, MeetingsKey        │
 │ Models   : RichText, Block, NoteDocument, MindMap, TranscriptSegment,     │
 │            TranscriptAnnotation,                                          │
 │            Folder / Note / Tag / Recording (SwiftData)                    │
@@ -24,11 +27,34 @@
 │ Storage  : AppPaths, NotitiaStore (suppression réelle, maintenance), SampleData │
 │ Export   : MarkdownRenderer, DataExporter (portabilité RGPD)              │
 │ Search   : NoteSearch                                                     │
+└──────────────────────────────┬───────────────────────────────────────────┘
+                               │ JSON (docs/adr/0004), son et clé
+┌──────────────────────────── cœur Rust (core/) ───────────────────────────┐
+│ réunions scellées · enregistrement · transcription · compte rendu ·       │
+│ actions · recherche et réponses · conservation de l'audio                 │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Règle** : tout ce qui n'est pas de l'affichage va dans `NotitiaKit`, sous forme de fonctions pures
 quand c'est possible, et avec des tests. L'app iOS réutilisera ce package tel quel.
+
+## Le cœur Rust
+
+Une réunion vit dans le cœur, comme sur les autres apps : son texte, son audio, son compte rendu et ses actions.
+
+- **Compiler.** La cible Xcode `NotitiaCore` lance `apple/build-core.sh`, qui compile `core/ffi` en bibliothèque statique et
+  génère le Swift du pont dans `apple/build/core/` (rien n'est commité). La cible est à part de l'app : le code généré ne
+  supporte pas l'isolation `MainActor` par défaut.
+- **Appeler.** `RustCore` tient le protocole `MeetingCore`. `CoreSession` l'appelle dans l'ordre, hors du fil principal, et
+  publie son état ; les vues le lisent. Aucune règle métier dans ces deux fichiers.
+- **Moteurs.** Le cœur ne sait ni transcrire ni écrire seul : `MacEngines` lui prête SpeechAnalyzer, Apple Intelligence et les
+  plongements de phrases du système (docs/adr/0010). Un moteur absent fait attendre la réunion, sans rien perdre.
+- **Base de l'app.** Une réunion du cœur a un `Recording` (`meetingID`) rangé dans une note : `MeetingLinker` le crée, le met à
+  jour et le retire. La base garde les notes, les dossiers, les annotations et les noms des voix, jamais le texte ni l'audio
+  d'une réunion du cœur. La corbeille de l'app fait foi.
+- **Réunions d'avant le cœur.** À l'ouverture, leur texte est écrit pour le cœur au format `.notitia`, qui le scelle : elles
+  entrent dans la recherche et les réponses. Leur transcription et leur audio d'origine restent où ils étaient. Une réunion à
+  la corbeille n'est pas reprise.
 
 ## Où est quoi (par fonctionnalité)
 
@@ -39,15 +65,18 @@ Tests = `NotitiaKit/Tests/NotitiaKitTests/`.
 |---|---|---|---|
 | Démarrage, fenêtre, menus | `App/NotitiaApp`, `RootView`, `Workspace` (sélection, glisser-déposer, alertes), `AppCommands`, `AppServices` (services partagés), `Preferences` | — | — |
 | Organisation (dossiers, tags, corbeille) | `Features/Sidebar/SidebarView`, `Features/NoteList/NoteListView`, `Features/Inspector/InspectorView` | `Models/PersistentModels` (`Folder`, `Note`, `Tag`, `Recording`), `Storage/NotitiaStore` | `PrivacyTests` (« Base de données et RGPD ») |
-| Recherche, ouverture rapide (⌘K) | `Features/Welcome/QuickOpenView` | `Search/NoteSearch` | `AITests` (« Recherche ») |
+| Recherche, ouverture rapide (⌘K) | `Features/Welcome/QuickOpenView`, `NoteListView` (ajoute les réunions que trouve le cœur) | `Search/NoteSearch`, `CoreSession.search` | `AITests` (« Recherche ») |
 | Éditeur par blocs | `Features/Editor/NoteEditorView`, `NoteEditorModel` (annulation, sélection), `BlockRowView` (rendu d'un bloc, menu `/`, images), `BlockTextView` (NSTextView, collage), `RichTextView`, `RichTextConverter`, `BlockSelectionResponder` (+ `BlockPasteboard`), `App/AppCommands` (`EditorUndo`) | `Models/Block` (`BlockKind`, `NoteDocument`), `Models/RichText`, `Models/NoteColor`, `Editor/BlockOperations`, `Editor/BlockSelection`, `Editor/PasteOperations`, `Editor/EditHistory`, `Editor/MarkdownShortcut` | `BlockOperationsTests`, `BlockSelectionTests`, `PasteOperationsTests`, `EditHistoryTests`, `RichTextTests` |
-| Enregistrement et transcription | `Features/Recording/RecordingController` (un flux micro → toutes les analyses), `RecordingViews` (consentement, barre, bloc transcription), `AudioPlaybackController` | `Audio/AudioRecorder`, `Models/TranscriptSegment`, `AI/AIProtocols` (`TranscriptionEngine`, `EngineCatalog`), `AI/AppleSpeechTranscriptionEngine` (SpeechAnalyzer), `AI/DemoTranscriptionEngine` | `TranscriptAnnotationTests` (« Transcription Apple et ton »), `AITests`, `AppleEnginesIntegrationTests` |
+| Enregistrement et transcription | `Features/Recording/RecordingController` (le micro → le cœur, et les analyses du Mac), `RecordingViews` (consentement, barre, bloc transcription), `AudioPlaybackController`, `CoreAudioPlayer` | `Audio/AudioRecorder`, `Core/CoreSession`, `Core/MacEngines`, `Models/TranscriptSegment`, `AI/AIProtocols` (`TranscriptionEngine`, `EngineCatalog`), `AI/AppleSpeechTranscriptionEngine` (SpeechAnalyzer), `AI/DemoTranscriptionEngine` | `TranscriptAnnotationTests` (« Transcription Apple et ton »), `AITests`, `AppleEnginesIntegrationTests` |
 | Transcription enrichie (sons, volume, ton, citations, empreinte) | `RecordingViews` (`TranscriptBlockView` : puces, bandeau de ton, « Citer avec le contexte »), `Features/Inspector/InspectorView` (état de l'empreinte), `Features/Settings/SettingsView` (`TranscriptionSettings`) | `Models/TranscriptAnnotation`, `AI/AnnotationDetectors` (`SoundEventDetector`, `LevelAnnotationDetector`), `AI/SoundEventAggregator` (+ `LevelAnalyzer`), `AI/ToneAnalyzer` (+ `TonePassages`), `Editor/TranscriptTimeline` (+ `TranscriptLink`), `Privacy/TranscriptIntegrity` | `TranscriptAnnotationTests`, `AppleEnginesIntegrationTests` |
 | Séparation des locuteurs | `RecordingController` (flux de mesures, attribution à l'arrêt), `RecordingViews` (participants dans le consentement, renommer un locuteur), `SettingsView` (« Distinguer les voix »), `App/DemoAudioImport` | `AI/SpeakerDiarization` (`VoiceFeatureExtractor`, `SpeakerDiarization`, `AgglomerativeClustering`), `AI/AppleSpeechTranscriptionEngine` (`TimedText.sentences` : découpage en phrases), `Recording.speakerNames` | `SpeakerDiarizationTests`, `SpeakerDiarizationIntegrationTests` |
 | IA locale (résumé, mots-clés, carte mentale) | `Features/Editor/GenerationBar` (avancement, annulation), `Features/MindMap/MindMapViews`, `Features/Settings/SettingsView` (`IntelligenceSettings`), `Features/Editor/NoteEditorModel` (`aiSource`, `run`) | `AI/AIProtocols` (`NoteAIService`, `AISource`), `AI/FoundationModelsAIService` (par défaut), `AI/SourceGrounding` (`TextChunker`, `SourceVerifier`, `SourceLocator`), `AI/SummaryAssembler`, `AI/LocalExtractiveAIService` (repli), `AI/TextAnalysis`, `Models/MindMap`, `Editor/MindMapLayout` | `FoundationModelsAITests`, `AITests`, `AppleEnginesIntegrationTests` |
 | Confidentialité, RGPD | `Features/Settings/SettingsView` (`PrivacySettings`), `Config/Notitia.entitlements`, `Resources/PrivacyInfo.xcprivacy` | `Privacy/AudioVault`, `Privacy/KeyStore`, `Privacy/RetentionPolicy`, `Export/DataExporter`, `Export/MarkdownRenderer`, `Storage/AppPaths` | `PrivacyTests` |
-| Actions (cases à cocher de toutes les notes) | `Features/Actions/ActionsView`, `Workspace` (`toggle`, `open(noteID:scrollTo:)`) | `Editor/ActionIndex` | `ActionIndexTests` |
-| Demander à Notitia | `Features/Ask/AskModel` (conversations de la session), `Features/Ask/AskViews` | `Search/QuestionSearch` | `ActionIndexTests` (« Demander à Notitia ») |
+| Compte rendu automatique | `Features/Minutes/MinutesCard` | `Core/CoreWire` (`CoreMeeting.shownMinutes`), `Export/MarkdownRenderer` | `CoreTests`, `CoreNotesTests` |
+| Pont avec le cœur Rust | `Core/RustCore`, `App/AppServices` | `Core/` | `CoreTests` |
+| Réunions du cœur dans les notes, reprise des anciennes | `App/AppServices` | `Core/MeetingLinker`, `Core/LegacyMeeting` | `CoreNotesTests`, `CoreTests` |
+| Actions (comptes rendus et cases à cocher des notes) | `Features/Actions/ActionsView`, `Workspace` (`toggle`, `open(noteID:scrollTo:)`) | `Editor/ActionIndex` | `ActionIndexTests` |
+| Demander à Notitia | `Features/Ask/AskModel` (conversations de la session), `Features/Ask/AskViews` | `CoreSession.search`, `Search/QuestionSearch` | `ActionIndexTests` (« Demander à Notitia ») |
 | Liste des notes par jour | `Features/NoteList/NoteListView` | `Search/NoteDateSection` | `ActionIndexTests` |
 | Prise en main (tutoriel, note « Aide ») | `Features/Welcome/TutorialView` | `Storage/HelpContent`, `Storage/SampleData` (mode démo) | `HelpContentTests` |
 | Identité visuelle | `DesignSystem/Theme` (jetons), `DesignSystem/Components`, `Resources/Assets.xcassets` | — | — |

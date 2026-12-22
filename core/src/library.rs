@@ -622,16 +622,26 @@ impl Library {
     // The audio of the meetings kept as long as the user chose but that of `spared`, the one being recorded. Whether a
     // meeting changed.
     pub(crate) fn erase_audio(&self, spared: Option<&MeetingId>, let_go: impl FnOnce()) -> bool {
-        self.erase_where(|kept| Some(&kept.id) != spared, let_go)
+        let (now, keep, device) = (self.now(), self.keep_audio(), self.stamper.device());
+        let due = |kept: &Meeting| meeting::erase(kept, device, now, keep);
+        self.erase_where(|kept| if Some(&kept.id) == spared { None } else { due(kept) }, let_go)
+    }
+
+    // Asked by the user for this meeting alone, whatever the days they keep the audio. Whether the meeting changed.
+    pub(crate) fn erase_audio_of(&self, id: &MeetingId, let_go: impl FnOnce()) -> bool {
+        let device = self.stamper.device();
+        self.erase_where(|kept| (&kept.id == id).then(|| meeting::erase_now(kept, device)), let_go)
     }
 
     // Once the pipeline has heard a meeting whole, on its own thread: it holds no audio open by then, and the recorder
     // never holds a meeting heard whole. Until heard, its audio goes now, its minutes written from its lines.
     pub(crate) fn erase_heard(&self, id: &MeetingId) -> bool {
-        self.erase_where(|kept| &kept.id == id, || {})
+        let (now, keep, device) = (self.now(), self.keep_audio(), self.stamper.device());
+        let due = |kept: &Meeting| meeting::erase(kept, device, now, keep);
+        self.erase_where(|kept| if &kept.id == id { due(kept) } else { None }, || {})
     }
 
-    // The audio of the meetings `among` that is to go (product rule 5), its file deleted once `let_go` returns, when
+    // The audio of the meetings `which` says is to go (product rule 5), its file deleted once `let_go` returns, when
     // nothing reads it any more:
     // - a meeting marked erased, here or on the device that recorded it, loses its file;
     // - a meeting recorded here and due as the user chose is marked first: killed in between, the next call finds it
@@ -640,13 +650,12 @@ impl Library {
     // A file that cannot be deleted stays, and the next call tries again. Nothing goes before its meeting is written,
     // mark or not: the next launch would otherwise find a meeting without its audio nor the day it went. The lack of
     // a key keeps it too.
-    fn erase_where(&self, among: impl Fn(&Meeting) -> bool, let_go: impl FnOnce()) -> bool {
+    fn erase_where(&self, which: impl Fn(&Meeting) -> Option<Erase>, let_go: impl FnOnce()) -> bool {
         if !self.has_key() {
             return false;
         }
-        let (now, keep, device) = (self.now(), self.keep_audio(), self.stamper.device());
         let due = self.kept(|kept| {
-            let erase = among(kept).then(|| meeting::erase(kept, device, now, keep))??;
+            let erase = which(kept)?;
             // Listed without its lines: one that may never have been heard is read whole, which tells.
             Some((kept.id.clone(), erase, erase == Erase::Due(Due::Heard) && kept.never_heard()))
         });

@@ -244,7 +244,7 @@ private struct NoteInspector: View {
     /// État de l'empreinte de la transcription d'origine (voir `TranscriptIntegrity`).
     @ViewBuilder
     private func integrityLabel(_ recording: Recording) -> some View {
-        switch recording.integrityStatus {
+        switch recording.integrityStatus(from: services.meeting(of: recording)) {
         case .intact:
             Label("Transcription d'origine, non modifiée", systemImage: "checkmark.seal")
                 .help("L'empreinte calculée à la fin de l'enregistrement correspond toujours au texte et aux sons captés. Elle détecte une modification de la base sur ce Mac ; ce n'est pas une preuve opposable à un tiers.")

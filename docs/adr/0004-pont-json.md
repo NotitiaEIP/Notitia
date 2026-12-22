@@ -17,6 +17,7 @@
 | Modifiée | Le 18 décembre 2026 par T-163 (#417) : `setDue` porte le jour de l'app, et `board` ce qui sonne et les jours permis (ADR 0017, point 8) |
 | Modifiée | Le 18 décembre 2026 par T-170 (#427) : `arrived` sur `changed`, l'événement `unopened`, la demande `opened` et `unopened.json` (ADR 0020, règle 42) |
 | Modifiée | Le 18 décembre 2026 par T-164 (#418) : `stages` sur `listed`, `stage` sur `changed`, l'événement `stages` et `stages.json` (ADR 0025) |
+| Modifiée | Le 22 décembre 2026 par T-87 (#252) : la demande `eraseAudio` et `audio.json` ([ADR 0015](0015-audio-30-jours.md), point 14) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Lucas pour l'iPhone |
 | Tâche d'origine | T-57 (#188) |
@@ -70,6 +71,7 @@ class CoreTurn(val send: ByteArray, val more: Boolean, val end: String?)
 | `rewrite` | `meeting` : un compte rendu en échec, ou jamais écrit par une ancienne app, de nouveau dû (ADR 0013) |
 | `lend` | `meetings` : des réunions d'exemple, jamais écrites |
 | `tidy` | aucun : l'audio qui dépasse ce que l'utilisateur garde est effacé (ADR 0015 et 0016) |
+| `eraseAudio` | `meeting` : l'utilisateur efface maintenant l'audio de cette réunion, sans attendre les jours gardés. Son texte reste. Sans effet sur la réunion en cours d'enregistrement (ADR 0015, point 14) |
 | `forgetDevice` | `key` : l'appareil relié qu'on oublie, refusé ensuite partout (ADR 0020) |
 | `dismissConflicts` | `meeting`, et `conflicts` facultatif (`what`, `kept`, `lost` de chacun) : l'utilisateur a lu les conflits affichés de cette réunion, retirés à l'identique sur cet appareil seulement. Un conflit noté depuis reste ; sans `conflicts`, tous partent (ADR 0020, règle 34) |
 | `reached` | `key`, `address` : où l'app a joint cet appareil relié par une synchro, `ip:port`, retenu sur cet appareil seulement et redit par `devices` (ADR 0020, règles 34 et 37) |

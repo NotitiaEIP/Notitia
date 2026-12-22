@@ -52,6 +52,8 @@ pub enum Request {
     Organise(Organise),
     // The user turns the automatic sync with a linked device off, or on again: on this device only (rule 41).
     SyncByHand(PublicKey, bool),
+    // The user erases the audio of a meeting now, whatever the days they keep it: its lines and minutes stay.
+    EraseAudio(MeetingId),
     // What the user typed in the search, in place of the search before: words are found at once, a question answered
     // step by step (docs/adr/0023-recherche.md). Told as events that name the search.
     Search(SearchId, Searched),
@@ -76,6 +78,7 @@ enum Asked {
     Reached { key: PublicKey, address: Address },
     Organise { change: Organise },
     SyncByHand { key: PublicKey, on: bool },
+    EraseAudio { meeting: MeetingId },
     Search { search: SearchId, text: Searched },
     StopSearch,
     Suggest,
@@ -98,6 +101,7 @@ impl Request {
                 Asked::Reached { key, address } => Request::Reached(key, address),
                 Asked::Organise { change } => Request::Organise(change),
                 Asked::SyncByHand { key, on } => Request::SyncByHand(key, on),
+                Asked::EraseAudio { meeting } => Request::EraseAudio(meeting),
                 Asked::Search { search, text } => Request::Search(search, text),
                 Asked::StopSearch => Request::StopSearch,
                 Asked::Suggest => Request::Suggest,
@@ -325,6 +329,14 @@ impl Session {
             Request::Opened(meeting) => self.library.opened(&meeting),
             Request::Reached(key, address) => self.library.note_reached(key, address),
             Request::SyncByHand(key, on) => self.library.choose_sync_by_hand(key, on),
+            // Never that of the meeting being recorded, as for the tidy-up.
+            Request::EraseAudio(meeting) => {
+                if self.recorder.holding().as_ref() != Some(&meeting)
+                    && self.library.erase_audio_of(&meeting, || self.pipeline.let_go())
+                {
+                    self.pipeline.changed();
+                }
+            }
             Request::Organise(change) => {
                 let _told_as_events = self.organise(change);
             }
@@ -487,6 +499,7 @@ mod tests {
     const BOARD: &str = include_str!("../tests/fixtures/bridge/board.json");
     const ORGANISATION: &str = include_str!("../tests/fixtures/bridge/organisation.json");
     const MODELS: &str = include_str!("../tests/fixtures/bridge/models.json");
+    const AUDIO: &str = include_str!("../tests/fixtures/bridge/audio.json");
     const SEARCH: &str = include_str!("../tests/fixtures/bridge/search.json");
 
     // The side of an app: each event as it crossed.
@@ -1144,6 +1157,41 @@ mod tests {
         assert_eq!((kept.duration_ms, kept.transcribed_ms), (1_200, None));
         let erased = app.told().into_iter().rev().find(|event| event["type"] == "changed").unwrap();
         assert_eq!(erased["meeting"]["audioErasedAt"], "2026-12-28T08:00:00Z");
+    }
+
+    #[test]
+    fn the_user_erases_the_audio_of_one_meeting_now_and_the_text_stays() {
+        let fixture: Value = serde_json::from_str(AUDIO).unwrap();
+        assert_eq!(Request::read(&fixture["eraseAudio"].to_string()), Some(Request::EraseAudio(id("recorded-1"))));
+        assert_eq!(Request::read(r#"{"type":"eraseAudio"}"#), None);
+
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, _) = dated(&folder);
+        let erased = record(&session, &app, &[1_000]);
+        stop(&session);
+        let other = record(&session, &app, &[1_000]);
+        stop(&session);
+        ask(&session, &format!(r#"{{"type":"eraseAudio","meeting":"{}"}}"#, erased.as_str()));
+        session.settled();
+        assert_eq!(session.sound(&erased, 0, 1_000).err(), Some(AudioError::Absent));
+        let kept = session.meeting(&erased).unwrap();
+        assert!(kept.audio_erased_at.is_some() && kept.transcribed_ms.is_none());
+        assert!(session.sound(&other, 0, 1_000).is_ok(), "the audio of the others stays");
+    }
+
+    #[test]
+    fn the_meeting_being_recorded_keeps_its_audio_when_the_user_erases_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, session, _) = dated(&folder);
+        ask(&session, "{\"type\":\"start\",\"tracks\":1,\"offsetMinutes\":60}");
+        session.hear(0, sound(1_000, 5_000.0, 440.0));
+        session.settled();
+        let meeting = app.recorded();
+        ask(&session, &format!(r#"{{"type":"eraseAudio","meeting":"{}"}}"#, meeting.as_str()));
+        ask(&session, "{\"type\":\"stop\"}");
+        session.settled();
+        assert_eq!(session.meeting(&meeting).unwrap().audio_erased_at, None);
+        assert!(session.sound(&meeting, 0, 1_000).is_ok());
     }
 
     #[test]

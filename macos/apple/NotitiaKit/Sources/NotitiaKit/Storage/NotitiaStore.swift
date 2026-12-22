@@ -9,12 +9,17 @@ public struct NotitiaStore {
     public let context: ModelContext
     public let paths: AppPaths
     public let vault: AudioVault
+    /// Le cœur, qui tient les réunions : corbeille, suppression et audio le suivent.
+    public let core: CoreSession?
 
-    public init(context: ModelContext, paths: AppPaths, vault: AudioVault) {
+    public init(context: ModelContext, paths: AppPaths, vault: AudioVault, core: CoreSession? = nil) {
         self.context = context
         self.paths = paths
         self.vault = vault
+        self.core = core
     }
+
+    private func meetings(of note: Note) -> [String] { note.recordings.compactMap(\.meetingID) }
 
     // MARK: Notes
 
@@ -28,16 +33,21 @@ public struct NotitiaStore {
     public func moveToTrash(_ note: Note) {
         note.trashedAt = .now
         note.isPinned = false
+        let meetings = meetings(of: note)
+        if !meetings.isEmpty { core?.send(.trash(meetings: meetings)) }
     }
 
     public func restore(_ note: Note) {
         note.trashedAt = nil
+        let meetings = meetings(of: note)
+        if !meetings.isEmpty { core?.send(.restore(meetings: meetings)) }
         // Si son dossier a été supprimé entre-temps, la note revient hors dossier.
         if let folder = note.folder, folder.modelContext == nil { note.folder = nil }
     }
 
     /// Suppression définitive : la note, ses enregistrements, leur audio et ses pièces jointes.
     public func deletePermanently(_ note: Note) {
+        core?.delete(meetings(of: note))
         for recording in note.recordings {
             try? vault.delete(recording.uid)
         }
@@ -78,9 +88,21 @@ public struct NotitiaStore {
 
     /// Supprime l'audio en gardant la transcription.
     public func deleteAudio(of recording: Recording) {
+        if recording.isInCore, let meeting = recording.meetingID {
+            // Le cœur date l'effacement ; `MeetingLinker` le recopie.
+            core?.send(.eraseAudio(meeting: meeting))
+            return
+        }
         try? vault.delete(recording.uid)
         recording.hasAudio = false
         recording.audioDeletedAt = .now
+    }
+
+    /// Supprime un enregistrement : sa réunion dans le cœur, son audio et son texte.
+    public func delete(_ recording: Recording) {
+        if let meeting = recording.meetingID { core?.delete([meeting]) }
+        try? vault.delete(recording.uid)
+        context.delete(recording)
     }
 
     // MARK: Maintenance RGPD
@@ -109,7 +131,8 @@ public struct NotitiaStore {
         }
         if policy.audioRetentionDays != nil {
             let recordings = try context.fetch(FetchDescriptor<Recording>(predicate: #Predicate { $0.hasAudio }))
-            for recording in recordings where policy.isAudioExpired(recordedAt: recording.createdAt, now: now) {
+            // L'audio du cœur suit le réglage que le cœur garde (docs/adr/0016).
+            for recording in recordings where !recording.isInCore && policy.isAudioExpired(recordedAt: recording.createdAt, now: now) {
                 deleteAudio(of: recording)
                 report.expiredAudio += 1
             }

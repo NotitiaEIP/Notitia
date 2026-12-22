@@ -75,6 +75,7 @@ final class NoteEditorModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var generationTask: Task<Void, Never>?
     @ObservationIgnored private var hasPendingChanges = false
+    @ObservationIgnored private var isTitleChanged = false
 
     init(note: Note, services: AppServices, isReadOnly: Bool = false) {
         self.note = note
@@ -82,6 +83,8 @@ final class NoteEditorModel {
         self.isReadOnly = isReadOnly
         self.blocks = note.document.blocks
         self.listNumbers = BlockOperations.listNumbers(blocks)
+        // Lues d'avance : résumer, citer ou copier ont besoin de la transcription entière.
+        note.recordings.compactMap(\.meetingID).forEach(services.core.load)
     }
 
     var activeBlock: Block? { blocks.first { $0.id == activeBlockID } }
@@ -115,6 +118,16 @@ final class NoteEditorModel {
         hasPendingChanges = false
         note.document = NoteDocument(blocks: blocks)
         note.updatedAt = .now
+        if isTitleChanged {
+            isTitleChanged = false
+            let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Le cœur ne garde pas de titre vide : il garde alors le précédent.
+            if !title.isEmpty {
+                for meeting in note.recordings.compactMap(\.meetingID) {
+                    services.core.send(.rename(meeting: meeting, title: title))
+                }
+            }
+        }
         try? note.modelContext?.save()
     }
 
@@ -149,6 +162,7 @@ final class NoteEditorModel {
 
     func titleChanged() {
         note.updatedAt = .now
+        isTitleChanged = true
         scheduleSave()
     }
 
@@ -483,7 +497,7 @@ final class NoteEditorModel {
         let copied = BlockOperations.copyable(blocks, ids: Set(selectedBlockIDs))
         let selected = blocks.filter { Set(selectedBlockIDs).contains($0.id) }
         guard !selected.isEmpty else { return nil }
-        let segments = Dictionary(uniqueKeysWithValues: note.recordings.map { ($0.uid, $0.namedSegments) })
+        let segments = Dictionary(uniqueKeysWithValues: note.recordings.map { ($0.uid, services.namedTranscript(of: $0)) })
         return (copied, MarkdownRenderer.render(blocks: selected, segmentsByRecording: segments))
     }
 
@@ -520,12 +534,22 @@ final class NoteEditorModel {
     var aiSource: AISource {
         let recordings = note.recordings
             .sorted { $0.createdAt < $1.createdAt }
-            .map { AISource.Recording(id: $0.uid, segments: $0.segments) }
+            .map { AISource.Recording(id: $0.uid, segments: services.transcript(of: $0)) }
             .filter { !$0.segments.fullText.isEmpty }
         let ownText = NoteDocument(blocks: blocks.filter { $0.kind != .mindMap }).plainText
         let text = recordings.isEmpty ? ownText : recordings.map(\.segments.fullText).joined(separator: "\n\n")
         return AISource(title: note.title, text: text, localeIdentifier: note.recordings.first?.localeIdentifier ?? "fr_FR",
                         recordings: recordings)
+    }
+
+    /// Les comptes rendus du cœur, puis la note, en Markdown.
+    var minutesAndNoteMarkdown: String {
+        let minutes = note.recordings
+            .sorted { $0.createdAt < $1.createdAt }
+            .compactMap { $0.meetingID.flatMap(services.core.meeting)?.shownMinutes }
+            .map { MarkdownRenderer.render(ExportSnapshot.Minutes($0)) }
+        let body = MarkdownRenderer.render(title: "", document: NoteDocument(blocks: noteBlocks))
+        return (["# " + note.displayTitle] + minutes + [body]).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     var transcriptBlockID: UUID? {
@@ -535,7 +559,7 @@ final class NoteEditorModel {
     /// Copie la transcription dans la note sous forme de paragraphes éditables.
     func insertTranscriptAsText(recordingID: UUID, after id: UUID) {
         guard let recording = note.recordings.first(where: { $0.uid == recordingID }) else { return }
-        let paragraphs = recording.namedSegments.filter(\.isFinal).map { segment in
+        let paragraphs = services.namedTranscript(of: recording).filter(\.isFinal).map { segment in
             var runs: [TextRun] = []
             if let speaker = segment.speaker { runs.append(TextRun(speaker + " : ", style: TextStyle(bold: true))) }
             runs.append(TextRun(segment.text))
@@ -548,7 +572,7 @@ final class NoteEditorModel {
     /// et des horodatages cliquables. Contre les citations sorties de leur contexte.
     func insertQuote(recordingID: UUID, segmentID: UUID, after id: UUID) {
         guard let recording = note.recordings.first(where: { $0.uid == recordingID }),
-              let context = TranscriptTimeline.context(of: segmentID, segments: recording.namedSegments, annotations: recording.annotations)
+              let context = TranscriptTimeline.context(of: segmentID, segments: services.namedTranscript(of: recording), annotations: recording.annotations)
         else { return }
         insertBlocks(TranscriptTimeline.quoteBlocks(context, recordingID: recordingID, recordedAt: recording.createdAt), after: id)
     }
@@ -568,7 +592,7 @@ final class NoteEditorModel {
         guard let recording = note.recordings.first(where: { $0.uid == link.recordingID }) else { return }
         pane = .transcript
         scrollTarget = blocks.first { $0.recordingID == link.recordingID }?.id
-        if recording.hasAudio { services.player.play(link.recordingID, from: link.time) }
+        if recording.hasAudio { services.player.play(recording, from: link.time) }
     }
 
     /// Met en évidence la phrase source dans la transcription et y fait défiler l'éditeur.

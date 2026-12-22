@@ -14,6 +14,23 @@ public enum MarkdownRenderer {
         return lines.joined(separator: "\n")
     }
 
+    /// Le compte rendu écrit par le cœur : résumé, décisions, actions avec leur responsable et leur échéance.
+    public static func render(_ minutes: ExportSnapshot.Minutes) -> String {
+        var sections: [String] = []
+        if !minutes.summary.isEmpty { sections.append("## Résumé\n\n\(minutes.summary)") }
+        if !minutes.decisions.isEmpty {
+            sections.append("## Décisions\n\n" + minutes.decisions.map { "- \($0)" }.joined(separator: "\n"))
+        }
+        if !minutes.actions.isEmpty {
+            sections.append("## Actions\n\n" + minutes.actions.map { action in
+                let details = [action.owner, action.due.flatMap { CoreDay.date($0)?.formatted(date: .abbreviated, time: .omitted) }]
+                    .compactMap { $0 }
+                return "- [\(action.done ? "x" : " ")] \(action.text)" + (details.isEmpty ? "" : " (\(details.joined(separator: ", ")))")
+            }.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
     public static func render(
         blocks: [Block],
         segmentsByRecording: [UUID: [TranscriptSegment]] = [:],

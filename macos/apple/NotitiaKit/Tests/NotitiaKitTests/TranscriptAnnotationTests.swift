@@ -235,22 +235,22 @@ struct TranscriptIntegrityTests {
     @Test func scelleUnEnregistrement() {
         let recording = Recording(localeIdentifier: "fr_FR", engineName: "test", consentConfirmedAt: .now)
         #expect(recording.annotations.isEmpty)
-        #expect(recording.integrityStatus == .notSealed)
+        #expect(recording.integrityStatus() == .notSealed)
 
         recording.segments = segments
         recording.annotations = [laugh]
         recording.seal()
-        #expect(recording.integrityStatus == .intact)
+        #expect(recording.integrityStatus() == .intact)
 
         var annotations = recording.annotations
         annotations[0].isHidden = true
         recording.annotations = annotations
-        #expect(recording.integrityStatus == .intact)
+        #expect(recording.integrityStatus() == .intact)
 
         var edited = recording.segments
         edited[0].text = "Le budget a baissé."
         recording.segments = edited
-        #expect(recording.integrityStatus == .modified)
+        #expect(recording.integrityStatus() == .modified)
     }
 }
 
@@ -265,9 +265,9 @@ extension TranscriptIntegrityTests {
         recording.seal()
 
         recording.rename(speaker: "Locuteur 1", to: "  Lucas ")
-        #expect(recording.integrityStatus == .intact)
+        #expect(recording.integrityStatus() == .intact)
         #expect(recording.segments.map(\.speaker) == ["Locuteur 1", "Locuteur 2", "Locuteur 1"], "l'original garde le libellé neutre")
-        #expect(recording.namedSegments.map(\.speaker) == ["Lucas", "Locuteur 2", "Lucas"])
+        #expect(recording.namedTranscript(from: nil).map(\.speaker) == ["Lucas", "Locuteur 2", "Lucas"])
         #expect(recording.segments.speakers == ["Locuteur 1", "Locuteur 2"])
 
         recording.rename(speaker: "Locuteur 1", to: "")

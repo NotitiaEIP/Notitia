@@ -211,7 +211,7 @@ struct AudioPlayerBar: View {
     var body: some View {
         HStack(spacing: Spacing.m) {
             Button {
-                player.toggle(recording.uid)
+                player.toggle(recording)
             } label: {
                 Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
                     .frame(width: 16, height: 16)
@@ -228,7 +228,7 @@ struct AudioPlayerBar: View {
             Slider(value: Binding(get: { position }, set: { scrub = $0 }), in: 0...max(recording.duration, 1),
                    onEditingChanged: { editing in
                        if !editing, let scrub {
-                           player.play(recording.uid, from: scrub)
+                           player.play(recording, from: scrub)
                            self.scrub = nil
                        }
                    })
@@ -275,7 +275,7 @@ struct TranscriptBlockView: View {
 
     private var recording: Recording? { recordings.first }
     private var isLive: Bool { recorder.recordingID != nil && recorder.recordingID == block.recordingID }
-    private var segments: [TranscriptSegment] { isLive ? recorder.segments : (recording?.segments ?? []) }
+    private var segments: [TranscriptSegment] { isLive ? recorder.segments : (recording.map(services.transcript(of:)) ?? []) }
     private var annotations: [TranscriptAnnotation] { isLive ? recorder.annotations : (recording?.annotations ?? []) }
     private var hasAudio: Bool { recording?.hasAudio == true && !isLive }
     private var isAnalyzingTone: Bool { block.recordingID.map { recorder.toneAnalysisInProgress.contains($0) } ?? false }
@@ -283,7 +283,7 @@ struct TranscriptBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             if !isCompact { header }
-            if isLive, let error = recorder.transcriptionError {
+            if isLive, let error = recorder.problem {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -292,7 +292,7 @@ struct TranscriptBlockView: View {
             let items = TranscriptTimeline.merge(segments: segments, annotations: annotations, includeHidden: showHiddenAnnotations)
             let speakerNames = isLive ? [:] : recording?.speakerNames ?? [:]
             if items.isEmpty {
-                Text(isLive ? "Parlez, la transcription s'affiche ici…" : "Aucune transcription.")
+                Text(emptyText)
                     .foregroundStyle(.secondary)
                     .italic()
             } else {
@@ -339,6 +339,16 @@ struct TranscriptBlockView: View {
         }
     }
 
+    /// Le cœur écrit chaque phrase quand elle est finie, pendant l'enregistrement puis après l'arrêt.
+    private var emptyText: LocalizedStringKey {
+        if isLive { return "Parlez, chaque phrase s'affiche ici une fois dite…" }
+        guard let recording, recording.isInCore, let meeting = recording.meetingID else { return "Aucune transcription." }
+        switch services.core.stages[meeting] {
+        case .hearing, .waitingToHear: return "La transcription arrive…"
+        default: return "Aucune transcription."
+        }
+    }
+
     private var canRenameSpeakers: Bool { !isLive && !model.isReadOnly && recording != nil }
 
     private func beginRename(_ speaker: String) {
@@ -365,7 +375,7 @@ struct TranscriptBlockView: View {
             Spacer()
             if let recording, hasAudio {
                 Button {
-                    player.toggle(recording.uid)
+                    player.toggle(recording)
                 } label: {
                     Image(systemName: player.recordingID == recording.uid && player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                         .font(.title2)
@@ -383,7 +393,7 @@ struct TranscriptBlockView: View {
                     Button("Analyser le ton des passages") {
                         if let recording { recorder.analyzeTone(of: recording) }
                     }
-                    .disabled(recording?.segments.isEmpty != false || isAnalyzingTone)
+                    .disabled(segments.isEmpty || isAnalyzingTone)
                     Button("Copier dans la note comme texte") {
                         if let id = block.recordingID { model.insertTranscriptAsText(recordingID: id, after: block.id) }
                     }
@@ -422,7 +432,7 @@ struct TranscriptBlockView: View {
     /// Horodatage cliquable : lance la lecture à cet instant.
     private func timestamp(_ time: TimeInterval) -> some View {
         Button {
-            if let id = block.recordingID, hasAudio { player.play(id, from: time) }
+            if let recording, hasAudio { player.play(recording, from: time) }
         } label: {
             Text(TranscriptSegment.formatTimestamp(time))
                 .font(.caption.monospacedDigit())

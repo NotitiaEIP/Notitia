@@ -105,6 +105,10 @@ final class Workspace {
 
     /// Coche ou décoche une action. La note ouverte passe par son éditeur, pour garder ⌘Z.
     func toggle(_ action: ActionItem) {
+        if action.core != nil {
+            services.toggleInCore(action)
+            return
+        }
         if let editor, editor.note.uid == action.noteID {
             editor.toggleChecked(action.id)
             editor.flush()
@@ -160,12 +164,11 @@ final class Workspace {
         let uid = recording.uid
         guard services.recorder.recordingID != uid else { return }
         if services.player.recordingID == uid { services.player.stop() }
-        try? services.vault.delete(uid)
         if let editor {
             editor.removeTranscriptBlocks(of: uid)
             editor.flush()
         }
-        context.delete(recording)
+        store.delete(recording)
         try? context.save()
     }
 
@@ -176,6 +179,25 @@ final class Workspace {
         searchText = ""
         sidebarSelection = .allNotes
         selectedNoteID = help.uid
+    }
+
+    // MARK: Recherche dans les réunions
+
+    /// La note qui montre une réunion du cœur, hors corbeille.
+    func note(ofMeeting id: String) -> Note? {
+        let recording = try? context.fetch(FetchDescriptor<Recording>(predicate: #Predicate { $0.meetingID == id })).first
+        guard let note = recording?.note, !note.isTrashed else { return nil }
+        return note
+    }
+
+    /// Premier passage trouvé dans chaque note.
+    func passages(of found: CoreFound) -> [UUID: String] {
+        var passages: [UUID: String] = [:]
+        for hit in found.meetings {
+            guard let note = note(ofMeeting: hit.meeting), passages[note.uid] == nil else { continue }
+            passages[note.uid] = hit.lines.first?.text ?? note.displayTitle
+        }
+        return passages
     }
 
     // MARK: Glisser-déposer

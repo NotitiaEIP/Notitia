@@ -215,7 +215,7 @@ public struct SpeechResultTracker: Sendable {
 }
 
 /// Convertit les blocs du micro (Float32 mono, fréquence du matériel) vers le format du modèle.
-private final class PCMConverter {
+final class PCMConverter {
     private let converter: AVAudioConverter
     private let output: AVAudioFormat
 

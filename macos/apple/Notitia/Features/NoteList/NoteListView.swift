@@ -8,6 +8,8 @@ struct NoteListView: View {
     @Query(sort: [SortDescriptor(\Folder.sortIndex), SortDescriptor(\Folder.name)]) private var folders: [Folder]
     @AppStorage(Preferences.Keys.noteSortOrder) private var sortOrder = NoteSortOrder.modified
     @State private var confirmEmptyTrash = false
+    /// Passage de chaque réunion où le cœur a trouvé les mots cherchés, par note.
+    @State private var said: [UUID: String] = [:]
 
     var body: some View {
         @Bindable var workspace = workspace
@@ -71,6 +73,7 @@ struct NoteListView: View {
                 }
             }
         }
+        .task(id: workspace.searchText) { await searchMeetings() }
         .onDeleteCommand {
             guard let note = workspace.note(workspace.selectedNoteID) else { return }
             if note.isTrashed { workspace.deletePermanently(note) } else { workspace.trash(note) }
@@ -107,7 +110,11 @@ struct NoteListView: View {
             // La recherche porte sur toutes les notes actives, classées par pertinence.
             return allNotes
                 .filter { !$0.isTrashed }
-                .compactMap { note in NoteSearch.score(title: note.title, body: note.plainText, query: query).map { (note, $0) } }
+                .compactMap { note in
+                    let score = NoteSearch.score(title: note.title, body: note.plainText, query: query)
+                    // Dit dans la réunion mais pas écrit dans la note : après les notes qui en parlent.
+                    return (score ?? (said[note.uid] == nil ? nil : 0)).map { (note, $0) }
+                }
                 .sorted { $0.1 > $1.1 }
                 .map(\.0)
         }
@@ -124,6 +131,28 @@ struct NoteListView: View {
         case .trash: scoped = allNotes.filter(\.isTrashed)
         }
         return sorted(scoped)
+    }
+
+    /// Le cœur cherche dans la transcription de toutes les réunions.
+    private func searchMeetings() async {
+        let query = workspace.searchText.trimmingCharacters(in: .whitespaces)
+        guard query.count >= 2 else {
+            said = [:]
+            return
+        }
+        // Pas à chaque lettre : une recherche relit toutes les réunions.
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        for await reply in workspace.services.core.search(query) {
+            guard !Task.isCancelled else { return }
+            switch reply {
+            case .found(let found):
+                said = workspace.passages(of: found).mapValues { "« \($0) »" }
+            case .answer:
+                // Une question : « Demander à Notitia » y répond, la liste garde les notes.
+                said = [:]
+            }
+        }
     }
 
     private func sorted(_ notes: [Note]) -> [Note] {
@@ -172,7 +201,7 @@ struct NoteListView: View {
         NoteRow(
             note: note,
             showsFolder: !isFolderScope,
-            snippet: workspace.searchText.isEmpty ? nil : NoteSearch.snippet(body: note.plainText, query: workspace.searchText)
+            snippet: workspace.searchText.isEmpty ? nil : NoteSearch.snippet(body: note.plainText, query: workspace.searchText) ?? said[note.uid]
         )
         .tag(note.uid)
         .draggable(DragPayload.note(note.uid)) {

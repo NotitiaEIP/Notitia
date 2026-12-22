@@ -119,6 +119,11 @@ struct MainSplitView: View {
         .alert(item: $workspace.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
+        .onChange(of: recorder.failure) {
+            guard let failure = recorder.failure else { return }
+            workspace.alert = AlertMessage(title: String(localized: "L'enregistrement s'est arrêté"), message: failure)
+            recorder.failure = nil
+        }
         .onChange(of: workspace.searchText) {
             if !workspace.searchText.isEmpty, [nil, .actions, .ask].contains(workspace.sidebarSelection) {
                 workspace.sidebarSelection = .allNotes

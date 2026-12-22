@@ -4,6 +4,7 @@
 | --- | --- |
 | Statut | Proposée le 27 novembre 2026, acceptée à la fusion de sa PR. Points 1 à 3 remplacés en partie par l'[ADR 0016](0016-reglages-du-coeur.md) le 27 novembre 2026 : l'utilisateur choisit combien de temps l'audio reste, 30 jours au plus, et le `tidy` passe toutes les heures |
 | Modifiée | Le 3 décembre 2026 par T-133 (#337) : seul l'appareil qui a enregistré une réunion marque son audio effacé, et un audio effacé ailleurs ou vieux de 30 jours est supprimé de chaque appareil ([ADR 0020](0020-lien-entre-appareils.md), règle 15) |
+| Modifiée | Le 22 décembre 2026 par T-87 (#252) : l'utilisateur peut effacer l'audio d'une réunion tout de suite (point 14) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-97 (#266), la partie cœur de US-82 (#38) |
@@ -35,6 +36,7 @@ La règle produit 5 veut un audio gardé 30 jours par défaut, puis supprimé ; 
 11. **L'ordre des verrous** : `behind` puis `meetings`, et `forgotten` puis `meetings`, puisque le traitement lit la marque en tenant `forgotten`. Rien ne prend `meetings` puis un autre verrou, et le `tidy` ne tient jamais `forgotten` et `behind` ensemble.
 12. **Le format** : `audioErasedAt` est un instant UTC facultatif de la version 2, écrit après `transcribedMs`. Une app plus ancienne le garde parmi les champs qu'elle ne connaît pas (ADR 0003). Ni le témoin `meeting-v2.notitia` ni la version de l'index ne changent.
 13. **L'écran d'une réunion** effacée affiche « Audio effacé le 3 déc. », sous la date et la durée. La ligne des réglages « Conserver l'audio : 30 jours » reste telle quelle.
+14. **La demande `{"type":"eraseAudio","meeting":"<id>"}`** efface l'audio d'une seule réunion tout de suite, quand l'utilisateur le demande. Elle suit le même chemin que `tidy` : marquer, refermer, supprimer, et la transcription inachevée se ferme sur ce qui a été entendu. Elle ne fait rien pour la réunion que l'enregistreur tient. Pour une réunion enregistrée ailleurs, seule la copie de cet appareil part, sans marque.
 
 ## Options écartées
 

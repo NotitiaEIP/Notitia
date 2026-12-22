@@ -14,10 +14,12 @@ flotte, et les rubriques **Notes**, **Réunions**, **Actions** et **Demander à 
   barre d'outils, et « Transcription », verrouillée, avec la lecture de l'audio. Pendant l'enregistrement, la
   transcription en direct s'affiche à côté de ses propres notes, et une barre en verre regroupe le minuteur, le
   niveau du micro, Pause et Arrêter.
-- **Actions** : toutes les cases à cocher des notes (écrites ou venues d'un résumé), à faire puis faites, ou par
-  réunion. Les cocher ici coche la note ; choisir une action ouvre sa note sur la bonne ligne.
-- **Demander à Notitia** : une question en langage courant cherche dans toutes les notes et transcriptions, et
-  cite les passages qui en parlent, avec leur note. Les conversations sont gardées le temps de la session.
+- **Compte rendu automatique** : après l'arrêt, le cœur Rust écrit le résumé, les décisions et les actions, en tête de la
+  note. Il se remplit seul, avec Apple Intelligence sur le Mac ; les notes prises à côté ne sont jamais touchées.
+- **Actions** : les actions des comptes rendus et toutes les cases à cocher des notes, à faire puis faites, ou par
+  réunion. Les cocher ici les coche partout ; le responsable et l'échéance d'une action de réunion se corrigent sur place.
+- **Demander à Notitia** : une question en langage courant reçoit une réponse tirée des réunions, avec
+  ses sources ; à défaut, Notitia cite les passages des réunions et des notes qui en parlent. Les conversations sont gardées le temps de la session.
 - **Prise en main** : tutoriel en 7 pages au premier lancement, puis une note **« Aide »** épinglée qui montre
   chaque type de bloc, chaque style et tous les raccourcis. Les deux restent accessibles depuis le menu
   Aide (`⌘?` et « Revoir le tutoriel »).
@@ -60,8 +62,10 @@ fonctionnalités : les entretiens demandent un compte rendu, pas un carnet de no
 
 - macOS 26 (Tahoe) ou plus récent
 - Xcode 26.3 ou plus récent (Swift 6.2)
+- Rust, par [rustup](https://rustup.rs) : Xcode compile le cœur (`core/`) avant l'app, avec `macos/apple/build-core.sh`.
+  Le premier build prend quelques minutes, les suivants quelques secondes
 
-Aucune dépendance externe, aucun gestionnaire de paquets, aucune clé d'API. Les commandes ci-dessous se lancent
+Aucune dépendance Swift externe, aucun gestionnaire de paquets, aucune clé d'API. Les commandes ci-dessous se lancent
 depuis la racine du repo.
 
 ## Lancer le projet
@@ -97,6 +101,7 @@ swift test
 Les tests couvrent : note d'aide, texte riche (dont Unicode/UTF-16), opérations de l'éditeur (dont annulation,
 collage et sélection de plusieurs blocs), raccourcis Markdown,
 format de document, recherche, IA locale, moteur de démonstration, disposition des cartes mentales,
+pont JSON avec le cœur (sur ses propres exemples), clé des réunions, moteurs prêtés, reprise des anciennes réunions,
 chiffrement de l'audio, conservation des données, export et effacement RGPD, annotations (sons, volume, ton),
 chronologie et citations, empreinte de la transcription, suivi et découpage en phrases des résultats de
 SpeechAnalyzer, séparation des locuteurs (voix synthétiques), découpage et vérification des sources des résumés
@@ -125,14 +130,16 @@ NOTITIA_INTEGRATION=1 swift test --filter SpeakerDiarizationIntegrationTests
 macos/
 ├── apple/
 │   ├── Notitia.xcodeproj   ← projet Xcode (dossiers synchronisés : tout fichier ajouté dans Notitia/ est compilé)
+│   ├── build-core.sh       ← compile le cœur Rust et génère le Swift qui l'appelle (lancé par la cible NotitiaCore)
 │   ├── Config/             ← entitlements (sandbox, micro, PAS de réseau)
 │   ├── Notitia/            ← application macOS (SwiftUI + AppKit pour l'éditeur)
 │   │   ├── App/            ← démarrage, fenêtre, menus, préférences
+│   │   ├── Core/           ← RustCore : le seul fichier qui voit le pont UniFFI
 │   │   ├── DesignSystem/   ← jetons et composants visuels
-│   │   ├── Features/       ← Sidebar, NoteList, Editor, Inspector, Recording, MindMap, Settings, Welcome
+│   │   ├── Features/       ← Sidebar, NoteList, Editor, Inspector, Recording, Minutes, MindMap, Settings, Welcome
 │   │   └── Resources/      ← icône, textes localisables, manifeste de confidentialité
 │   └── NotitiaKit/         ← package Swift : modèles, éditeur, IA, audio, confidentialité, export
-│       ├── Sources/NotitiaKit/   ← Models, Editor, AI, Audio, Privacy, Storage, Export, Search
+│       ├── Sources/NotitiaKit/   ← Core, Models, Editor, AI, Audio, Privacy, Storage, Export, Search
 │       └── Tests/NotitiaKitTests/
 ├── docs/
 │   ├── ARCHITECTURE.md     ← couches, « où est quoi » par fonctionnalité, format de données portable

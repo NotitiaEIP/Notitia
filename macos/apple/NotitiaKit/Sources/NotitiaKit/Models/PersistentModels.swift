@@ -195,6 +195,12 @@ public final class Recording {
     /// Noms donnés par l'utilisateur aux locuteurs (« Locuteur 1 » → « Lucas »). Hors de l'empreinte : la
     /// transcription garde le libellé neutre, le nom est une interprétation de l'utilisateur.
     public var speakerNamesData: Data?
+    /// La réunion du cœur Rust que cet enregistrement montre. `nil` pour un enregistrement d'avant le cœur, pas encore
+    /// repris, ou tant que rien n'est écrit.
+    public var meetingID: String?
+    /// Locuteur de chaque ligne du cœur, par sa place dans l'audio en millisecondes (« Locuteur 1 »). Le cœur garde le
+    /// texte ; l'app sépare les voix.
+    public var speakerLabelsData: Data?
 
     public var note: Note?
 
@@ -231,9 +237,40 @@ public final class Recording {
         set { speakerNamesData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
     }
 
-    /// Segments avec le nom choisi par l'utilisateur à la place du libellé neutre, pour l'affichage et l'export.
-    public var namedSegments: [TranscriptSegment] {
-        segments.renamingSpeakers(speakerNames)
+    /// Vrai si la transcription et l'audio sont dans le cœur. Une réunion d'avant le cœur garde les siens ici, avec son
+    /// empreinte et ses locuteurs, même une fois reprise.
+    public var isInCore: Bool { meetingID != nil && segmentsData.isEmpty }
+
+    public var speakerLabels: [String: String] {
+        get { speakerLabelsData.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:] }
+        set { speakerLabelsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
+
+    /// Garde le locuteur trouvé pour chaque segment du cœur.
+    public func setSpeakers(from labelled: [TranscriptSegment]) {
+        let labels = labelled.compactMap { segment in segment.speaker.map { (Self.lineKey(segment), $0) } }
+        speakerLabels = Dictionary(labels, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// La transcription, avec le libellé neutre des locuteurs. `meeting` : la réunion entière, lue dans le cœur.
+    public func transcript(from meeting: CoreMeeting?) -> [TranscriptSegment] {
+        guard isInCore else { return segments }
+        guard let meeting, meeting.id == meetingID else { return [] }
+        let labels = speakerLabels
+        return meeting.segments.map { segment in
+            var segment = segment
+            if let label = labels[Self.lineKey(segment)] { segment.speaker = label }
+            return segment
+        }
+    }
+
+    private static func lineKey(_ segment: TranscriptSegment) -> String {
+        String(Int((segment.start * 1000).rounded()))
+    }
+
+    /// Avec le nom choisi par l'utilisateur à la place du libellé neutre, pour l'affichage et l'export.
+    public func namedTranscript(from meeting: CoreMeeting?) -> [TranscriptSegment] {
+        transcript(from: meeting).renamingSpeakers(speakerNames)
     }
 
     /// Renomme un locuteur dans tout l'enregistrement. Un nom vide rend le libellé d'origine.
@@ -245,12 +282,15 @@ public final class Recording {
     }
 
     /// Fige la transcription d'origine : à appeler une seule fois, à la fin de l'enregistrement.
-    public func seal() {
-        integrityHash = TranscriptIntegrity.fingerprint(segments: segments, annotations: annotations)
+    /// `meeting` : la réunion entière, une fois sa transcription finie.
+    public func seal(from meeting: CoreMeeting? = nil) {
+        integrityHash = TranscriptIntegrity.fingerprint(segments: transcript(from: meeting), annotations: annotations)
     }
 
-    public var integrityStatus: TranscriptIntegrity.Status {
-        TranscriptIntegrity.status(expected: integrityHash, segments: segments, annotations: annotations)
+    public func integrityStatus(from meeting: CoreMeeting? = nil) -> TranscriptIntegrity.Status {
+        // Pas encore lue : rien à comparer, et surtout pas une transcription vide.
+        if isInCore, meeting == nil { return .notSealed }
+        return TranscriptIntegrity.status(expected: integrityHash, segments: transcript(from: meeting), annotations: annotations)
     }
 }
 

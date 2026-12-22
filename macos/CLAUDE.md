@@ -16,7 +16,8 @@ du repo.
 ## L'app
 
 L'app Mac, en Swift/SwiftUI, enregistre une réunion, la transcrit sur le Mac, sépare les locuteurs et en tire un
-résumé. Toute la logique vit dans le package `NotitiaKit`. L'app contient aussi un éditeur de notes par blocs,
+résumé. La réunion vit dans le cœur Rust (`core/`), comme sur les autres
+apps ; le package `NotitiaKit` tient le reste. L'app contient aussi un éditeur de notes par blocs,
 venu de la première version : il reste dans le code, mais on ne lui ajoute plus de fonctionnalités (CADRE.md,
 partie 5 : les entretiens demandent un CR, pas un carnet de notes).
 
@@ -28,15 +29,16 @@ partie 5 : les entretiens demandent un CR, pas un carnet de notes).
 | Identité | **Maquette commune à toutes les apps** (décembre 2026) : un seul accent, le violet `Color.notitia` (#882DCD), puis des gris ; SF Pro, SF Symbols, pas d'emoji. Rouge seulement pour Arrêter et les suppressions, une couleur par personne seulement dans la transcription. Liquid Glass pour les éléments flottants. Voir `macos/docs/DESIGN.md` |
 | Éditeur | Éditeur **par blocs typés**, texte riche. Chaque bloc est un `NSTextView` (`BlockTextView`), pas un `TextEditor` (il faut intercepter Entrée, Retour arrière, Tab et les flèches) |
 | Données | SwiftData en local. Contenu d'une note = `NoteDocument` en **JSON versionné** (positions en UTF-16, styles et couleurs sémantiques) |
-| Confidentialité | **100 % hors ligne, RGPD dès la conception** : sandbox **sans** `com.apple.security.network.client`, audio chiffré (AES-GCM, clé dans le trousseau), consentement avant chaque enregistrement, export complet, effacement total. Voir `macos/docs/PRIVACY.md` |
+| Confidentialité | **100 % hors ligne, RGPD dès la conception** : sandbox **sans** `com.apple.security.network.client`, réunions scellées par le cœur (clé dans le trousseau), consentement avant chaque enregistrement, export complet, effacement total. Voir `macos/docs/PRIVACY.md` |
 | Locuteurs | Séparation **sur l'appareil, sans modèle** (MFCC + hauteur, regroupement) : choix de Lucas pour rester sans dépendance. Les mesures de la voix ne sont **jamais conservées** ni comparées entre réunions (sinon identification biométrique, règle 4 de l'`AGENTS.md`). Voir `macos/docs/PRIVACY.md` §6 |
 | Transcription / LLM | Tout **sur l'appareil**, derrière les protocoles de `NotitiaKit/AI/AIProtocols.swift`. Transcription : **SpeechAnalyzer** (`AppleSpeechTranscriptionEngine`, par défaut) ou `DemoTranscriptionEngine`. Résumés : `FoundationModelsAIService` (par défaut, sources vérifiées), repli `LocalExtractiveAIService`. Ton : `ToneAnalyzer` (Foundation Models, repli NaturalLanguage) |
 | Émotions | **Jamais déduites** (AI Act art. 5 §1 f : interdit au travail et à l'école). On annote ce qu'on entend (sons, volume) et le ton du **texte**, jamais une personne. Voir `macos/docs/PRIVACY.md` §6 |
-| Dépendances | **Aucune** : pas de SPM externe, pas de CocoaPods, pas de clé d'API |
+| Cœur Rust | Enregistrement, transcription, compte rendu, actions, recherche et conservation passent par `CoreSession`. L'app lui prête les moteurs d'Apple (`MacEngines`). Une règle métier nouvelle s'écrit dans `core/`, pas dans `NotitiaKit`. Voir `macos/docs/ARCHITECTURE.md` › « Le cœur Rust » |
+| Dépendances | **Aucune** hors du cœur : pas de SPM externe, pas de CocoaPods, pas de clé d'API |
 
 ## Règles de travail
 
-- Toute logique non visuelle va dans **`NotitiaKit`**, en fonctions pures si possible, **avec des tests**.
+- Une règle sur les réunions va dans **`core/`**. Toute autre logique non visuelle va dans **`NotitiaKit`**, en fonctions pures si possible, **avec des tests**.
 - `swift test` doit passer et l'app doit compiler **sans avertissement**.
 - Le projet Xcode utilise des **dossiers synchronisés** : un fichier ajouté dans `macos/apple/Notitia/` est compilé
   automatiquement, il n'y a pas besoin de modifier `project.pbxproj`.
@@ -66,6 +68,10 @@ dans `~/Library/Containers/com.notitia.Notitia/Data/tmp/`, utilisées pour `maco
 
 ## Pièges déjà rencontrés
 
+- **Un rappel du cœur ne rappelle jamais le cœur** : il s'attendrait lui-même. `CoreSession` ne fait que déposer l'événement
+  dans une file, lue sur le fil principal.
+- **Le code qu'UniFFI génère** ne compile pas avec l'isolation `MainActor` par défaut : il a sa cible, `NotitiaCore`, en mode
+  Swift 5. Seul `Notitia/Core/RustCore.swift` l'importe.
 - **« PCH was compiled with module cache path… »** : le cache `macos/apple/NotitiaKit/.build` pointe vers un
   ancien chemin (le code a déménagé de `EIP/Notitia` vers `EIP/Notitia-macOS`, puis dans `Notitia/macos`).
   Supprime `macos/apple/NotitiaKit/.build` ou fais Clean Build Folder (⇧⌘K).
