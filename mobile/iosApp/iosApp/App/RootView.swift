@@ -58,8 +58,8 @@ struct RootView: View {
         .recordingFailureAlert(store: store)
         .tint(.notitia)
         .preferredColorScheme(theme.scheme)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { store.showToday() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { store.comeBack() }
         }
     }
 }

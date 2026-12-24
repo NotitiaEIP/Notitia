@@ -19,7 +19,7 @@ struct iOSApp: App {
         }
         #endif
         NotificationRemindersKt.listenToReminders()
-        _store = State(initialValue: PhoneStore(phone: Phone(core: RustCore())))
+        _store = State(initialValue: PhoneStore(core: RustCore()))
     }
 
     var body: some Scene {

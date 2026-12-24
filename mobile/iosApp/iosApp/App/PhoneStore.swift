@@ -18,9 +18,13 @@ final class PhoneStore {
 
     // The screens that follow one meeting watch it themselves, for as long as they show it.
     @ObservationIgnored let phone: Phone
+    let models: AppleModels
     @ObservationIgnored private var watches: [Watch] = []
 
-    init(phone: Phone) {
+    init(core: RustCore) {
+        let models = AppleModels()
+        let phone = Phone(core: core, models: models.offer)
+        self.models = models
         self.phone = phone
         watches = [
             phone.watchMeetings { [weak self] rows in
@@ -42,7 +46,11 @@ final class PhoneStore {
         [.recording, .paused, .interrupted].contains(recorder.phase)
     }
 
-    func showToday() { phone.showToday() }
+    // At launch and each time the app comes back: the day may have turned, a model may have come.
+    func comeBack() {
+        phone.showToday()
+        models.refresh()
+    }
 
     func startRecording() { phone.startRecording() }
 
@@ -54,6 +62,8 @@ final class PhoneStore {
 
     func rename(_ id: String, to title: String) { phone.rename(id: id, title: title) }
 
+    func rewrite(_ id: String) { phone.rewrite(id: id) }
+
     func delete(_ id: String) { phone.delete(id: id) }
 
     func setDone(_ action: ActionRow, _ done: Bool) {
@@ -63,12 +73,11 @@ final class PhoneStore {
     func setKeepAudio(_ choice: String) { phone.keepAudio(choice: choice) }
 }
 
-// One exchange of a conversation. answer stays nil while Notitia looks; done tells it has finished.
+// One exchange of a conversation. reply stays nil while Notitia looks.
 struct Exchange: Identifiable {
     let id = UUID()
     let question: String
-    var answer: AnswerRow?
-    var done = false
+    var reply: AskReply?
 }
 
 struct Conversation: Identifiable {

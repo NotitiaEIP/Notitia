@@ -8,6 +8,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Notitia transcrit vos réunions avec les modèles d’Apple, sur cet appareil.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Notitia utilise le micro pour enregistrer vos réunions. L’enregistrement reste sur cet appareil.</string>
 </dict>

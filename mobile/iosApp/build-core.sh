@@ -30,7 +30,9 @@ cargo rustc -p notitia-ffi --release --target "$TARGET" --crate-type staticlib
 
 mkdir -p "$OUT" "$GENERATED"
 cp "target/$TARGET/release/libnotitia_core.a" "$OUT/libnotitia_core.a"
-cargo run --quiet -p uniffi-bindgen -- generate "$OUT/libnotitia_core.a" --language swift --no-format --out-dir "$OUT"
+# Without `--metadata-no-deps`, the generator downloads the crates of every platform, Windows included, and on a slow
+# network the build hangs without a word. The bridge only needs the crates of the repo.
+cargo run -p uniffi-bindgen -- generate "$OUT/libnotitia_core.a" --language swift --no-format --metadata-no-deps --out-dir "$OUT"
 
 # Only when it changed, so Xcode does not recompile the app at every build.
 if ! cmp -s "$OUT/notitia_core.swift" "$GENERATED/notitia_core.swift"; then

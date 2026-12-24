@@ -19,7 +19,11 @@ final class MeetingModel {
         self.phone = phone
         self.id = id
         watch = phone.watchMeeting(id: id) { [weak self] detail in
-            MainActor.assumeIsolated { self?.detail = detail }
+            MainActor.assumeIsolated {
+                self?.detail = detail
+                // Shown while the meeting is still heard, the transcript grows with it.
+                if self?.lines != nil { self?.readLines() }
+            }
         }
     }
 
@@ -29,6 +33,10 @@ final class MeetingModel {
 
     func loadLines() {
         guard lines == nil else { return }
+        readLines()
+    }
+
+    private func readLines() {
         phone.loadTranscript(id: id) { [weak self] lines in
             MainActor.assumeIsolated {
                 self?.lines = lines ?? []
@@ -188,16 +196,28 @@ private struct MinutesSections: View {
                     }
                 }
             }
+            if detail.summary.isEmpty && detail.decisions.isEmpty && detail.actions.isEmpty {
+                Section { Text("Rien à résumer dans cette réunion.").foregroundStyle(.secondary) }
+            }
         case .writing:
             Section {
-                Label("Le compte rendu s’écrit sur l’iPhone…", systemImage: "hourglass")
+                Label(progress, systemImage: "hourglass")
                     .foregroundStyle(.secondary)
             }
         default:
             Section {
                 Label("Le compte rendu n’a pas pu être écrit.", systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
+                Button("Rédiger à nouveau", systemImage: "arrow.clockwise") { store.rewrite(detail.row.id) }
             }
+        }
+    }
+
+    private var progress: String {
+        switch detail.row.progress {
+        case .transcribing: "Transcription en cours sur l’iPhone…"
+        case .waiting: "En attente d’un modèle sur cet iPhone. Son état est dans les Réglages de Notitia."
+        default: "Le compte rendu s’écrit sur l’iPhone…"
         }
     }
 }

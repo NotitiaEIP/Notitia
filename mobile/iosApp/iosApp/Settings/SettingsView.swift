@@ -62,6 +62,16 @@ struct SettingsView: View {
                     Text("Les voix servent seulement à séparer les personnes dans une réunion. Rien n’est gardé d’une réunion à l’autre.")
                 }
 
+                Section {
+                    LabeledContent("Transcription", value: label(store.models.speech))
+                    LabeledContent("Compte rendu", value: label(store.models.text))
+                    LabeledContent("Recherche dans les réunions", value: label(store.models.embedding))
+                } header: {
+                    Text("Modèles de l’iPhone")
+                } footer: {
+                    Text("Notitia utilise les modèles d’Apple, sur l’appareil. Il faut iOS 26, et Apple Intelligence activé pour le compte rendu et les réponses aux questions.")
+                }
+
                 Section("À propos") {
                     LabeledContent("Version", value: version)
                 }
@@ -73,6 +83,15 @@ struct SettingsView: View {
                     Button("OK") { dismiss() }
                 }
             }
+        }
+    }
+
+    private func label(_ status: AppleModels.Status) -> String {
+        switch status {
+        case .ready: "Prêt"
+        case .coming: "En préparation"
+        case .off: "Apple Intelligence désactivé"
+        case .unsupported: "Indisponible"
         }
     }
 
