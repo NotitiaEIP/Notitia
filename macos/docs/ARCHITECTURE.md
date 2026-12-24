@@ -47,8 +47,12 @@ Une réunion vit dans le cœur, comme sur les autres apps : son texte, son audio
   supporte pas l'isolation `MainActor` par défaut.
 - **Appeler.** `RustCore` tient le protocole `MeetingCore`. `CoreSession` l'appelle dans l'ordre, hors du fil principal, et
   publie son état ; les vues le lisent. Aucune règle métier dans ces deux fichiers.
-- **Moteurs.** Le cœur ne sait ni transcrire ni écrire seul : `MacEngines` lui prête SpeechAnalyzer, Apple Intelligence et les
-  plongements de phrases du système (docs/adr/0010). Un moteur absent fait attendre la réunion, sans rien perdre.
+- **Transcription.** Le cœur transcrit lui-même avec Whisper (docs/adr/0019), compilé par la feature `whisper`. `NotitiaModels`
+  lui offre le modèle que le build a mis dans l'app, avant SpeechAnalyzer : si le modèle manque ou est refusé, Apple prend le
+  relais, et `CoreSession.speech` dit qui sert et pourquoi. En quittant, l'app ferme d'abord le cœur : tué en pleine
+  transcription, il compterait une faute au modèle.
+- **Moteurs prêtés.** Le cœur ne sait pas encore écrire un compte rendu ni répondre seul : `MacEngines` lui prête Apple
+  Intelligence et les plongements de phrases du système (docs/adr/0010), et SpeechAnalyzer en relais. Un moteur absent fait attendre la réunion, sans rien perdre.
 - **Base de l'app.** Une réunion du cœur a un `Recording` (`meetingID`) rangé dans une note : `MeetingLinker` le crée, le met à
   jour et le retire. La base garde les notes, les dossiers, les annotations et les noms des voix, jamais le texte ni l'audio
   d'une réunion du cœur. La corbeille de l'app fait foi.

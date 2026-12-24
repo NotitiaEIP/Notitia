@@ -83,7 +83,8 @@ final class RecordingController {
         let engineID = Preferences.transcriptionEngineID
         let localeID = Preferences.transcriptionLocale
         choices.current = .init(localeID: localeID, contextualStrings: note.tags.map(\.name), transcriptionEngineID: engineID)
-        let engine = EngineCatalog.transcriptionEngine(id: engineID).descriptor
+        // Celui qui transcrira vraiment : Apple remplace l'IA de Notitia si son modèle manque.
+        let engine = core.speech.isNotitia ? EngineCatalog.notitiaTranscription : EngineCatalog.transcriptionEngine(id: engineID).descriptor
         let recording = Recording(localeIdentifier: localeID, engineName: engine.displayName, consentConfirmedAt: consentConfirmedAt, note: note)
         context.insert(recording)
         self.context = context
@@ -113,7 +114,7 @@ final class RecordingController {
             self.recorder = recorder
             analyze(audio)
             state = .recording
-            if engineID == AppleSpeechTranscriptionEngine.descriptorValue.id { checkModel(localeID) }
+            if engine.id == AppleSpeechTranscriptionEngine.descriptorValue.id { checkModel(localeID) }
             try? context.save()
             return recording
         } catch {

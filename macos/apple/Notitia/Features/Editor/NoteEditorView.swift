@@ -9,6 +9,7 @@ struct NoteEditorView: View {
     @Environment(RecordingController.self) private var recorder
     @Environment(AppServices.self) private var services
     @FocusState private var isTitleFocused: Bool
+    @State private var isTranscriptFolded = false
 
     private var isRecordingHere: Bool { recorder.isActive && recorder.noteID == model.note.uid }
     private var showsTranscript: Bool { model.pane == .transcript && !model.transcriptBlocks.isEmpty }
@@ -27,9 +28,10 @@ struct NoteEditorView: View {
                         blockList
                         // Zone cliquable sous le dernier bloc.
                         Color.clear
-                            .frame(height: 220)
+                            .frame(height: model.transcriptBlocks.isEmpty ? 220 : 60)
                             .contentShape(Rectangle())
                             .onTapGesture { if !model.isReadOnly { model.focusEnd() } }
+                        if !model.transcriptBlocks.isEmpty { transcriptSection }
                     }
                 }
                 .frame(maxWidth: isRecordingHere && !showsTranscript ? Metrics.liveWidth : Metrics.readableWidth, alignment: .leading)
@@ -62,12 +64,12 @@ struct NoteEditorView: View {
                     }
                     if isRecordingHere {
                         RecordingBar()
-                    } else if showsTranscript, let recording = model.note.recordings.max(by: { $0.createdAt < $1.createdAt }), recording.hasAudio {
+                    } else if !model.transcriptBlocks.isEmpty, let recording = model.note.recordings.max(by: { $0.createdAt < $1.createdAt }), recording.hasAudio {
                         AudioPlayerBar(recording: recording)
                     }
                 }
             }
-            .padding(.bottom, model.generation != nil || isRecordingHere || showsTranscript ? Spacing.l : 0)
+            .padding(.bottom, model.generation != nil || isRecordingHere || !model.transcriptBlocks.isEmpty ? Spacing.l : 0)
             .animation(.smooth, value: model.generation?.id)
         }
         .toolbar { EditorToolbar(model: model) }
@@ -201,6 +203,35 @@ struct NoteEditorView: View {
     }
 
     // MARK: Transcription
+
+    /// Sous le compte rendu et les notes : la transcription entière, qu'on peut replier.
+    private var transcriptSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            Button {
+                withAnimation(.smooth) { isTranscriptFolded.toggle() }
+            } label: {
+                HStack(spacing: Spacing.s) {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(isTranscriptFolded ? 0 : 90))
+                        .accessibilityHidden(true)
+                    Label("Transcription", systemImage: "lock")
+                }
+                .font(.headline)
+                .foregroundStyle(Color.notitia)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isTranscriptFolded ? "Afficher la transcription" : "Replier la transcription")
+            if !isTranscriptFolded {
+                ForEach(model.transcriptBlocks) { block in
+                    TranscriptBlockView(block: block, model: model)
+                        .id(block.id)
+                }
+            }
+        }
+        .padding(.leading, Metrics.gutterWidth)
+        .padding(.bottom, 120)
+    }
 
     private var transcriptPane: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {

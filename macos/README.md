@@ -10,7 +10,8 @@ L'app Mac de Notitia, en Swift/SwiftUI. Le projet et ses autres dossiers sont pr
 L'interface suit la maquette commune à toutes les apps Notitia : un seul accent violet, Liquid Glass pour ce qui
 flotte, et les rubriques **Notes**, **Réunions**, **Actions** et **Demander à Notitia** dans la barre latérale.
 
-- **Une réunion = une note à deux onglets** : « Note », modifiable, avec **Résumer** et **Mise en forme** dans la
+- **Une réunion = une note** : le compte rendu, ses propres notes, puis la transcription entière, sur la même page.
+  Deux onglets la partagent : « Note », modifiable, avec **Résumer** et **Mise en forme** dans la
   barre d'outils, et « Transcription », verrouillée, avec la lecture de l'audio. Pendant l'enregistrement, la
   transcription en direct s'affiche à côté de ses propres notes, et une barre en verre regroupe le minuteur, le
   niveau du micro, Pause et Arrêter.
@@ -23,9 +24,9 @@ flotte, et les rubriques **Notes**, **Réunions**, **Actions** et **Demander à 
 - **Prise en main** : tutoriel en 7 pages au premier lancement, puis une note **« Aide »** épinglée qui montre
   chaque type de bloc, chaque style et tous les raccourcis. Les deux restent accessibles depuis le menu
   Aide (`⌘?` et « Revoir le tutoriel »).
-- **Enregistrement et transcription** : capture micro, **reconnaissance vocale réelle sur l'appareil**
-  (Apple SpeechAnalyzer), audio **chiffré**, lecture synchronisée (cliquer un horodatage), rappel du consentement
-  des participants.
+- **Enregistrement et transcription** : capture micro, **transcription par l'IA de Notitia**
+  (Whisper, dans le cœur Rust ; Apple SpeechAnalyzer en relais et pour les autres langues que le français), audio
+  **chiffré**, lecture synchronisée (cliquer un horodatage), rappel du consentement des participants.
 - **Qui parle** : à l'arrêt, chaque phrase est attribuée à « Locuteur 1, 2… » (voix distinguées sur l'appareil, sans
   modèle ni identification), que l'on peut renommer ; nombre de participants facultatif dans le rappel de consentement.
 - **Transcription enrichie et fidèle** : rires, applaudissements, longs silences et volume élevé repérés sur
@@ -53,8 +54,9 @@ fonctionnalités : les entretiens demandent un compte rendu, pas un carnet de no
 
 ![Note de cours](docs/screenshots/1-note-light.png)
 
-> La transcription utilise le modèle de langue fourni par macOS : installez-le une fois dans
-> Réglages › Transcription. Le moteur de **démonstration** (texte d'exemple) reste disponible pour essayer
+> L'IA de Notitia a besoin de son modèle (264 Mo), que `macos/apple/fetch-model.sh` télécharge une fois et que le build
+> met dans l'app. Sans lui, Apple transcrit, avec le modèle de langue de macOS : installez-le une fois dans
+> Réglages › Transcription, qui dit aussi quel moteur sert. Le moteur de **démonstration** (texte d'exemple) reste disponible pour essayer
 > l'application sans parler. Sans Apple Intelligence (Mac non compatible ou fonction désactivée), le résumé et la
 > carte mentale utilisent le moteur extractif local, qui sélectionne les phrases telles quelles.
 
@@ -64,6 +66,7 @@ fonctionnalités : les entretiens demandent un compte rendu, pas un carnet de no
 - Xcode 26.3 ou plus récent (Swift 6.2)
 - Rust, par [rustup](https://rustup.rs) : Xcode compile le cœur (`core/`) avant l'app, avec `macos/apple/build-core.sh`.
   Le premier build prend quelques minutes, les suivants quelques secondes
+- CMake (`brew install cmake`), pour Whisper
 
 Aucune dépendance Swift externe, aucun gestionnaire de paquets, aucune clé d'API. Les commandes ci-dessous se lancent
 depuis la racine du repo.
@@ -71,6 +74,7 @@ depuis la racine du repo.
 ## Lancer le projet
 
 ```bash
+macos/apple/fetch-model.sh              # une seule fois : le modèle de transcription
 open macos/apple/Notitia.xcodeproj      # puis ⌘R dans Xcode
 ```
 
@@ -131,6 +135,8 @@ macos/
 ├── apple/
 │   ├── Notitia.xcodeproj   ← projet Xcode (dossiers synchronisés : tout fichier ajouté dans Notitia/ est compilé)
 │   ├── build-core.sh       ← compile le cœur Rust et génère le Swift qui l'appelle (lancé par la cible NotitiaCore)
+│   ├── fetch-model.sh      ← télécharge le modèle de Whisper, une fois
+│   ├── copy-model.sh       ← le met dans l'app à chaque build
 │   ├── Config/             ← entitlements (sandbox, micro, PAS de réseau)
 │   ├── Notitia/            ← application macOS (SwiftUI + AppKit pour l'éditeur)
 │   │   ├── App/            ← démarrage, fenêtre, menus, préférences

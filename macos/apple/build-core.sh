@@ -7,11 +7,18 @@ APP="$(cd "$(dirname "$0")" && pwd)"
 OUT="$APP/build/core"
 
 # Xcode lance ses scripts sans le PATH d'un terminal.
-PATH="$HOME/.cargo/bin:$PATH"
+PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/CMake.app/Contents/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
   echo "error: Rust introuvable. Installez-le depuis https://rustup.rs, puis relancez le build." >&2
   exit 1
 fi
+
+# Whisper, l'IA de Notitia qui transcrit, est en C++ (docs/adr/0019).
+if ! command -v cmake >/dev/null 2>&1; then
+  echo "error: CMake introuvable. Installez-le avec « brew install cmake », ou depuis https://cmake.org/download, puis relancez le build." >&2
+  exit 1
+fi
+bash "$APP/../../core/ggml/fetch.sh"
 
 cd "$APP/../../core"
 mkdir -p "$OUT/new"
@@ -27,7 +34,7 @@ for arch in ${ARCHS:-$(uname -m)}; do
     rustup target add "$target"
   fi
   # La bibliothèque statique seule : l'app n'embarque pas la dynamique, que l'éditeur de liens préférerait.
-  cargo rustc -p notitia-ffi --release --target "$target" --crate-type staticlib
+  cargo rustc -p notitia-ffi --release --features whisper --target "$target" --crate-type staticlib
   set -- "$@" "target/$target/release/libnotitia_core.a"
 done
 

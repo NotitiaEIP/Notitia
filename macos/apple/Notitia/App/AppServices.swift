@@ -91,7 +91,20 @@ final class AppServices {
         choices.current.localeID = Preferences.transcriptionLocale
         choices.current.transcriptionEngineID = Preferences.transcriptionEngineID
         let aiService = UserDefaults.standard.string(forKey: Preferences.Keys.aiService) ?? EngineCatalog.defaultAIServiceID
-        core.lend(MacEngines.all(choices, writesMinutes: aiService == FoundationModelsAIService.descriptorValue.id))
+        let engines = MacEngines.all(choices, writesMinutes: aiService == FoundationModelsAIService.descriptorValue.id)
+        // Le cœur ne fait encore transcrire Whisper qu'en français : Apple garde les autres langues.
+        let usesNotitia = choices.current.transcriptionEngineID == EngineCatalog.notitiaTranscription.id
+            && choices.current.localeID.hasPrefix("fr")
+        core.lend(engines, models: usesNotitia ? models.offered() : [])
+    }
+
+    /// Le modèle mis dans l'app par le build, sinon celui posé à la main à côté des réunions.
+    private var models: NotitiaModels {
+        let bundled = Bundle.main.resourceURL?.appending(path: "models", directoryHint: .isDirectory)
+        let written = try? Bundle.main.executableURL?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let build = written.map { "\(version)-\(Int($0.timeIntervalSince1970))" } ?? version
+        return NotitiaModels(folders: [bundled, paths.modelsDirectory].compactMap { $0 }, build: build)
     }
 
     /// La réunion entière d'un enregistrement du cœur ; `nil` tant qu'elle se lit, ou pour une réunion d'avant le cœur.

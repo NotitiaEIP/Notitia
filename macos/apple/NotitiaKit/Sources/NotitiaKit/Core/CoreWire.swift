@@ -326,7 +326,7 @@ public enum CoreEvent: Equatable, Sendable {
     case stages([String: CoreStage])
     case recorder(CoreRecorderState)
     /// Vrai si le cœur a de quoi répondre à une question.
-    case engines(canAsk: Bool)
+    case engines(canAsk: Bool, speech: SpeechStatus)
     case settings(KeepAudio)
     case found(CoreFound)
     case answer(CoreAnswer)
@@ -342,11 +342,15 @@ public enum CoreEvent: Equatable, Sendable {
         var event: CoreEvent?
 
         enum Keys: String, CodingKey {
-            case type, meetings, meeting, stages, stage, at, keepAudio, text, embedding
+            case type, meetings, meeting, stages, stage, at, keepAudio, text, embedding, speech, refused
             case state, problem, recordedMs, level
         }
 
-        struct Named: Decodable {}
+        struct Named: Decodable {
+            var name: String
+            /// Pour un moteur refusé seulement.
+            var why: String?
+        }
 
         struct Filed: Decodable {
             var trashedAt: Date?
@@ -372,7 +376,11 @@ public enum CoreEvent: Equatable, Sendable {
             case "engines":
                 let text = try values.decode([Named].self, forKey: .text)
                 let embedding = try values.decode([Named].self, forKey: .embedding)
-                event = .engines(canAsk: !text.isEmpty && !embedding.isEmpty)
+                let speech = try values.decode([Named].self, forKey: .speech)
+                let refused = try values.decodeIfPresent([Named].self, forKey: .refused) ?? []
+                event = .engines(canAsk: !text.isEmpty && !embedding.isEmpty,
+                                 speech: SpeechStatus(engine: speech.first?.name,
+                                                      refusal: refused.first { NotitiaModels.isNotitia($0.name) }?.why))
             case "settings":
                 event = .settings(try values.decode(KeepAudio.self, forKey: .keepAudio))
             case "found":

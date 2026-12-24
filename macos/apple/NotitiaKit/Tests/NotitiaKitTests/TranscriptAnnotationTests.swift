@@ -383,7 +383,7 @@ struct SpeechAndToneTests {
     @Test func catalogueChoisitSelonLIdentifiant() {
         #expect(EngineCatalog.transcriptionEngine(id: "demo").descriptor.id == "demo")
         #expect(EngineCatalog.transcriptionEngine(id: "apple.speechanalyzer").descriptor.id == "apple.speechanalyzer")
-        #expect(EngineCatalog.transcriptionEngine(id: "").descriptor.id == EngineCatalog.defaultTranscriptionEngineID)
+        #expect(EngineCatalog.transcriptionEngine(id: EngineCatalog.defaultTranscriptionEngineID).descriptor.id == "apple.speechanalyzer")
         #expect(EngineCatalog.transcriptionEngines.first { $0.id == "apple.speechanalyzer" }?.isAvailable == true)
     }
 }

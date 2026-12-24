@@ -36,6 +36,7 @@ public final class CoreSession {
     public private(set) var trashed: Set<String> = []
     public private(set) var recorder = CoreRecorderState.idle
     public private(set) var canAsk = false
+    public private(set) var speech = SpeechStatus()
     public private(set) var keepAudio: KeepAudio?
     /// Les réunions lues en entier, relues à chaque changement.
     private var whole: [String: CoreMeeting] = [:]
@@ -54,6 +55,7 @@ public final class CoreSession {
     @ObservationIgnored private var tidying: Task<Void, Never>?
     @ObservationIgnored private var retrying: Task<Void, Never>?
     @ObservationIgnored private var lent: [LentEngine] = []
+    @ObservationIgnored private var models: [OfferedModel] = []
     @ObservationIgnored private var reading: Set<String> = []
     @ObservationIgnored private var outdated: Set<String> = []
     @ObservationIgnored private var search: (id: String, replies: AsyncStream<SearchReply>.Continuation)?
@@ -100,7 +102,7 @@ public final class CoreSession {
                     try? await Task.sleep(for: .seconds(3600))
                 }
             }
-            if !lent.isEmpty { lend(lent) }
+            if !lent.isEmpty || !models.isEmpty { lend(lent, models: models) }
         case .failure(let failure):
             told.finish()
             opening = .failed(failure)
@@ -124,6 +126,7 @@ public final class CoreSession {
         whole = [:]
         recorder = .idle
         canAsk = false
+        speech = SpeechStatus()
         canRecord = false
     }
 
@@ -210,11 +213,12 @@ public final class CoreSession {
         (try? JSONDecoder().decode([String].self, from: Data(contentsOf: owedFile))) ?? []
     }
 
-    /// Les moteurs de l'app, à la place des précédents.
-    public func lend(_ engines: [LentEngine]) {
+    /// Les moteurs de l'app et les modèles du cœur, à la place des précédents. Les modèles passent d'abord.
+    public func lend(_ engines: [LentEngine], models: [OfferedModel] = []) {
         lent = engines
+        self.models = models
         guard opening == .open else { return }
-        let lending = Lending(engines) { [weak self] in
+        let lending = Lending(engines, models: models) { [weak self] in
             Task { @MainActor in self?.retryLater() }
         }
         let core = core
@@ -228,7 +232,7 @@ public final class CoreSession {
             try? await Task.sleep(for: retryAfter)
             guard let self, !Task.isCancelled else { return }
             self.retrying = nil
-            self.lend(self.lent)
+            self.lend(self.lent, models: self.models)
         }
     }
 
@@ -321,7 +325,9 @@ public final class CoreSession {
             trashed = ids
             onChange?(.trashed(ids))
         case .recorder(let state): tell(state)
-        case .engines(let canAsk): self.canAsk = canAsk
+        case .engines(let canAsk, let speech):
+            self.canAsk = canAsk
+            self.speech = speech
         case .settings(let keepAudio): self.keepAudio = keepAudio
         case .found(let found):
             guard search?.id == found.search else { return }

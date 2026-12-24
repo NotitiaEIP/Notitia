@@ -127,10 +127,20 @@ public protocol NoteAIService: Sendable {
 /// Catalogue des moteurs connus. Seuls les moteurs hors ligne sont disponibles ;
 /// les autres sont listés pour rendre la feuille de route visible dans les réglages.
 public enum EngineCatalog {
-    /// Moteur utilisé quand l'utilisateur n'a rien choisi : la vraie transcription d'Apple.
-    public static let defaultTranscriptionEngineID = AppleSpeechTranscriptionEngine.descriptorValue.id
+    /// Whisper, que le cœur Rust fait tourner lui-même : ce n'est pas un `TranscriptionEngine` de l'app.
+    public static let notitiaTranscription = EngineDescriptor(
+        id: "notitia.whisper",
+        displayName: "Notitia — sur l'appareil",
+        detail: "Whisper, dans le cœur de Notitia. Hors ligne et privé.",
+        requiresNetwork: false,
+        isAvailable: true
+    )
+
+    /// Moteur utilisé quand l'utilisateur n'a rien choisi : l'IA de Notitia. Apple prend le relais si elle ne peut pas servir.
+    public static let defaultTranscriptionEngineID = notitiaTranscription.id
 
     public static let transcriptionEngines: [EngineDescriptor] = [
+        notitiaTranscription,
         AppleSpeechTranscriptionEngine.descriptorValue,
         DemoTranscriptionEngine.descriptorValue,
         EngineDescriptor(
@@ -157,7 +167,7 @@ public enum EngineCatalog {
         ),
     ]
 
-    /// Moteur correspondant à `id` ; un identifiant inconnu ou vide donne le moteur par défaut.
+    /// Moteur de l'app correspondant à `id` ; tout autre identifiant, celui de Notitia compris, donne celui d'Apple.
     public static func transcriptionEngine(id: String, contextualStrings: [String] = []) -> any TranscriptionEngine {
         switch id {
         case DemoTranscriptionEngine.descriptorValue.id:

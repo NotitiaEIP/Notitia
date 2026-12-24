@@ -74,7 +74,11 @@ private struct TranscriptionSettings: View {
     @State private var installProgress: Double?
     @State private var installError: String?
 
-    private var usesAppleEngine: Bool { engineID == AppleSpeechTranscriptionEngine.descriptorValue.id }
+    private var choseNotitia: Bool { engineID == EngineCatalog.notitiaTranscription.id }
+    /// Choisi, ou en relais de l'IA de Notitia.
+    private var usesAppleEngine: Bool {
+        engineID == AppleSpeechTranscriptionEngine.descriptorValue.id || (choseNotitia && !services.core.speech.isNotitia)
+    }
 
     var body: some View {
         Form {
@@ -85,8 +89,9 @@ private struct TranscriptionSettings: View {
                     }
                 }
                 .pickerStyle(.radioGroup)
+                if choseNotitia { notitiaRow }
             } footer: {
-                Text("Le moteur d'Apple reconnaît réellement la parole, sur ce Mac et sans Internet. Le moteur de démonstration rejoue un texte d'exemple, pour essayer l'application sans parler.")
+                Text("L'IA de Notitia et celle d'Apple transcrivent réellement la parole, sur ce Mac et sans Internet. Le moteur de démonstration rejoue un texte d'exemple, pour essayer l'application sans parler.")
             }
             Section {
                 Picker("Langue parlée", selection: $localeID) {
@@ -118,6 +123,28 @@ private struct TranscriptionSettings: View {
         .task(id: localeID) { await refreshStatus() }
         .onChange(of: engineID) { services.lendEngines() }
         .onChange(of: localeID) { services.lendEngines() }
+    }
+
+    @ViewBuilder
+    private var notitiaRow: some View {
+        if services.core.speech.isNotitia {
+            Label("L'IA de Notitia transcrit vos réunions", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        } else if !localeID.hasPrefix("fr") {
+            Label("L'IA de Notitia ne transcrit que le français pour l'instant. Apple transcrit cette langue.", systemImage: "info.circle")
+                .foregroundStyle(.secondary)
+        } else {
+            Label(refusal, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+    }
+
+    private var refusal: LocalizedStringKey {
+        switch services.core.speech.refusal {
+        case "missing": "Le modèle de Notitia n'est pas dans cette version de l'app. Apple transcrit en attendant."
+        case "unsupported": "L'IA de Notitia ne peut pas tourner sur ce Mac. Apple transcrit à sa place."
+        case "crashed": "L'IA de Notitia s'est arrêtée plusieurs fois. Apple transcrit jusqu'à la prochaine mise à jour."
+        default: "Le modèle de Notitia n'a pas pu être ouvert. Apple transcrit en attendant."
+        }
     }
 
     @ViewBuilder

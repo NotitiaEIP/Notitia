@@ -159,6 +159,17 @@ struct LendingTests {
         #expect(offer.first?["remote"] as? Bool == false)
     }
 
+    /// L'IA de Notitia d'abord : le cœur prend le premier moteur qui marche.
+    @Test func leModeleDeNotitiaPasseAvantLesMoteursPretes() throws {
+        let model = OfferedModel(name: "whisper-small-q5_1", runtime: "whisper",
+                                 path: "/data/user/0/com.example.notitia/files/models/ggml-small-q5_1.bin", build: "42-1764460800000")
+        let lending = Lending([LentEngine(name: "essai", kind: .speech(longestMs: 1000)) { _ in .failed }], models: [model]) {}
+        let offer = try #require(try JSONSerialization.jsonObject(with: Data(lending.offer.utf8)) as? [NSDictionary])
+        let expected = try #require(try BridgeFixture.json("models") as? [String: Any])["offer"] as? [NSDictionary]
+        #expect(offer.first == expected?.first)
+        #expect(offer.last?["name"] as? String == "essai")
+    }
+
     @Test func unMoteurInconnuOuBloqueEchoue() throws {
         let stuck = Lending([LentEngine(name: "essai", kind: .embedding) { _ in
             try? await Task.sleep(for: .seconds(30))
@@ -167,6 +178,50 @@ struct LendingTests {
         let request = #"{"type":"embed","texts":["a"]}"#
         #expect(stuck.run(engine: "autre", request: request, sound: Data()).contains("failed"))
         #expect(stuck.run(engine: "essai", request: request, sound: Data()).contains("failed"))
+    }
+}
+
+@Suite("IA de Notitia")
+struct NotitiaModelsTests {
+    @Test func prendLeModeleDeLAppPuisCeluiPoseALaMain() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "notitia-models-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundled = root.appending(path: "app", directoryHint: .isDirectory), byHand = root.appending(path: "main", directoryHint: .isDirectory)
+        for folder in [bundled, byHand] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let models = NotitiaModels(folders: [bundled, byHand], build: "1")
+
+        // Aucun fichier : le préféré est offert quand même, pour que le cœur dise qu'il manque.
+        #expect(models.offered().map(\.name) == ["whisper-small-q8_0"])
+
+        try Data().write(to: byHand.appending(path: "ggml-small-q8_0.bin"))
+        try Data().write(to: byHand.appending(path: "ggml-small-q5_1.bin"))
+        try Data().write(to: bundled.appending(path: "ggml-small-q8_0.bin"))
+        let offered = models.offered()
+        #expect(offered.map(\.name) == ["whisper-small-q8_0", "whisper-small-q5_1"])
+        #expect(offered.first?.path.contains("/app/") == true)
+        #expect(offered.last?.path.contains("/main/") == true)
+    }
+
+    @Test func leCoeurDitQuiTranscritEtPourquoi() throws {
+        let events = try #require(try BridgeFixture.json("models") as? [String: Any])["events"] as? [Any] ?? []
+        guard case .engines(_, let speech)? = CoreEvent.read(try BridgeFixture.text(events[0])) else {
+            Issue.record("les moteurs ne sont pas lus")
+            return
+        }
+        #expect(speech == SpeechStatus(engine: "gateway-transcribe", refusal: "missing"))
+        #expect(!speech.isNotitia)
+        #expect(SpeechStatus(engine: "whisper-small-q8_0").isNotitia)
+    }
+
+    /// Les noms de fichier ne s'inventent pas ici : ce sont ceux que le cœur connaît.
+    @Test func lesModelesSontCeuxDuCoeur() throws {
+        var root = URL(filePath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let source = try String(contentsOf: root.appending(path: "core/src/engine/known.rs"), encoding: .utf8)
+        for model in NotitiaModels.known {
+            #expect(source.contains("\"\(model.name)\""))
+            #expect(source.contains("\"\(model.file)\""))
+        }
     }
 }
 

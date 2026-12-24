@@ -57,7 +57,9 @@ final class Lending: CoreEngines {
     let offer: String
 
     /// `patience` : au-delà, le moteur est tenu pour bloqué. Le cœur attend la réponse, il attendrait toujours.
-    init(_ engines: [LentEngine], patience: TimeInterval = 600, onUnavailable: @escaping @Sendable () -> Void) {
+    ///
+    /// `models` : ceux que le cœur fait tourner lui-même, avant les moteurs prêtés, car il prend le premier qui marche.
+    init(_ engines: [LentEngine], models: [OfferedModel] = [], patience: TimeInterval = 600, onUnavailable: @escaping @Sendable () -> Void) {
         self.engines = Dictionary(engines.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         self.patience = patience
         self.onUnavailable = onUnavailable
@@ -77,7 +79,11 @@ final class Lending: CoreEngines {
             }
             return entry
         }
-        offer = Self.json(offered)
+        // Sans `remote` ni `longestMs` : le cœur refuserait toute l'offre (docs/adr/0018, point 3).
+        let own = models.map { model -> [String: Any] in
+            ["kind": "speech", "name": model.name, "runtime": model.runtime, "model": model.path, "build": model.build]
+        }
+        offer = Self.json(own + offered)
     }
 
     /// Sur un fil du cœur, jamais sur ceux de Swift Concurrency : l'attendre ici ne bloque aucune tâche.

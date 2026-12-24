@@ -124,7 +124,7 @@ struct MinutesCard: View {
                 ProgressView(value: min(Double(heardMs), Double(meeting.durationMs)), total: Double(max(meeting.durationMs, 1)))
             }
         case .waitingToHear:
-            Text("En attente de la transcription. Vérifiez que le modèle de la langue est installé dans Réglages › Transcription.")
+            Text("En attente de la transcription. Réglages › Transcription dit quel modèle est prêt.")
                 .foregroundStyle(.secondary)
         case .writing:
             HStack(spacing: Spacing.s) {
