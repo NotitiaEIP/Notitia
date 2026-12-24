@@ -97,7 +97,7 @@ Ce que les réponses ratées montrent :
 
 ## Plus tard
 
-- Format GGUF 4 bits, et note du modèle compressé (`run package --merged` s'arrête au modèle fusionné).
+- GGUF 4 bits, et note du modèle converti : `run package --gguf` écrit un GGUF 8 bits que le cœur fait tourner sur le téléphone, mais le jeu de test n'est rejoué qu'avant la conversion.
 - Compte rendu par tranches pour les réunions d'une heure (US-36). Le cœur découpe déjà une longue réunion (« Part 2 of 5 ») puis fusionne les résumés (`merging`) : l'atelier n'entraîne encore que la réunion entière.
 - Postes Recherche (vecteurs), Transcription (banc de mesure sur T-91) et Ordre du jour. Un poste nomme lui-même ses tests, ses erreurs et ses ciblages : l'atelier et le bulletin l'accueillent sans changement.
-- Côté app : un moteur local qui lit `fiche.json` pour savoir quel module tient quel poste.
+- Côté app : le cœur écrit les comptes rendus avec le GGUF (`docs/adr/0026-llama.md`) ; les réponses avec sources passent encore par un moteur prêté, et l'app ne lit pas encore `fiche.json` pour savoir quel module tient quel poste.
