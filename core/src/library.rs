@@ -1,9 +1,11 @@
+pub(crate) mod conflicts;
 pub(crate) mod devices;
 mod identity;
 mod index;
 pub(crate) mod link;
 mod organisation;
 pub(crate) mod pairing;
+pub(crate) mod ranked;
 mod sealed;
 mod searches;
 mod settings;
@@ -13,7 +15,7 @@ mod synced;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{fmt, io, mem};
 
@@ -21,22 +23,27 @@ use serde::Serialize;
 use time::UtcDateTime;
 
 use crate::audio::{self, AudioError};
+use crate::meeting::merge::Conflict;
 use crate::meeting::{
-    self, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace, TranscriptLine, key,
+    self, ActionId, Change, Due, Erase, Here, KeepAudio, Meeting, MeetingId, MinutesState, Stamper, Trace,
+    TranscriptLine, key,
 };
-use crate::people::{People, Roster};
+use crate::people::{PeopleChange, Roster};
 use crate::search::Suggestions;
 use crate::secret::Key;
 use crate::secret::noise::PublicKey;
 use crate::stage::{Able, Stage, Stages, every_passage_failed};
+pub use conflicts::{Line, MeetingLines, Side, Sides, Subject};
 use organisation::Kept;
 pub use organisation::{Filing, Organise, OrganiseError};
 use pairing::{Invitation, Known, Own};
+pub(crate) use ranked::lock;
+use ranked::{Rank, Ranked};
 pub use settings::Choice;
 use settings::Settings;
 use store::{Loaded, Store};
 use synced::Notes;
-pub use synced::{Address, Noted, Shown, Unread};
+pub use synced::{Address, Noted, Shown};
 
 // Called on the thread that asked for the change, once the meetings have changed and before their file is written:
 // a tick shows at once. It may read a meeting back. It must not ask for a change, which would wait for itself.
@@ -86,11 +93,11 @@ pub enum Event {
     Devices {
         devices: Vec<Linked>,
     },
-    // The values of meetings that two devices wrote and this one kept of only one, until the user reads them: at
-    // launch, and at each change. `device` is this one, as `kept` and `lost` name it.
+    // The values of meetings that two devices wrote and this one kept of only one, until the user reads them, named
+    // for the user: at launch, then when a conflict is noted or read, a device that names a side changes, or a meeting
+    // whose action a line names changes (docs/adr/0020-lien-entre-appareils.md, rule 38).
     Conflicts {
-        device: String,
-        conflicts: Vec<Unread>,
+        meetings: Vec<MeetingLines>,
     },
     // The meetings that came new from elsewhere and that the user has not opened here yet: at launch, and after the
     // change that brought one or the request that opened it. Kept on this device alone.
@@ -99,10 +106,10 @@ pub enum Event {
     },
     // How the user files the meetings: at launch, and at each change, made here or received.
     Organisation(Filing),
-    // Who is who, as the apps colour people: before the meetings at launch, then before any change of the meetings that
-    // moves a name or a colour, and after a removal, so that no app shows a name without its colour
-    // (docs/adr/0024-personnes.md).
-    People(People),
+    // Who is who, as the apps colour people: the whole table before the meetings at launch, then what moved, before any
+    // change of the meetings that moves a name or a colour and after a removal, so that no app shows a name without its
+    // colour, and once at the end of a synchronisation or a file read (docs/adr/0024-personnes.md).
+    People(PeopleChange),
     // The stage of every meeting that is not ready, once the engines of this device moved one: a meeting that changes
     // carries its own.
     Stages {
@@ -210,6 +217,9 @@ struct Told {
     files: Vec<MeetingId>,
     // The meeting it brought new from elsewhere: unopened, told after the change so that the app knows it already.
     arrived: Option<MeetingId>,
+    // The values of a meeting received that lost, noted once the change is told: no line names a text the app has
+    // not been told yet.
+    conflicts: Option<(MeetingId, Vec<Conflict>)>,
 }
 
 impl Told {
@@ -219,6 +229,15 @@ impl Told {
             *arrived = Some(origin.clone());
             self.arrived = Some(meeting.id.clone());
         }
+    }
+}
+
+// Held by a connection or a file read while it may receive meetings (Library::gather).
+pub(crate) struct Gathering(Arc<Library>);
+
+impl Drop for Gathering {
+    fn drop(&mut self) {
+        self.0.gathered();
     }
 }
 
@@ -241,37 +260,35 @@ pub struct Library {
     clock: Clock,
     elapsed: Elapsed,
     // The meetings whose file is behind. Held from a change to its file, so one change is made at a time: the
-    // events and the files follow the order of the changes.
-    behind: Mutex<BTreeSet<MeetingId>>,
+    // events and the files follow the order of the changes. Each lock below has its rank (ranked.rs), which says what
+    // it may be taken under.
+    behind: Ranked<BTreeSet<MeetingId>>,
     // Held only to read or to change a meeting, never across the disk or the listener: opening a meeting does not
     // wait for a write.
-    meetings: Mutex<Meetings>,
+    meetings: Ranked<Meetings>,
     // Held from a choice to its file and its event, so two choices are written and told in the order they are made.
-    // Never with another lock.
-    settings: Mutex<Chosen>,
-    // The key pair of this device, drawn at its first pairing: under its own lock, never with another.
-    identity: Mutex<Own>,
-    // "My devices", shared by the devices that are linked. Same.
-    devices: Mutex<Known>,
-    // What the synchronisations left on this device: taken after `behind` or `announcing`, never with another.
-    notes: Mutex<Notes>,
-    // How the user files the meetings, shared by the devices that are linked: taken after `behind`, never with another.
-    organisation: Mutex<Kept>,
-    // Who is who, as the apps last heard it: taken after `behind`, never with another.
-    people: Mutex<Roster>,
-    // Where each meeting stands, as the apps last heard it: taken after `behind`, and after `meetings` or alone.
-    stages: Mutex<Stages>,
-    // The QR being shown. Same.
-    invitation: Mutex<Option<Invitation>>,
-    // Held from reading "My devices" to telling them, so that two changes are told in the order they were made. Taken
-    // before the others, never with one held.
-    announcing: Mutex<()>,
-    // The words offered last, with what they were counted from: a count reads every meeting. Held for an instant,
-    // never with another lock.
-    suggested: Mutex<Option<(searches::Counted, Suggestions)>>,
-    // The audios a connection is receiving, so that one writes each. Held for an instant, never with another lock; a
-    // claim lets its audio go when it is dropped, which holds the registry on its own.
-    receiving: Arc<Mutex<BTreeSet<MeetingId>>>,
+    settings: Ranked<Chosen>,
+    // The key pair of this device, drawn at its first pairing.
+    identity: Ranked<Own>,
+    // "My devices", shared by the devices that are linked.
+    devices: Ranked<Known>,
+    // What the synchronisations left on this device.
+    notes: Ranked<Notes>,
+    // How the user files the meetings, shared by the devices that are linked.
+    organisation: Ranked<Kept>,
+    // Who is who, as the apps last heard it.
+    people: Ranked<Roster>,
+    // Where each meeting stands, as the apps last heard it.
+    stages: Ranked<Stages>,
+    // The QR being shown.
+    invitation: Ranked<Option<Invitation>>,
+    // Held from reading "My devices" to telling them, so that two changes are told in the order they were made.
+    announcing: Ranked<()>,
+    // The words offered last, with what they were counted from: a count reads every meeting. Held for an instant.
+    suggested: Ranked<Option<(searches::Counted, Suggestions)>>,
+    // The audios a connection is receiving, so that one writes each. Held for an instant; a claim lets its audio go
+    // when it is dropped, which holds the registry on its own.
+    receiving: Arc<Ranked<BTreeSet<MeetingId>>>,
 }
 
 impl Library {
@@ -382,19 +399,19 @@ impl Library {
             listener,
             clock,
             elapsed,
-            behind: Mutex::new(behind),
-            meetings: Mutex::new(meetings),
-            settings: Mutex::new(Chosen { settings, unwritten: false }),
-            identity: Mutex::new(Own::Unread),
-            devices: Mutex::new(known),
-            notes: Mutex::new(notes),
-            organisation: Mutex::new(organisation),
-            people: Mutex::new(people),
-            stages: Mutex::new(stages),
-            invitation: Mutex::new(None),
-            announcing: Mutex::new(()),
-            suggested: Mutex::new(None),
-            receiving: Arc::default(),
+            behind: Ranked::new(Rank::Behind, behind),
+            meetings: Ranked::new(Rank::Meetings, meetings),
+            settings: Ranked::new(Rank::Settings, Chosen { settings, unwritten: false }),
+            identity: Ranked::new(Rank::Identity, Own::Unread),
+            devices: Ranked::new(Rank::Devices, known),
+            notes: Ranked::new(Rank::Notes, notes),
+            organisation: Ranked::new(Rank::Organisation, organisation),
+            people: Ranked::new(Rank::People, people),
+            stages: Ranked::new(Rank::Stages, stages),
+            invitation: Ranked::new(Rank::Invitation, None),
+            announcing: Ranked::new(Rank::Announcing, ()),
+            suggested: Ranked::new(Rank::Suggested, None),
+            receiving: Arc::new(Ranked::new(Rank::Receiving, BTreeSet::new())),
         };
         library.tell_devices();
         library.tell_notes();
@@ -438,6 +455,8 @@ impl Library {
         let made = make(&mut told);
         // Before the listener is told: one that panics leaves the files to the next change, never unwritten.
         behind.extend(told.files);
+        // What the apps hear, in one order: who is who, then the change with the stages it moves, then what the notes
+        // say of it.
         if let Some(mut event) = told.event {
             self.stage(&mut event);
             let people = self.people_after(&event).map(Event::People);
@@ -450,6 +469,12 @@ impl Library {
             if let Event::Removed { meetings } = &event {
                 self.forget_notes(meetings);
                 self.forget_filed(meetings);
+            }
+            // Conflicts noted are told named from the meeting as it now is; without any, the lines it had may name an
+            // action it changed.
+            let noted = told.conflicts.is_some_and(|(meeting, conflicts)| self.note_conflicts(&meeting, &conflicts));
+            if let (false, Event::Changed { meeting, .. }) = (noted, &event) {
+                self.reread_conflicts(&meeting.id);
             }
         }
         if let Some(meeting) = told.arrived {
@@ -500,8 +525,8 @@ impl Library {
         }
     }
 
-    // Who is who once the meetings told by `event` have changed, when it is not what the apps last heard.
-    fn people_after(&self, event: &Event) -> Option<People> {
+    // What moved of who is who once the meetings told by `event` have changed.
+    fn people_after(&self, event: &Event) -> Option<PeopleChange> {
         let mut people = lock(&self.people);
         match event {
             Event::Listed { meetings, .. } => people.listed(meetings),
@@ -515,6 +540,22 @@ impl Library {
             | Event::Organisation(_)
             | Event::People(_)
             | Event::Stages { .. } => None,
+        }
+    }
+
+    // Meetings are about to be received together, by a synchronisation or a file read: who is who is made once, when the
+    // gathering is dropped, however the connection ends.
+    pub(crate) fn gather(self: &Arc<Self>) -> Gathering {
+        lock(&self.people).gather();
+        Gathering(Arc::clone(self))
+    }
+
+    // Under `behind`, as a change: told in the order of the changes, never between a meeting and its people.
+    fn gathered(&self) {
+        let _changes = lock(&self.behind);
+        let change = lock(&self.people).gathered();
+        if let Some(change) = change {
+            self.listener.on_event(&Event::People(change));
         }
     }
 
@@ -755,11 +796,6 @@ fn latest_first(a: &Meeting, b: &Meeting) -> Ordering {
     b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id))
 }
 
-// A listener of the app that panics must not lock the meetings away: nothing is left half changed under a lock.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Meetings {
     // What to tell, and the meetings whose file must follow. None when nothing changed.
     fn apply(&mut self, change: Change, here: &Here) -> Option<(Event, Vec<MeetingId>)> {
@@ -848,6 +884,13 @@ impl Meetings {
 
     fn deleted(&self, id: &MeetingId) -> bool {
         self.traced.contains(id) || self.put_away.contains(id)
+    }
+
+    // None when the meeting is gone, or its minutes, written again since, no longer hold the action.
+    fn action_text(&self, meeting: &MeetingId, action: &ActionId) -> Option<String> {
+        let entry = self.entries.iter().find(|entry| &entry.meeting.id == meeting)?;
+        let MinutesState::Written { minutes } = &entry.meeting.minutes else { return None };
+        minutes.actions.iter().find(|written| &written.id == action).map(|written| written.text.clone())
     }
 
     fn find(&mut self, id: &MeetingId) -> Option<(usize, &mut Entry)> {
@@ -1029,6 +1072,8 @@ mod tests {
     use time::macros::{date, utc_datetime};
 
     use super::*;
+    use std::sync::Mutex;
+
     use crate::audio::testing::chord;
     use crate::meeting::stamps::{keys, mark, marks, stamp};
     use crate::meeting::testing::{heard, id, line, meeting, written};

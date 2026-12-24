@@ -195,7 +195,7 @@ impl Library {
             Document::Meeting(meeting) => self.changing(|told| {
                 let id = meeting.id.clone();
                 let received = self.receive_meeting(meeting, origin, told)?;
-                self.note_conflicts(&id, &received.conflicts);
+                told.conflicts = Some((id, received.conflicts.clone()));
                 Ok(received)
             }),
             Document::Deleted { meeting, trace } => self.changing(|told| self.receive_trace(meeting, trace, told)),
@@ -555,6 +555,37 @@ mod tests {
         assert_eq!(phone.library.receive(copy, &Origin::first_sync()), Ok(Received::default()));
         let Some(Event::Changed { stage, .. }) = phone.told().pop() else { panic!("changed") };
         assert_eq!(stage, Stage::Ready);
+    }
+
+    // The lines named last, as the apps read them, and how many times they were told.
+    fn conflict_lines(device: &Device) -> (serde_json::Value, usize) {
+        let told = device.told();
+        let named: Vec<&Event> = told.iter().filter(|event| matches!(event, Event::Conflicts { .. })).collect();
+        let Some(Event::Conflicts { meetings }) = named.last() else { panic!("conflicts told") };
+        (serde_json::to_value(meetings).unwrap(), named.len())
+    }
+
+    // A conflict over an action may come before the minutes that hold it: its line names the action once they arrive,
+    // though they bring no conflict of their own.
+    #[test]
+    fn a_conflict_names_its_action_once_the_minutes_that_hold_it_arrive() {
+        let owed =
+            Meeting { recorded_on: Some(Device::called(2)), minutes: MinutesState::Writing, ..heard("recorded-1") };
+        let written = Meeting { minutes: crate::meeting::testing::written(&["Préparer la démo"]), ..owed.clone() };
+        let (phone, computer) = (Device::new(1, NOW, &[owed, meeting("recorded-2")]), Device::new(2, NOW, &[written]));
+        let lost = Conflict { what: "actions/0/done".into(), kept: Device::called(3), lost: Device::called(1) };
+        phone.library.note_told_conflicts(&id("recorded-1"), &[lost]);
+        let subject = |phone: &Device| conflict_lines(phone).0[0]["lines"][0]["subject"].clone();
+        assert_eq!(subject(&phone), json!({"of": "done"}), "no minutes hold the action yet");
+        let copy = computer.sent(&named("recorded-1")).unwrap();
+        let received = phone.library.receive(copy, &Origin::first_sync()).unwrap();
+        assert!(received.conflicts.is_empty());
+        assert_eq!(subject(&phone), json!({"of": "done", "text": "Préparer la démo"}));
+        // A meeting without conflicts names nothing again, nor a change that leaves the lines as they were.
+        let told = conflict_lines(&phone).1;
+        phone.library.apply(Change::Edit { meeting: id("recorded-2"), edit: Edit::Rename { title: "Point".into() } });
+        phone.library.apply(Change::Edit { meeting: id("recorded-1"), edit: Edit::Rename { title: "Revue".into() } });
+        assert_eq!(conflict_lines(&phone).1, told);
     }
 
     #[test]
@@ -986,11 +1017,15 @@ mod tests {
         assert_eq!(shown["folders"][0]["name"], "Clients");
         let told = phone.told();
         let noted = told.iter().rev().find_map(|event| match event {
-            Event::Conflicts { conflicts, .. } => Some(serde_json::to_value(conflicts).unwrap()),
+            Event::Conflicts { meetings } => Some(serde_json::to_value(meetings).unwrap()),
             _ => None,
         });
         let noted = noted.unwrap();
-        assert_eq!((noted[0]["meeting"].clone(), noted[0]["field"].clone()), (json!("recorded-1"), json!("tags")));
+        let line = &noted[0]["lines"][0];
+        assert_eq!(
+            (noted[0]["meeting"].clone(), line["subject"].clone()),
+            (json!("recorded-1"), json!({"of": "tags"}))
+        );
         // Received again, it tells and changes nothing.
         let before = phone.told().len();
         let again = phone.library.receive(computer.sent(&Name::Organisation).unwrap(), &Origin::first_sync()).unwrap();

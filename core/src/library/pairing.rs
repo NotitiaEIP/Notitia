@@ -1,9 +1,10 @@
 use std::io;
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 use time::{Duration, UtcDateTime};
 
 use super::devices::{Card, Devices, Linking};
+use super::ranked::Held;
 use super::store::Found;
 use super::{Event, Library, Linked, lock};
 use crate::secret::noise::{Identity, PublicKey, Secret};
@@ -82,7 +83,7 @@ pub(crate) enum Standing {
 
 impl Library {
     // The documents of the link, read again first if the last read failed.
-    pub(super) fn known(&self) -> MutexGuard<'_, Known> {
+    pub(super) fn known(&self) -> Held<'_, Known> {
         let mut known = lock(&self.devices);
         if known.access == Access::Unread {
             *known = Known::read(self.store.devices());
@@ -283,6 +284,7 @@ impl Library {
         });
         let devices = if open { linked.collect() } else { Vec::new() };
         self.listener.on_event(&Event::Devices { devices });
+        self.rename_conflicts();
     }
 
     // A QR for `name` to show: a secret drawn for it, which replaces the one before. None when nothing can be linked.

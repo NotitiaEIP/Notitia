@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::MutexGuard;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, UtcDateTime};
 
 use super::link::Received;
 use super::pairing::Access;
+use super::ranked::Held;
 use super::store::{Decoded, Found};
 use super::{Event, Library, LibraryError, lock};
 use crate::format::versioned;
@@ -468,7 +468,7 @@ impl Kept {
 // order of the changes. Then under its own lock, never with another.
 impl Library {
     // Read again first if the last read failed: the key of the app may have come back.
-    fn kept_organisation(&self) -> MutexGuard<'_, Kept> {
+    fn kept_organisation(&self) -> Held<'_, Kept> {
         let mut kept = lock(&self.organisation);
         if kept.access == Access::Unread {
             *kept = Kept::read(self.store.organisation());
@@ -537,7 +537,7 @@ impl Library {
     }
 
     // Told once let go, so that the app may read anything back.
-    fn tell_organisation(&self, kept: MutexGuard<'_, Kept>) {
+    fn tell_organisation(&self, kept: Held<'_, Kept>) {
         let filing = kept.organisation.shown(kept.is_open());
         drop(kept);
         self.listener.on_event(&Event::Organisation(filing));

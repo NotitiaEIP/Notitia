@@ -49,14 +49,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.example.notitia.meeting.ActionId
-import com.example.notitia.meeting.LinkedDevice
+import com.example.notitia.meeting.ConflictLine
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MeetingFiles
 import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
@@ -88,7 +86,6 @@ import com.example.notitia.ui.theme.reducedMotion
 import com.example.notitia.ui.theme.shareIcon
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import notitia.shared.generated.resources.Res
@@ -137,18 +134,14 @@ fun MinutesRoute(
     backLabel: String,
     backDescription: String,
     onBack: () -> Unit,
-    conflicts: List<MeetingConflict>,
-    thisDevice: String?,
-    // Their names, for the conflicts: read only while a meeting is open, since each sync tells them again.
-    devices: StateFlow<List<LinkedDevice>>,
-    onDismissConflicts: (List<MeetingConflict>) -> Unit,
+    conflicts: List<ConflictLine>,
+    onDismissConflicts: (List<ConflictLine>) -> Unit,
     // Sent to another device as a file, from the menu: not where this app cannot write one yet.
     files: MeetingFiles,
     // The screens' own, which recede under the sheet of the file.
     reveal: SheetReveal,
     modifier: Modifier = Modifier,
 ) {
-    val linked by devices.collectAsStateWithLifecycle()
     var sending by remember(meeting.id) { mutableStateOf(false) }
     val today = rememberToday()
     val now = remember(today) { Clock.System.now() }
@@ -180,7 +173,7 @@ fun MinutesRoute(
         onRewrite = onRewrite,
         transcript = transcript,
         revision = meeting.id to meeting.modifiedAt,
-        conflicts = conflictLines(meeting, conflicts, thisDevice, linked),
+        conflicts = conflicts,
         // The ones shown, not the meeting's: one noted since stays to be read.
         onDismissConflicts = { onDismissConflicts(conflicts) },
         onSend = if (files.canSend) ({ sending = true }) else null,

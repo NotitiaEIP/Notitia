@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
 import com.example.notitia.meeting.Arrived
+import com.example.notitia.meeting.ConflictLine
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.Meetings
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.People
@@ -54,7 +54,7 @@ class MeetingsViewModel(
 
     fun rewrite(id: String) = kept.rewrite(id)
 
-    fun dismissConflicts(meeting: String, shown: List<MeetingConflict>) = kept.dismissConflicts(meeting, shown)
+    fun dismissConflicts(meeting: String, shown: List<ConflictLine>) = kept.dismissConflicts(meeting, shown)
 
     fun opened(id: String) = kept.opened(id)
 
