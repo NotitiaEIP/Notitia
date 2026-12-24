@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import time
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
@@ -34,6 +36,23 @@ def most_advanced(folders):
 
 def local_checkpoints(checkpoints_dir):
     return [p for p in Path(checkpoints_dir).glob("checkpoint-*") if re.fullmatch(r"checkpoint-\d+", p.name)]
+
+
+def set_aside(checkpoints_dir, hub_dir):
+    """Puts the checkpoints of an earlier training out of the way of a new one: « --resume » and « run pack » take the
+    most advanced, which would be the old one until the new training has gone further."""
+    checkpoints_dir = Path(checkpoints_dir)
+    if local_checkpoints(checkpoints_dir):
+        # Dated, so that a training started twice does not lose the module of the one before.
+        name = f"{checkpoints_dir.name}-avant-{time.strftime('%Y%m%d-%H%M%S')}"
+        before, copies = checkpoints_dir.with_name(name), 1
+        while before.exists():
+            copies += 1
+            before = checkpoints_dir.with_name(f"{name}-{copies}")
+        checkpoints_dir.rename(before)
+        print(f"Points de sauvegarde de l'entraînement d'avant rangés dans {before.name}.")
+    # Only a copy of what the team repo holds.
+    shutil.rmtree(hub_dir, ignore_errors=True)
 
 
 def trained_adapter(run_dir, repo_id):

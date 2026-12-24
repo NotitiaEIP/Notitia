@@ -104,8 +104,8 @@ class WrittenCasesTest(unittest.TestCase):
         self.assertTrue(any(not c["target"]["actions"] and not c["target"]["decisions"] for c in found.values()))
         self.assertTrue(any(sum(a["owner"] is None for a in c["target"]["actions"]) >= 3 for c in found.values()))
         self.assertTrue(any({a["due"] is None for a in c["target"]["actions"]} == {True, False} for c in found.values()))
-        self.assertEqual(len(store.cases("answer")), 4)
-        self.assertEqual(sum(c["target"]["answer"] is None for c in store.cases("answer")), 2)
+        self.assertEqual(len(store.cases("answer")), 8)
+        self.assertEqual(sum(c["target"]["answer"] is None for c in store.cases("answer")), 4)
         self.assertTrue(any(len(c["truth"]["supporting"]) == 2 for c in store.cases("answer")))
 
 

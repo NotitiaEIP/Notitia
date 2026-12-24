@@ -1,6 +1,6 @@
 # L'atelier : ce qui est fait, comment le lancer, ce qui reste
 
-État au 2 décembre 2026. L'atelier vit maintenant dans le repo de l'app, dossier `training/` ; son historique Git détaillé reste dans l'ancien repo `notitia-training`. Le README décrit l'atelier en entier ; ce fichier dit ce qui a été réellement vérifié et ce qui reste à faire.
+État au 24 décembre 2026. L'atelier vit maintenant dans le repo de l'app, dossier `training/` ; son historique Git détaillé reste dans l'ancien repo `notitia-training`. Le README décrit l'atelier en entier ; ce fichier dit ce qui a été réellement vérifié et ce qui reste à faire.
 
 ## En bref
 
@@ -21,7 +21,19 @@ Le dépôt est devenu un atelier tout-en-un. Chaque travail que l'app confie à 
 
 Double-clic sur **`atelier.bat`** (sous Linux : `./atelier.sh`) : installation la première fois, `run check`, puis l'atelier sur http://127.0.0.1:8766.
 
-Sur le PC de ton pote, avec RTX, après un `git pull` : page Entraîner, bouton **Entraîner** avec « Tester à la fin » coché. Les notes puis le bulletin s'enchaînent seuls. Au terminal, c'est la même chose en trois commandes :
+### Le prochain entraînement, sur le PC avec la RTX 5070
+
+Il n'y a rien à préparer : les données et les réglages sont dans le repo.
+
+1. `git pull`, puis double-clic sur **`training/atelier.bat`**. La première fois, il installe tout, puis `run check` doit afficher la carte et « Mémoire GPU suffisante ».
+2. Facultatif : une clé DeepInfra dans `AI_API_KEY_TRAINING` du fichier `.env`. Sans elle, le module est entraîné et noté, mais le bulletin dit « Verdict impossible » : personne ne note les gros modèles auxquels le comparer.
+3. Page **Entraîner**, bouton **Entraîner**, « Tester à la fin » coché. Pas « Reprendre » : il continue un entraînement interrompu. Ne change pas le nom `notitia-proto` : l'app ne propose que les fichiers `notitia-*.gguf`.
+4. Laisse la fenêtre ouverte et le PC sur secteur. Les notes puis le bulletin s'enchaînent seuls.
+5. Dans `training/`, `.\run pack` écrit `outputs/notitia-proto-etape-<n>.zip` : envoie-le, avec le bulletin de `reports/`.
+
+Celui qui reçoit le zip lance, dans `training/`, `.\run unpack <fichier.zip>` puis `.\run package --gguf`. Le `LISEZMOI.md` du paquet donne les trois commandes qui posent le modèle sur un téléphone. Si `sentencepiece` manque, relance d'abord `install.bat`.
+
+Au terminal, l'étape 3 tient en trois commandes :
 
 ```
 .\run train
@@ -38,13 +50,22 @@ Si le bulletin dit « Prêt pour l'app » : `.\run board --promote run`, puis `.
 ## Les données aujourd'hui
 
 - **Compte rendu :** 340 réunions inventées, dont 337 sûres. Chaque réunion part d'un plan tiré au sort : la bonne réponse (décisions, actions, responsables, dates calculées par le code) est connue d'avance.
-- **Réponse avec sources :** 300 questions écrites sur ces réunions, dont 277 sûres.
-- **Pour le test :** 45 réunions, dont 22 écrites pour le test seulement le 27 et le 30 novembre (0,018 $), et 36 questions, dont 20 pour le test seulement. S'y ajoutent 10 cas écrits à la main (`data/<poste>/cases.jsonl`), jamais appris.
-- **À relire dans la page Données :** 1 réunion et 23 questions.
+- **Réponse avec sources :** 387 questions, dont 362 sûres : 318 pour l'entraînement, 44 pour le test.
+- **Pour le test :** 45 réunions, dont 22 écrites pour le test seulement le 27 et le 30 novembre (0,018 $), et 44 questions. S'y ajoutent 14 cas écrits à la main (`data/<poste>/cases.jsonl`), jamais appris.
+- **À relire dans la page Données :** 1 réunion et 25 questions.
+
+### Les questions, telles que le téléphone les pose
+
+Le 24 décembre, les 300 questions ont été reposées sous la forme de l'app. Avant, le module apprenait sur des phrases d'environ 15 mots, avec le prénom de celui qui parle ; le cœur lui donne des passages d'environ 70 mots, sans prénom, presque toujours quatre, tirés de plusieurs réunions.
+
+- **La réponse n'a pas changé**, seulement les passages et leurs numéros. Une relance à laquelle plus aucun passage ne répond a été retirée.
+- **87 questions où il faut se taire** ont été ajoutées : la question d'un autre exemple sans le passage qui y répond (59), un « qui » que rien ne nomme (4), une question sans rapport avec les réunions (24). Il faut se taire dans 43 % des questions apprises, à peu près autant avec que sans prénom affiché.
+- **26 questions étaient du mauvais côté** : elles ont rejoint celui de leur réunion, et un test vérifie qu'aucune question ne montre une réunion de l'autre côté.
+- **Ce que personne n'a relu :** cette conversion suit des règles écrites en code, et une partie seulement a été relue à la main. Le second modèle ne l'a pas revérifiée ; il relit les questions fabriquées depuis.
 
 ## Le premier module
 
-`notitia-proto`, entraîné le 2 décembre sur la RTX : 132 étapes, deux passages sur 283 réunions et 241 questions. 9 réunions plus longues que `max_length` ont été écartées. Le module pèse 35 Mo, et environ 1,1 Go en 4 bits avec Qwen3-1.7B ; il écrit 14 mots par seconde sur le PC qui l'a noté. Ces données sont celles du repo : `run train` sur ce jeu redonne les empreintes de sa fiche.
+`notitia-proto`, entraîné le 2 décembre sur la RTX : 132 étapes, deux passages sur 283 réunions et 241 questions. 9 réunions plus longues que `max_length` ont été écartées. Le module pèse 35 Mo, et environ 1,1 Go en 4 bits avec Qwen3-1.7B ; il écrit 14 mots par seconde sur le PC qui l'a noté. Les réunions sont celles du repo ; les questions ont changé de forme depuis, donc ses 88 % ne se comparent pas aux notes du prochain module. Sur les 44 questions d'aujourd'hui il a **74 %** : il répond toujours quand il le faut, mais ne se tait que 14 fois sur 24. C'est la note à battre.
 
 | Modèle | Compte rendu | Réponse avec sources |
 | --- | --- | --- |
@@ -75,7 +96,7 @@ Ce que les réponses ratées montrent :
 
 ## Ce qui a été vérifié
 
-- **Tests :** les 111 tests passent : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`
+- **Tests :** les 124 tests passent : `.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`
 - **Prompts :** ceux des deux postes sont identiques à ceux de l'app, et un test échoue si l'app change ou déplace le sien. Le compte rendu suit le cœur Rust (`core/src/minutes/prompt.rs`) : chaque décision et chaque action donne l'heure de sa ligne, et une décision sans ligne retrouvée est écartée, comme dans l'app.
 - **Tests de comportement :** les références de chaque échantillon et de chaque cas écrit à la main passent tous leurs tests ; une réponse qui nomme un volontaire anonyme, ou date une échéance floue, rate le bon test avec la bonne raison.
 - **Notes et références :** `run evaluate --references` a noté les deux gros modèles par DeepInfra. Au second passage, DeepSeek n'a pas été rappelé sur les questions : ses notes sur le même jeu ont servi telles quelles. Un gros modèle qui ne répond pas (coupure réseau, essayé le 27) est signalé, sans faire perdre les autres notes.
@@ -87,9 +108,9 @@ Ce que les réponses ratées montrent :
 ## Ce qui reste
 
 1. **Corriger ce que le bulletin du premier module montre :** les dates (`--focus dates`), puis les pièges `deja_fait` et `absent_cite`, et se taire quand les passages ne répondent pas (`--focus muettes`), avant de réentraîner.
-2. **26 questions du mauvais côté :** 10 questions d'entraînement sont tirées de réunions du test, et 16 questions de test de réunions d'entraînement. Le module voit donc quelques lignes de réunions de test pendant l'entraînement. Les nouvelles questions suivent leur réunion ; pour les anciennes, il faut décider de les déplacer, ce qui change le jeu de test des réponses.
+2. **Un modèle de vecteurs dans le cœur :** l'app cherche les passages d'une question par leurs vecteurs, et le cœur n'a pas encore de moteur pour les faire (`docs/adr/0023-recherche.md`). Sur Android et sur l'ordinateur, sans la passerelle de test, une question reste donc sans réponse, quel que soit le module (T-173, #441).
 3. **Peu de cas par piège :** les tests de pièges n'ont que 1 à 5 cas chacun. `run generate --task minutes --n 20 --for-test --focus pieges:<type>` en ajoute, environ 0,02 $ par piège.
-4. **Relire la réunion et les 23 questions à relire** dans la page Données (bouton « Garder » ou « Écarter »).
+4. **Relire la réunion et les 25 questions à relire** dans la page Données (bouton « Garder » ou « Écarter »).
 5. **Plus de données :** 340 réunions aujourd'hui ; 500 de plus par poste coûtent environ 0,45 $ (`run generate --task minutes --n 500`).
 6. **`run serve` avec un vrai téléphone :** jamais essayé. Android refuse le HTTP en clair par défaut, et l'app attend 60 s au plus : il faut le PC avec RTX et un tunnel HTTPS.
 7. **`run label` et les dates :** quand les deux modèles se trompent pareil sur une date, l'exemple passe « sûr » quand même. Vérifie les dates des exemples étiquetés.

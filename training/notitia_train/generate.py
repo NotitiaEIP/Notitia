@@ -8,6 +8,7 @@ from . import store, tasks
 from .config import load_config
 from .gateway import Gateway, GatewayError
 from .jobs import report
+from .tasks.passages import Shelf
 
 SET = "synthetic"
 
@@ -27,11 +28,14 @@ def next_seed(task_name):
 
 def corpus(test_ratio, for_test=False):
     """The meetings questions are drawn from: never a real one, whose words must not leave this computer, and only
-    meetings of the test side for questions kept for the test."""
+    meetings of the test side for questions kept for the test. `shelves` gives each meeting the passages of its own
+    side, so that a question never shows a line of the other."""
     meetings = [e for e in store.examples("minutes") if e["origin"] != "consented"]
     if for_test:
         meetings = [m for m in meetings if store.side(m, test_ratio) == "test"]
-    return {"minutes": meetings}
+    sides = {m["id"]: store.side(m, test_ratio) for m in meetings}
+    shelves = {side: Shelf(m for m in meetings if sides[m["id"]] == side) for side in set(sides.values())}
+    return {"minutes": meetings, "shelves": {meeting: shelves[side] for meeting, side in sides.items()}}
 
 
 def finish(task_name, example, meetings, test_ratio, seed, index, focus=None, for_test=False):
