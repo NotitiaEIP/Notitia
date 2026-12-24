@@ -321,7 +321,7 @@ function importPanel() {
   const [dayLabel, day] = field("Jour", { type: "date" });
   return h("div", { class: "stack", style: "border-top:var(--border);padding-top:16px" },
     textLabel, referenceLabel,
-    h("div", { class: "fields" }, originLabel, proofLabel, view.task === "minutes" ? dayLabel : null),
+    h("div", { class: "fields" }, originLabel, proofLabel, dayLabel),
     h("div", { class: "row spread" },
       h("span", { class: "tertiary" }, "Une vraie réunion reste sur ce PC, hors de Git."),
       h("button", { class: "button main", onclick: async () => {
@@ -778,7 +778,7 @@ function renderEssayer() {
     h("div", { class: "card stack" }, textLabel,
       h("div", { class: "stack tight" }, h("span", { class: "label" }, "Modèles"), modelChips),
       h("div", { class: "row spread", style: "align-items:flex-end" },
-        h("div", { class: "row", style: "align-items:flex-end" }, view.task === "minutes" ? dayLabel : null,
+        h("div", { class: "row", style: "align-items:flex-end" }, dayLabel,
           h("span", { class: "tertiary" }, "Le texte reste sur ce PC, sauf pour les modèles en ligne.")),
         h("button", { class: "button main big", onclick: () => start({ kind: "try", task: view.task, text: text.value, day: day.value, models: chosen() }, true) },
           `Essayer : ${p.title.toLowerCase()}`))),

@@ -54,6 +54,12 @@ def rust_template(source, constants, name, fills):
                   lambda m: m.group(0)[0] if not m.group(1) else values.get(m.group(1), m.group(0)), template)
 
 
+def rust_constant(source, name):
+    """The text of `const name: &str = "..."`, escapes read; None without it."""
+    found = re.search(rf'\bconst {name}: &str = "', source)
+    return rust_literal(source, found.end() - 1) if found else None
+
+
 def rust_constants(path):
     """The string and number constants of a Rust file and of the module that holds it (minutes/prompt.rs: minutes.rs)."""
     constants = {}
@@ -72,7 +78,9 @@ def app_template(task):
         return None
     source = path.read_text(encoding="utf-8")
     if path.suffix == ".rs":
-        return rust_template(source, rust_constants(path), task.APP_TEMPLATE, getattr(task, "APP_FILLS", {}))
+        # A prompt a function writes (minutes/prompt.rs), or one the core holds whole (search/answer.rs).
+        written = rust_template(source, rust_constants(path), task.APP_TEMPLATE, getattr(task, "APP_FILLS", {}))
+        return written if written is not None else rust_constant(source, task.APP_TEMPLATE)
     return kotlin_template(source, task.APP_TEMPLATE)
 
 
