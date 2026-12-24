@@ -36,7 +36,9 @@ if [ "$#" -eq 1 ]; then
 else
   lipo -create "$@" -output "$OUT/new/libnotitia_core.a"
 fi
-cargo run --quiet -p uniffi-bindgen -- generate "$1" --language swift --no-format --out-dir "$OUT/new"
+# Sans `--metadata-no-deps`, le générateur télécharge les crates de toutes les plateformes, Windows compris, et le build
+# reste figé sans rien dire si le réseau ne suit pas. Le pont n'a besoin que des crates du repo.
+cargo run -p uniffi-bindgen -- generate "$1" --language swift --no-format --metadata-no-deps --out-dir "$OUT/new"
 mv "$OUT/new/notitia_coreFFI.modulemap" "$OUT/new/module.modulemap"
 
 # Seulement ce qui a changé, pour qu'Xcode ne recompile pas l'app à chaque build.
