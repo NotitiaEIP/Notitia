@@ -139,14 +139,20 @@ impl Offer {
                     text.push(Arc::new(LentText { lent: lent(name, remote), window }));
                 }
                 Offered::Embedding { name, remote } => embedding.push(Arc::new(lent(name, remote))),
-                // Text and embeddings come with llama.cpp (T-105): until then, a model of them is not run.
                 Offered::Compiled { kind: Kind::Speech, name, runtime, model, build } => {
                     match compiled.speech(name.clone(), &runtime, &model, &build) {
                         Some(engine) => speech.push(engine),
                         None => unsupported.push(name),
                     }
                 }
-                Offered::Compiled { kind: Kind::Text | Kind::Embedding, name, .. } => unsupported.push(name),
+                Offered::Compiled { kind: Kind::Text, name, runtime, model, build } => {
+                    match compiled.text(name.clone(), &runtime, &model, &build) {
+                        Some(engine) => text.push(engine),
+                        None => unsupported.push(name),
+                    }
+                }
+                // No runtime of the core makes vectors yet: a model of them is told unsupported.
+                Offered::Compiled { kind: Kind::Embedding, name, .. } => unsupported.push(name),
             }
         }
         Catalogue::new(speech, text, embedding).unsupported(unsupported)

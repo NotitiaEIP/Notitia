@@ -45,6 +45,24 @@ int notitia_whisper_run(notitia_whisper *model, const float *samples, int count,
 // Times in hundredths of a second from the start of the window. `*text` stays valid until the next call.
 int notitia_whisper_segment(notitia_whisper *model, int segment, int64_t *from, int64_t *to, const char **text);
 
+// llama.cpp, only in a build with it (the feature `llama` of the crate).
+typedef struct notitia_llama notitia_llama;
+
+// `path` in UTF-8. On success, `*model` holds the model and a context of `context` tokens its calls reuse.
+int notitia_llama_open(const char *path, int context, int threads, notitia_stopped stopped, void *stop,
+                       notitia_llama **model);
+
+void notitia_llama_close(notitia_llama *model);
+
+// How many tokens `text` makes, the special ones of the chat template read as such.
+int notitia_llama_tokens(notitia_llama *model, const char *text, int *count);
+
+// The reply to `prompt`, the conversation as its chat template writes it: greedy, at most `longest` tokens, each token
+// already in the context made less likely by `repetition`, as transformers does. On success, `*reply` stays valid
+// until the next call.
+int notitia_llama_write(notitia_llama *model, const char *prompt, int longest, float repetition,
+                        notitia_stopped stopped, void *stop, const char **reply);
+
 #ifdef __cplusplus
 }
 #endif

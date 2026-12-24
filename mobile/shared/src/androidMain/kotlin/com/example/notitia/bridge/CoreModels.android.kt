@@ -17,14 +17,24 @@ private val whisper = listOf(
     "whisper-large-v3-turbo-q5_0" to "ggml-large-v3-turbo-q5_0.bin",
 )
 
+// The modules of the team's workshop (training/), run by llama.cpp in the core: named by when they were trained
+// (notitia-proto-20261209-1830-q8_0.gguf), so the latest comes first (docs/adr/0026-llama.md). Its name, without
+// .gguf, is the engine's: 64 characters at most, as the core asks.
+private val module = Regex("""notitia-[a-z0-9_-]{1,56}\.gguf""")
+
 // The model files of the core on this phone, beside the meetings in the app's private folder, out of every backup. The
 // store will deliver them (Play for On-device AI); in development, adb puts them there.
-fun coreModels(context: Context): List<OfferedModel> {
-    val folder = File(context.filesDir, "models")
-    val build = build(context)
-    return whisper.mapNotNull { (name, file) ->
+fun coreModels(context: Context): List<OfferedModel> = modelsIn(File(context.filesDir, "models"), build(context))
+
+internal fun modelsIn(folder: File, build: String): List<OfferedModel> {
+    val speech = whisper.mapNotNull { (name, file) ->
         File(folder, file).takeIf(File::isFile)?.let { OfferedModel(ModelKind.Speech, name, "whisper", it.path, build) }
     }
+    val modules = folder.listFiles { file -> file.isFile && module.matches(file.name) }.orEmpty()
+    val text = modules.sortedByDescending(File::getName).map {
+        OfferedModel(ModelKind.Text, it.nameWithoutExtension, "llama", it.path, build)
+    }
+    return speech + text
 }
 
 // The version and the time of the last install: a debug build installed again keeps its version, not its time.

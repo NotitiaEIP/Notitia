@@ -1,13 +1,34 @@
 // The models the core runs, in C and C++, behind safe functions: the one crate of the core that holds unsafe code, each
-// block saying why it holds. The core reaches it through its feature `whisper` (src/engine/whisper.rs).
-// docs/adr/0019-whisper.md.
+// block saying why it holds. The core reaches it through its features `whisper` (src/engine/whisper.rs) and `llama`
+// (src/engine/llama.rs). docs/adr/0019-whisper.md, docs/adr/0026-llama.md.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+use std::ffi::c_void;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(feature = "llama")]
+pub mod llama;
 mod sys;
 pub mod whisper;
 
 // The version of whisper.cpp the submodule is pinned at, written once: a submodule moved by hand fails a test.
 pub const WHISPER: &str = "1.9.6";
+
+// The commit of llama.cpp the submodule is pinned at, the one whisper.cpp builds with its own ggml: llama.cpp has no
+// version of its own between two releases. A submodule moved by hand fails a test.
+#[cfg(feature = "llama")]
+pub const LLAMA: &str = "a956a852c9c8bc1fb07206364838ddef299178c0";
+
+// Read by ggml between two steps of its work, on its own threads.
+extern "C" fn stopped(stop: *mut c_void) -> bool {
+    // SAFETY: `stop` is the flag a call borrows for all of its length; it is only read, and never unwinds.
+    unsafe { &*stop.cast::<AtomicBool>() }.load(Ordering::Relaxed)
+}
+
+fn flag(stop: &AtomicBool) -> *mut c_void {
+    ptr::from_ref(stop).cast_mut().cast()
+}
 
 // The instructions ggml is compiled with (build.rs): without one of them, the first model would end the app on an
 // instruction this processor does not know.

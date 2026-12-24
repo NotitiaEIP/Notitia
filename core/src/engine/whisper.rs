@@ -14,7 +14,7 @@ const LONGEST_MS: u32 = 30_000;
 
 // Two cores are left to the app: the microphone and the encoder of the recorder must keep up while a meeting is heard
 // live, or the recording is cut. Four at most until the phones are measured with more (docs/adr/0019-whisper.md).
-fn threads() -> usize {
+pub(super) fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |cores| cores.get()).saturating_sub(2).clamp(1, 4)
 }
 
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn this_machine_runs_whisper() {
         assert!(Whisper::supported().is_some());
-        assert_eq!(Runtimes::built_in().names(), ["whisper"]);
+        assert_eq!(Runtimes::built_in().names()[0], "whisper");
         assert_eq!(Whisper.version(), notitia_ggml::WHISPER);
     }
 }

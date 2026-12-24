@@ -1,4 +1,4 @@
-// The functions of shim/notitia.h, as declared there. Only src/whisper.rs calls them.
+// The functions of shim/notitia.h, as declared there. Only src/whisper.rs and src/llama.rs call them.
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -10,6 +10,12 @@ pub const FAILED: c_int = 4;
 // Opaque: its fields belong to the shim.
 #[repr(C)]
 pub struct Whisper {
+    _private: [u8; 0],
+}
+
+#[cfg(feature = "llama")]
+#[repr(C)]
+pub struct Llama {
     _private: [u8; 0],
 }
 
@@ -47,5 +53,31 @@ unsafe extern "C" {
         from: *mut i64,
         to: *mut i64,
         text: *mut *const c_char,
+    ) -> c_int;
+}
+
+#[cfg(feature = "llama")]
+unsafe extern "C" {
+    pub fn notitia_llama_open(
+        path: *const c_char,
+        context: c_int,
+        threads: c_int,
+        stopped: Stopped,
+        stop: *mut c_void,
+        model: *mut *mut Llama,
+    ) -> c_int;
+
+    pub fn notitia_llama_close(model: *mut Llama);
+
+    pub fn notitia_llama_tokens(model: *mut Llama, text: *const c_char, count: *mut c_int) -> c_int;
+
+    pub fn notitia_llama_write(
+        model: *mut Llama,
+        prompt: *const c_char,
+        longest: c_int,
+        repetition: f32,
+        stopped: Stopped,
+        stop: *mut c_void,
+        reply: *mut *const c_char,
     ) -> c_int;
 }

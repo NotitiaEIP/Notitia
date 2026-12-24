@@ -18,7 +18,7 @@ use crate::meeting::MeetingId;
 
 const VERSION: u32 = 1;
 
-// A call that ended the app this many times is not made again: its window is written unheard.
+// A call that ended the app this many times is not made again: its window is written unheard, its minutes failed.
 const STRIKES: u8 = 2;
 
 // A model that ended the app this many times in a row, no window heard in between, is refused until another file or
@@ -47,12 +47,15 @@ pub enum Cause {
 pub enum Call {
     Load { model: Key },
     Hear { model: Key, meeting: MeetingId, from_ms: u64 },
+    // One call of the minutes of a meeting, whichever part: a draft is not kept across launches, so a crash takes it
+    // up from its first part.
+    Write { model: Key, meeting: MeetingId },
 }
 
 impl Call {
     fn model(&self) -> &Key {
         match self {
-            Call::Load { model } | Call::Hear { model, .. } => model,
+            Call::Load { model } | Call::Hear { model, .. } | Call::Write { model, .. } => model,
         }
     }
 
@@ -66,7 +69,7 @@ struct Kept {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calling: Option<Value>,
-    // As written, whatever their kind: a newer app's (the minutes of T-105) are kept as they are.
+    // As written, whatever their kind: a newer app's are kept as they are.
     #[serde(default)]
     calls: Vec<Struck<Value>>,
     #[serde(default)]
@@ -129,8 +132,8 @@ impl Guard {
         let tripped = {
             let mut kept = self.kept.borrow_mut();
             let (call_counts, model_counts) = match (&call, cause) {
-                (_, Cause::Other) | (Call::Hear { .. }, Cause::Memory) => (false, false),
-                (Call::Hear { .. }, Cause::Crash) => (true, true),
+                (_, Cause::Other) | (Call::Hear { .. } | Call::Write { .. }, Cause::Memory) => (false, false),
+                (Call::Hear { .. } | Call::Write { .. }, Cause::Crash) => (true, true),
                 (Call::Load { .. }, Cause::Crash | Cause::Memory) => (false, true),
             };
             if call_counts {
@@ -154,7 +157,7 @@ impl Guard {
         strikes(&self.kept.borrow().calls, &call.value()) >= STRIKES
     }
 
-    // Its window written unheard: the edge has moved on, the call will not come again.
+    // Its window written unheard, or its minutes failed: the call will not come again unless the user asks.
     pub fn forget(&self, call: &Call) {
         let value = call.value();
         self.kept.borrow_mut().calls.retain(|struck| struck.of != value);
@@ -234,7 +237,7 @@ impl Drop for Calling<'_> {
         // A panic is no crash of the app, but the same fault: counted at once, as a launch would count it.
         if !self.ended && thread::panicking() {
             let mut kept = self.guard.kept.borrow_mut();
-            if let Call::Hear { .. } = self.call {
+            if let Call::Hear { .. } | Call::Write { .. } = self.call {
                 strike(&mut kept.calls, self.call.value());
             }
             strike(&mut kept.models, self.call.model().clone());
@@ -270,17 +273,19 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::tests::{open, recorded, recording, sentences, transcript};
+    use super::super::tests::{begin, open, recorded, recording, sentences, settles, transcript};
     use super::super::{Guarded, Pipeline, Shared, Worker};
     use super::testing::{died_during, file};
     use super::*;
-    use crate::engine::compiled::testing::{Fake, Heard, model_file};
+    use crate::engine::compiled::testing::{Fake, FakeText, Heard, model_file};
     use crate::engine::compiled::{Load, Refusal, Runtimes};
     use crate::engine::lent::testing::App;
     use crate::engine::lent::{Lender, Offer};
     use crate::engine::{Catalogue, Engines, Stop};
     use crate::library::lock;
     use crate::meeting::testing::id;
+    use crate::meeting::{Change, MinutesState};
+    use crate::recorder::State;
 
     // The engines of a session, a model of the fake runtime first, and every engines event as the app reads it.
     struct Session {
@@ -345,12 +350,16 @@ mod tests {
         let (_, library) = open(&folder);
         let model = key_of(&Session::new(&Fake::new()), &model_file(folder.path(), "model.bin"));
         let (hear, load) = (hear_call(&model, "recorded-1", 0), Call::Load { model: model.clone() });
+        let write = Call::Write { model: model.clone(), meeting: id("recorded-1") };
         // The call, the cause, then the faults counted against the call and against its model.
-        let cases: [(&Call, Option<Cause>, u8, u8); 7] = [
+        let cases: [(&Call, Option<Cause>, u8, u8); 10] = [
             (&hear, Some(Cause::Crash), 1, 1),
             (&hear, None, 1, 1),
             (&hear, Some(Cause::Memory), 0, 0),
             (&hear, Some(Cause::Other), 0, 0),
+            (&write, Some(Cause::Crash), 1, 1),
+            (&write, Some(Cause::Memory), 0, 0),
+            (&write, Some(Cause::Other), 0, 0),
             (&load, Some(Cause::Crash), 0, 1),
             (&load, Some(Cause::Memory), 0, 1),
             (&load, Some(Cause::Other), 0, 0),
@@ -433,7 +442,7 @@ mod tests {
             let guard = Guard::open(library.clone());
             assert_eq!((guard.crashed(), guard.judge(None)), (vec![], None), "{damaged}");
         }
-        let newer = json!({"type": "write", "model": "llama", "meeting": "recorded-1"});
+        let newer = json!({"type": "embed", "model": "llama", "meeting": "recorded-1"});
         let kept = json!({"version": 1, "calling": newer, "calls": [{"of": newer, "strikes": 1}], "models": []});
         fs::write(folder.path().join("call"), kept.to_string()).unwrap();
         let guard = Guard::open(library.clone());
@@ -549,7 +558,8 @@ mod tests {
         // Said by the app once the thread had read the signal, and before the thread read the offer that followed.
         lock(&shared.signal).cause = Some(Cause::Other);
         let catalogue = session.engines.current();
-        let guarded = worker.guarded(&id("recorded-1"), 0, catalogue.models().next().unwrap(), false, &Stop::default());
+        let hearing = |model: Key| hear_call(&model, "recorded-1", 0);
+        let guarded = worker.guarded(catalogue.models().next().unwrap(), hearing, false, &Stop::default());
         assert!(matches!(guarded, Guarded::Go(_)));
         drop(guarded);
         assert!(!worker.guard.suspect(&call), "swiped away: nobody's fault");
@@ -865,5 +875,78 @@ mod tests {
         let lines: Vec<bool> = transcript(&library, &meeting).iter().map(|line| line.text.is_some()).collect();
         assert_eq!(lines, [false, true]);
         assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, None);
+    }
+
+    // A model of the core that hears and one that writes, offered as the phone offers them. Their files written once:
+    // written again, they would be other models.
+    fn writing(folder: &TempDir) -> (Arc<Engines>, Arc<Fake>, Arc<FakeText>) {
+        let fake = Fake::new();
+        let text = FakeText::beside(&fake);
+        let engines = Arc::new(Engines::new(Runtimes::of(vec![fake.clone()]).writing(vec![text.clone()]), |_| {}));
+        let model = |name: &str| {
+            let path = folder.path().join(name);
+            if path.exists() { path.to_str().unwrap().to_owned() } else { model_file(folder.path(), name) }
+        };
+        let (ear, scribe) = (model("ear.bin"), model("scribe.gguf"));
+        let offer = json!([
+            {"kind": "speech", "name": "ear", "runtime": "fake", "model": ear, "build": "1"},
+            {"kind": "text", "name": "scribe", "runtime": "fake-text", "model": scribe, "build": "1"},
+        ]);
+        let lender: Arc<dyn Lender> = App::answering(&[]);
+        engines.offer(Offer::read(&offer.to_string()).unwrap(), &lender, || {});
+        (engines, fake, text)
+    }
+
+    fn summary(library: &Library, meeting: &MeetingId) -> Option<String> {
+        match library.meeting(meeting).unwrap().minutes {
+            MinutesState::Written { minutes } => Some(minutes.summary),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn minutes_a_model_of_the_core_writes_wait_for_the_recording_to_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        let (engines, fake, text) = writing(&folder);
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
+        let waker = pipeline.waker();
+        waker.recorded(&recording(&id("recorded-9"), 0));
+        begin(&library, "recorded-9", 120);
+        settles(&pipeline);
+        let heard = library.meeting(&meeting).unwrap();
+        assert_eq!((heard.transcribed_ms, heard.minutes), (None, MinutesState::Writing), "heard, not written");
+        assert_eq!(text.loads.load(Ordering::SeqCst), 0);
+        waker.recorded(&State::Idle);
+        settles(&pipeline);
+        assert_eq!(summary(&library, &meeting).as_deref(), Some("Écrit dans le cœur."));
+        assert_eq!(fake.most_alive.load(Ordering::SeqCst), 1, "one model in memory at a time");
+        assert_eq!(fake.alive.load(Ordering::SeqCst), 0, "and none once the work is done");
+        assert_eq!(file(&library), None, "no call under way, no fault counted");
+    }
+
+    #[test]
+    fn minutes_that_ended_the_app_twice_fail_and_are_written_again_when_asked() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        let (engines, _, _) = writing(&folder);
+        let scribe = engines.current().text().unwrap().model().unwrap().key().cloned().unwrap();
+        for _ in 0..2 {
+            died_during(&library, &Call::Write { model: scribe.clone(), meeting: meeting.clone() });
+            Guard::open(library.clone()).judge(Some(Cause::Crash));
+        }
+        drop(library);
+        let (_, library) = open(&folder);
+        let (engines, _, text) = writing(&folder);
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
+        settles(&pipeline);
+        assert_eq!(library.meeting(&meeting).unwrap().minutes, MinutesState::Failed);
+        assert_eq!(text.calls.load(Ordering::SeqCst), 0, "not called a third time");
+        assert!(library.change(Change::Rewrite { meeting: meeting.clone() }));
+        pipeline.changed();
+        settles(&pipeline);
+        assert!(summary(&library, &meeting).is_some());
     }
 }

@@ -1,11 +1,11 @@
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_int};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
-use crate::sys;
+use crate::{flag, stopped, sys};
 
 // Why a model is not open.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,16 +118,6 @@ pub struct Model {
 // SAFETY: the context and its state are only reached through &mut self, one call at a time, and whisper.cpp keeps no
 // state tied to the thread that opened them.
 unsafe impl Send for Model {}
-
-// Read by ggml between two steps of its work, on its own threads.
-extern "C" fn stopped(stop: *mut c_void) -> bool {
-    // SAFETY: `stop` is the flag a call borrows for all of its length; it is only read, and never unwinds.
-    unsafe { &*stop.cast::<AtomicBool>() }.load(Ordering::Relaxed)
-}
-
-fn flag(stop: &AtomicBool) -> *mut c_void {
-    ptr::from_ref(stop).cast_mut().cast()
-}
 
 impl Model {
     // Seconds and hundreds of megabytes: on the thread of the work. `stop` is read between two tensors.

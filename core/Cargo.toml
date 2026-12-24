@@ -39,6 +39,8 @@ testing = []
 # Whisper, heard in the core (src/engine/whisper.rs): the Android build and the Windows and Linux app turn it on, the
 # iPhone and the Mac not yet.
 whisper = ["dep:notitia-ggml"]
+# llama.cpp, writing in the core (src/engine/llama.rs): the minutes with no network, where whisper runs.
+llama = ["whisper", "notitia-ggml/llama"]
 
 [lints]
 workspace = true
@@ -48,9 +50,17 @@ workspace = true
 name = "whisper"
 required-features = ["whisper", "testing"]
 
+[[test]]
+name = "llama"
+required-features = ["llama", "testing"]
+
 [[example]]
 name = "hearing"
 required-features = ["whisper"]
+
+[[example]]
+name = "writing"
+required-features = ["llama"]
 
 # What the crates of the core share, written once.
 [workspace]

@@ -4,11 +4,16 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 # One crate in a build may link ggml: a second copy, as whisper-rs and llama-cpp-2 would bring, is refused by cargo
-# itself rather than by the linker, or by a crash at run time. llama.cpp (T-105) joins this crate, on the same ggml.
+# itself rather than by the linker, or by a crash at run time. llama.cpp joins this crate, on the same ggml.
 links = "ggml"
 
 # The models the core runs, in C and C++, behind safe functions: the one crate of the core that holds unsafe code.
-# whisper.cpp is the submodule whisper.cpp/, at the commit of its version (docs/adr/0019-whisper.md).
+# whisper.cpp is the submodule whisper.cpp/, at the commit of its version (docs/adr/0019-whisper.md); llama.cpp the
+# submodule llama.cpp/, at the commit whisper.cpp builds it with (docs/adr/0026-llama.md).
+
+[features]
+# llama.cpp and its text models: compiled only when asked, as it doubles the C++ to build.
+llama = []
 
 [build-dependencies]
 cmake = "0.1.58"

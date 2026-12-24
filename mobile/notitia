@@ -200,7 +200,7 @@ check_core() {
     CORE_MISSING+=("CMake $(catalog_version android-cmake) absent : dans Android Studio, Tools > SDK Manager > SDK Tools, coche « Show Package Details », puis CMake $(catalog_version android-cmake).")
   fi
   if ! command -v git >/dev/null 2>&1; then
-    CORE_MISSING+=("git absent : il récupère whisper.cpp, que le cœur compile (https://git-scm.com).")
+    CORE_MISSING+=("git absent : il récupère whisper.cpp et llama.cpp, que le cœur compile (https://git-scm.com).")
   fi
 
   [ "${#CORE_MISSING[@]}" -eq 0 ]
@@ -212,8 +212,8 @@ sdk_cmake() {
   if [ -x "$bin/cmake" ] || [ -x "$bin/cmake.exe" ]; then printf '%s\n' "$bin"; fi
 }
 
-# whisper.cpp, at the commit the repo pins: fetched once, then only when the pin moves.
-fetch_whisper() {
+# whisper.cpp and llama.cpp, at the commits the repo pins: fetched once, then only when a pin moves.
+fetch_ggml() {
   bash "$CORE_DIR/ggml/fetch.sh"
 }
 
@@ -223,8 +223,8 @@ need_core() {
     for line in "${CORE_MISSING[@]}"; do bad "$line"; done
     die "Le cœur Rust ne peut pas se construire sur cette machine : installe ce qui manque au-dessus, puis relance."
   fi
-  fetch_whisper \
-    || die "whisper.cpp n'a pas pu être récupéré (message au-dessus) : vérifie la connexion, puis relance."
+  fetch_ggml \
+    || die "whisper.cpp et llama.cpp n'ont pas pu être récupérés (message au-dessus) : vérifie la connexion, puis relance."
 }
 
 # What this machine lacks to build the C++ of the core for itself, as ./notitia check does, and nothing when it has
@@ -527,10 +527,10 @@ EOF
 
   if check_core; then
     ok "Cœur Rust : rustup, cargo-ndk $(catalog_version cargo-ndk), NDK $(catalog_version android-ndk), CMake $(catalog_version android-cmake)"
-    if fetch_whisper; then
-      ok "whisper.cpp au commit épinglé $(git -C "$CORE_DIR/ggml/whisper.cpp" rev-parse --short HEAD)"
+    if fetch_ggml; then
+      ok "whisper.cpp et llama.cpp aux commits épinglés $(git -C "$CORE_DIR/ggml/whisper.cpp" rev-parse --short HEAD) et $(git -C "$CORE_DIR/ggml/llama.cpp" rev-parse --short HEAD)"
     else
-      bad "whisper.cpp n'a pas pu être récupéré (message au-dessus) : vérifie la connexion, puis relance."
+      bad "whisper.cpp et llama.cpp n'ont pas pu être récupérés (message au-dessus) : vérifie la connexion, puis relance."
       fail=1
     fi
   else

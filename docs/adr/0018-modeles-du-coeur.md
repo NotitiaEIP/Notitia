@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 28 novembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 1er décembre 2026 par T-116 (#305) : la clé d'un modèle garde le nom de son fichier, plus son dossier |
+| Modifiée | Le 1er décembre 2026 par T-116 (#305) : la clé d'un modèle garde le nom de son fichier, plus son dossier. Le 9 décembre 2026 par T-105 (#285) : le contrat s'étend au texte, et les modèles choisis pour entendre et pour écrire restent tous deux en mémoire d'un pas à l'autre ([ADR 0026](0026-llama.md)) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-83 (#248). Le moteur retenu est dans l'[ADR 0019](0019-whisper.md) |
@@ -112,6 +112,6 @@ Les tests le prouvent aussi, chacun cassé à la main pour le voir échouer :
 - Sans `exited`, un arrêt ordinaire en plein calcul compte comme une faute : sur l'iPhone, une app tuée deux fois au même passage perd sa fenêtre. Sur l'ordinateur, seuls une coupure de courant ou un `kill -9` le font.
 
 **Ce qui reste ouvert.**
-- **T-105** : llama.cpp, la garde de l'appel `Write`, et la règle qui empêche d'échanger les deux modèles à chaque fenêtre pendant un enregistrement.
+- **T-105** : llama.cpp, la garde de l'appel `Write`, et la règle qui empêche d'échanger les deux modèles à chaque fenêtre pendant un enregistrement. Fait par l'[ADR 0026](0026-llama.md).
 - **Le choix du modèle selon la mémoire du téléphone**, et une demande `release` sur `onTrimMemory`.
 - **La cause de l'arrêt sur l'iPhone** (MetricKit la donne le lendemain seulement) et sur l'ordinateur.
