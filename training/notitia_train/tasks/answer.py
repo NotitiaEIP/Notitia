@@ -6,7 +6,8 @@ from datetime import date
 
 from .checks import Check
 from .minutes import WEEKDAYS
-from .text import f1, sentences, stems
+from .passages import MOST_SOURCES
+from .text import f1, plain, sentences, stems
 
 NAME = "answer"
 TITLE = "Réponse avec sources"
@@ -25,7 +26,7 @@ SYSTEM = (
 )
 
 FOLLOW_UP, NOTHING = "FOLLOW-UP:", "NOTHING"
-MAX_SOURCES, MAX_FOLLOW_UPS = 4, 2
+MAX_SOURCES, MAX_FOLLOW_UPS = MOST_SOURCES, 2
 
 METRICS = [
     ("score", "Note", "percent"),
@@ -251,7 +252,7 @@ MIN_PASSAGE_WORDS = 8
 
 
 def _dated(meeting):
-    return [{**line, "day": meeting["input"]["day"]} for line in meeting["input"]["lines"]]
+    return [{**line, "day": meeting["input"]["day"], "meeting": meeting["id"]} for line in meeting["input"]["lines"]]
 
 
 def _passage(line):
@@ -303,8 +304,93 @@ def plan(seed, index, meetings, focus=None):
             "answerable": answerable, "follow_ups": rng.choice([0, 1, 1, 2]) if answerable else 0}
 
 
+# --- The same question, with the passages the phone would find ---------------------------------
+
+# A passage may answer when it holds this share of what the answer adds to the question. Failing that, this share of
+# the question itself: less is let through when the right reply is to say nothing.
+TOLD, ASKED, ASKED_SILENT = 1 / 3, 3 / 4, 1 / 2
+ASKING = stems("qui que quoi quand où comment pourquoi combien quel quelle quels quelles est-ce")
+# A user with few meetings has fewer than MAX_SOURCES passages: so do some examples.
+FEWER = 0.1
+
+
+def _share(words, held):
+    return len(words & held) / len(words) if words else 0.0
+
+
+def _may_answer(passage, question, answer, silent):
+    asked, held = stems(question) - ASKING, stems(f"{passage['name'] or ''} {passage['text']}")
+    told = stems(CITATION.sub("", answer or "")) - asked
+    return _share(told, held) >= TOLD or _share(asked, held) >= (ASKED_SILENT if silent else ASKED)
+
+
+def untold(words, passages, meeting):
+    """The speakers `words` names that no passage says: only the name before a passage would tell them."""
+    said = set(plain(" ".join(p["text"] for p in passages)).split())
+    named = set(plain(words).split())
+    speakers = {line["speaker"] for line in meeting["input"]["lines"] if line.get("speaker")}
+    return sorted(name for name in speakers if set(plain(name).split()) <= named - said)
+
+
+def on_phone(question, target, sources, nearby, shelf, rng, hidden=None):
+    """(passages, supporting, target) as the core would ask it: whole passages, no name for who speaks, and the closest
+    to the question beside those that answer.
+
+    `sources` are the lines the answer cites, by number; `nearby`, lines known not to answer. Without an answer, the
+    passages around `sources` are kept out, and `hidden` is what they answered. The names come back where the question
+    or its answer, hidden or not, names a speaker nobody says aloud, as the core will write them once the voices have a
+    name (E2): silent or not, so that a name in sight tells nothing of the reply.
+    """
+    answer, silent = target.get("answer"), not target.get("answer")
+    held = {n: shelf.holding(line["meeting"], line["at"]) for n, line in sources.items()}
+    named = any(untold(f"{question} {answer or hidden or ''}", held.values(), shelf.meetings[line["meeting"]])
+                for line in sources.values())
+    if named:
+        held = {n: shelf.holding(line["meeting"], line["at"], named=True) for n, line in sources.items()}
+    # The passage before and the one after often go on about the same thing.
+    around = [p for source in held.values() for p in shelf.around(source, named)] if silent else []
+    chosen = [] if silent else [p for n, p in enumerate(held.values()) if p not in list(held.values())[:n]]
+
+    def take(offered):
+        for passage in offered:
+            if len(chosen) == MAX_SOURCES:
+                break
+            if passage not in chosen + around and not _may_answer(passage, question, hidden or answer, silent):
+                chosen.append(passage)
+    take(shelf.holding(line["meeting"], line["at"], named) for line in nearby if line["meeting"] in shelf.meetings)
+    if not chosen or rng.random() >= FEWER:
+        take(shelf.closest(question, named))
+        # The core always finds passages, however far from the question.
+        take(shelf.any(rng, named))
+    if not chosen:
+        raise ValueError("aucun passage pour cette question")
+    # The core puts the closest first: where the answer stands would then give it away.
+    rng.shuffle(chosen)
+    passages = [{key: p[key] for key in ("day", "name", "text")} for p in chosen]
+    if silent:
+        return passages, [], {"answer": None, "follow_ups": []}
+    numbers = {n: chosen.index(p) + 1 for n, p in held.items()}
+    follow_ups = [q for q in target.get("follow_ups") or [] if _answered_by(q, passages, shelf, sources, named)]
+    return passages, sorted(set(numbers.values())), {"answer": renumbered(answer, numbers), "follow_ups": follow_ups}
+
+
+def _answered_by(question, passages, shelf, sources, named):
+    """Whether a follow-up still has its passage, and names nobody the passages leave unnamed."""
+    if not named and any(untold(question, passages, shelf.meetings[line["meeting"]]) for line in sources.values()):
+        return False
+    return any(_share(stems(question) - ASKING, stems(p["text"])) >= ASKED_SILENT for p in passages)
+
+
+def renumbered(answer, numbers):
+    """The answer with its sources under their new numbers; a number that is no longer there loses its citation."""
+    def moved(match):
+        kept = list(dict.fromkeys(numbers[n] for n in map(int, re.findall(r"\d+", match.group(0))) if n in numbers))
+        return f"[{', '.join(map(str, kept))}]" if kept else ""
+    return re.sub(r"\s+([.,;])", r"\1", CITATION.sub(moved, answer))
+
+
 def make_example(gateway, teacher, seed, index, corpus, focus=None):
-    """One question written on known passages, then answered again by a second model: sure only when both agree."""
+    """One question written on known lines, asked again of a second model as the phone would: sure only when both agree."""
     spec = plan(seed, index, corpus["minutes"], focus)
     shown = [(line, True) for line in spec["supporting"]] + [(line, False) for line in spec["distractors"]]
     random.Random(f"answer-order-{seed}-{index}").shuffle(shown)
@@ -334,12 +420,12 @@ def make_example(gateway, teacher, seed, index, corpus, focus=None):
     written = parse(answer, len(passages))
     if written is None or set(written["cited"]) != set(supporting):
         problems.append("la réponse du professeur ne cite pas exactement les passages prévus")
-    if spec["answerable"]:
-        target = {"answer": answer, "follow_ups": follow_ups}
-    else:
-        # The question stays, the passages that answered it go: the right reply is now to say nothing.
-        passages = [p for n, p in enumerate(passages, 1) if n not in supporting]
-        supporting, target = [], {"answer": None, "follow_ups": []}
+    # Unanswerable, the question stays and the passages that answered it go: the right reply is now to say nothing.
+    target = {"answer": answer if spec["answerable"] else None, "follow_ups": follow_ups}
+    lines = [line for line, _ in shown]
+    passages, supporting, target = on_phone(
+        question, target, {n: lines[n - 1] for n in supporting}, spec["distractors"],
+        corpus["shelves"][spec["meeting"]], random.Random(f"answer-phone-{seed}-{index}"), hidden=answer)
     example = {
         "id": f"answer-syn-{seed}-{index:05d}",
         "task": NAME,

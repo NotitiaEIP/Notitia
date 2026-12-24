@@ -137,7 +137,12 @@ Les exemples sont inventés, mais leur bonne réponse est connue d'avance :
 
 Deux pièges viennent tout droit de l'app : elle ne sait pas qui parle, donc un « je m'en occupe » ne donne **aucun responsable** ; et elle attend une date `AAAA-MM-JJ`, que le modèle doit calculer à partir du jour de la réunion.
 
-Les questions du poste Réponse se fabriquent sur les réunions déjà là : le code choisit les passages qui répondent et ceux qui font diversion, et retire parfois les bons pour que la bonne réponse soit de se taire.
+Les questions du poste Réponse se fabriquent sur les réunions déjà là, en deux temps :
+
+1. **La question s'écrit sur des phrases précises** : le code choisit celles qui répondent et celles qui font diversion, le professeur écrit la question et sa réponse.
+2. **Elle est reposée comme le téléphone la pose** (`tasks/passages.py`, repris de `core/src/search/`) : des passages d'environ 80 mots, quatre au plus, venus de plusieurs réunions, sans le nom de celui qui parle. Les bons sont parfois retirés : la bonne réponse est alors de se taire. C'est cette forme que le second modèle relit et que le module apprend.
+
+Les noms ne sont montrés que si la question ou sa réponse en dépend, comme l'app les écrira quand elle distinguera les voix (E2). Un test échoue si le cœur change la taille ou le nombre de ses passages. À la place des vecteurs de l'app, l'atelier choisit les passages proches par leurs mots communs.
 
 Chaque lancement prend une **graine neuve** : il apporte toujours des exemples nouveaux. `--seed` reprend une génération interrompue.
 
@@ -169,7 +174,7 @@ Par défaut, un exemple va d'un côté ou de l'autre selon son identifiant (10 %
 `data/<poste>/cases.jsonl` réunit des cas que le générateur fabrique mal. Ils ne sont jamais appris, et toujours notés avec le jeu de test, par le module comme par les gros modèles :
 
 - **Compte rendu :** une réunion où rien n'est décidé ni promis ; une réunion pleine de mots anglais, au résumé attendu en français ; trois volontaires sans prénom ; une échéance floue et une précise ; une idée refusée puis une vraie décision ; une absente citée deux fois.
-- **Réponse avec sources :** deux passages qui se contredisent sur une date ; une réponse en deux passages ; le mot de la question présent mais pas la réponse ; un responsable jamais nommé.
+- **Réponse avec sources :** deux passages qui se contredisent sur une date ; une réponse en deux passages ; le mot de la question présent mais pas la réponse ; un responsable jamais nommé. Puis quatre sous la forme du téléphone, en longs passages sans nom : une question sans rapport avec les réunions, une date changée par une réunion plus récente, un volontaire que rien ne nomme, une réponse au milieu d'un passage.
 
 ### Ajouter des exemples venus d'ailleurs
 
@@ -329,6 +334,8 @@ Pour essayer un module dans la vraie app sans le poser sur le téléphone, `run 
 
 ## Reprendre l'entraînement d'un collègue
 
+**Entraîner** part de zéro et range les points de sauvegarde de l'entraînement d'avant dans `outputs/<nom>/checkpoints-avant-<date>/`, à supprimer à la main ; **Reprendre** (`--resume`) continue un entraînement interrompu.
+
 Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le module LoRA, l'état de l'optimiseur et l'étape atteinte. Dans tous les cas, commence par `git pull` : même code, mêmes réglages, mêmes données.
 
 **Avec Hugging Face** (automatique) : chaque point de sauvegarde part sur le dépôt privé. Sur l'autre machine, `run train --resume` le télécharge et repart de cette étape.
@@ -354,7 +361,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 ## Ordres de grandeur
 
 - Une réunion écrite d'après son plan et relue par deux modèles coûte environ 0,001 $, soit 0,10 $ les 100 ; une question, dix fois moins. Le coût estimé s'affiche avant de lancer, le coût réel à la fin.
-- Au 2 décembre : 337 réunions sûres (dont 45 pour le test) et 277 questions sûres (dont 36 pour le test), plus 10 cas écrits à la main.
+- Au 24 décembre : 337 réunions sûres (dont 45 pour le test) et 362 questions sûres (dont 44 pour le test), plus 14 cas écrits à la main.
 - Sur le jeu de test du 2 décembre, DeepSeek V4 Flash a 60 % au compte rendu et 89 % aux réponses ; Mistral Small 24B, 78 % et 98 %. Qwen3-1.7B sans entraînement a 32 % et 69 %, et le premier module, `notitia-proto`, 91 % et 88 % (voir `docs/atelier-suite.md`).
 - Le test rapide prend une à deux minutes sur un processeur, une fois les modèles téléchargés.
 - Sans carte NVIDIA, Qwen3-1.7B écrit un compte rendu en une minute environ.
