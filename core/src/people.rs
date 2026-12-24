@@ -3,11 +3,13 @@
 // takes a colour in the order their name first appears. docs/adr/0024-personnes.md.
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem;
 
 use serde::Serialize;
 use time::UtcDateTime;
 
 use crate::meeting::{ActionId, Meeting, MeetingId, MinutesState};
+use crate::retold::Retold;
 
 /// As many as the palette of each theme holds (DESIGN.md, « Les locuteurs »): the first nine people have nine colours.
 pub const PERSON_COLOURS: u8 = 9;
@@ -93,7 +95,49 @@ pub struct Named {
 impl People {
     /// The table of `meetings`, whatever their order.
     pub fn of<'a>(meetings: impl IntoIterator<Item = &'a Meeting>) -> Self {
-        made(&meetings.into_iter().map(Said::of).collect())
+        made(&meetings.into_iter().map(Said::of).collect()).0
+    }
+}
+
+/// What the apps are told of who is who: the whole table the first time, then only what changed since they last heard
+/// it, the people of the meetings whose list moved, the meetings that left the table, and the colour of every spelling
+/// only when one moved. So that a change, or a meeting received, is told in the size of what it changed.
+///
+/// Product rule 1: outside the tests it has no `Debug`, so no log can print a name.
+#[derive(Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Debug))]
+pub struct PeopleChange {
+    // The table told is all of it: what the app held is replaced.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    whole: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    colours: Option<BTreeMap<String, u8>>,
+    meetings: BTreeMap<MeetingId, Vec<Named>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gone: Vec<MeetingId>,
+}
+
+impl PeopleChange {
+    fn between(before: Option<&People>, made: &People) -> Self {
+        let Some(before) = before else {
+            return Self {
+                whole: true,
+                colours: Some(made.colours.clone()),
+                meetings: made.meetings.clone(),
+                gone: Vec::new(),
+            };
+        };
+        let meetings = made
+            .meetings
+            .iter()
+            .filter(|(id, named)| before.meetings.get(*id) != Some(*named))
+            .map(|(id, named)| (id.clone(), named.clone()));
+        Self {
+            whole: false,
+            colours: (before.colours != made.colours).then(|| made.colours.clone()),
+            meetings: meetings.collect(),
+            gone: before.meetings.keys().filter(|id| !made.meetings.contains_key(*id)).cloned().collect(),
+        }
     }
 }
 
@@ -112,15 +156,16 @@ impl Said {
     }
 }
 
-fn made(said: &BTreeMap<MeetingId, Said>) -> People {
+// The table, and the colour of each person by their key.
+fn made(said: &BTreeMap<MeetingId, Said>) -> (People, HashMap<String, u8>) {
     // The oldest first. The identifier settles a tie, so that the colours do not depend on the order of the list.
     let mut oldest: Vec<(&MeetingId, &Said)> = said.iter().collect();
     oldest.sort_by_key(|(id, said)| (said.started_at, *id));
-    let mut ranks: HashMap<&str, u8> = HashMap::new();
+    let mut ranks: HashMap<String, u8> = HashMap::new();
     let mut colours = BTreeMap::new();
     for (key, name) in oldest.iter().flat_map(|(_, said)| &said.names) {
-        let next = (ranks.len() % usize::from(PERSON_COLOURS)) as u8;
-        let colour = *ranks.entry(key).or_insert(next);
+        let next = next_colour(&ranks);
+        let colour = *ranks.entry(key.clone()).or_insert(next);
         colours.entry(name.clone()).or_insert(colour);
     }
     let meetings = said
@@ -128,13 +173,18 @@ fn made(said: &BTreeMap<MeetingId, Said>) -> People {
         .map(|(id, said)| (id.clone(), in_meeting(&said.names, &ranks)))
         .filter(|(_, named)| !named.is_empty())
         .collect();
-    People { colours, meetings }
+    (People { colours, meetings }, ranks)
+}
+
+// The colour of the next person met: past nine, they come round again.
+fn next_colour(ranks: &HashMap<String, u8>) -> u8 {
+    (ranks.len() % usize::from(PERSON_COLOURS)) as u8
 }
 
 // Each person once, in the order of the names and in the spelling the meeting first wrote. Each keeps the colour of
 // their person unless someone before took it, then takes the next one free, in this meeting only. Past nine people,
 // the colours come round again.
-fn in_meeting(names: &[(String, String)], ranks: &HashMap<&str, u8>) -> Vec<Named> {
+fn in_meeting(names: &[(String, String)], ranks: &HashMap<String, u8>) -> Vec<Named> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut taken = [false; PERSON_COLOURS as usize];
     let mut named: Vec<Named> = Vec::new();
@@ -158,48 +208,119 @@ fn in_meeting(names: &[(String, String)], ranks: &HashMap<&str, u8>) -> Vec<Name
     named
 }
 
-// The table as the apps last heard it, and what it was made from. Held by the library under its lock of changes.
+/// The table as the apps last heard it, and what it was made from: the library tells what each change of the meetings
+/// changes of it. While meetings are gathered, by a synchronisation or a file read, the table is made once, at the end:
+/// made after each meeting received, it would cost the square of their number (docs/adr/0024-personnes.md). Each
+/// meeting received meanwhile is told with its people, in the colours known and the next ones for a person met first, so
+/// that no name ever shows without its colour; the end tells what the table, made whole, changes of that.
 #[derive(Default)]
-pub(crate) struct Roster {
+pub struct Roster {
     said: BTreeMap<MeetingId, Said>,
-    told: Option<People>,
+    told: Retold<People>,
+    // The colour of each person as the table last made gave it, and of those met since while gathering.
+    ranks: HashMap<String, u8>,
+    // The gatherings open, and whether a meeting changed since the first opened.
+    gathering: usize,
+    gathered: bool,
 }
 
 impl Roster {
-    // Every meeting, as the list tells them: at launch, and when the samples are lent.
-    pub(crate) fn listed(&mut self, meetings: &[Meeting]) -> Option<People> {
+    /// Every meeting, as the list tells them: at launch, and when the samples are lent.
+    pub fn listed(&mut self, meetings: &[Meeting]) -> Option<PeopleChange> {
         self.said = meetings.iter().map(Said::of).collect();
         self.tell()
     }
 
-    // A change that leaves the names and the start of a meeting as they were makes nothing again: a window heard, a
-    // tick, a title.
-    pub(crate) fn changed(&mut self, meeting: &Meeting) -> Option<People> {
+    /// A change that leaves the names and the start of a meeting as they were makes nothing again: a window heard, a
+    /// tick, a title.
+    pub fn changed(&mut self, meeting: &Meeting) -> Option<PeopleChange> {
         let (id, said) = Said::of(meeting);
         if self.said.get(&id) == Some(&said) {
             return None;
         }
+        let change = if self.gathering > 0 {
+            self.gathered = true;
+            self.meanwhile(&id, &said)
+        } else {
+            None
+        };
         self.said.insert(id, said);
-        self.tell()
+        if self.gathering > 0 { change } else { self.tell() }
     }
 
-    pub(crate) fn removed(&mut self, meetings: &[MeetingId]) -> Option<People> {
+    pub fn removed(&mut self, meetings: &[MeetingId]) -> Option<PeopleChange> {
         let before = self.said.len();
         self.said.retain(|id, _| !meetings.contains(id));
         if self.said.len() == before {
             return None;
         }
+        if self.gathering == 0 {
+            return self.tell();
+        }
+        self.gathered = true;
+        let gone = self.told.amend(|heard| {
+            meetings.iter().filter(|id| heard.meetings.remove(*id).is_some()).cloned().collect::<Vec<_>>()
+        })?;
+        (!gone.is_empty()).then(|| PeopleChange { whole: false, colours: None, meetings: BTreeMap::new(), gone })
+    }
+
+    /// Meetings are about to be received together.
+    pub fn gather(&mut self) {
+        self.gathering += 1;
+    }
+
+    /// The meetings gathered are all received: what the table, made once, changes of what the apps heard meanwhile.
+    pub fn gathered(&mut self) -> Option<PeopleChange> {
+        self.gathering = self.gathering.saturating_sub(1);
+        if self.gathering > 0 || !mem::take(&mut self.gathered) {
+            return None;
+        }
         self.tell()
     }
 
-    // The table, when it is not the one the apps last heard.
-    fn tell(&mut self) -> Option<People> {
-        let people = made(&self.said);
-        if self.told.as_ref() == Some(&people) {
-            return None;
+    // The people of a meeting received while gathering, in the size of the meeting: the colours known, the next one for
+    // each person met first, and the colour of each spelling the apps have not heard.
+    fn meanwhile(&mut self, id: &MeetingId, said: &Said) -> Option<PeopleChange> {
+        for (key, _) in &said.names {
+            if !self.ranks.contains_key(key) {
+                let next = next_colour(&self.ranks);
+                self.ranks.insert(key.clone(), next);
+            }
         }
-        self.told = Some(people.clone());
-        Some(people)
+        let named = in_meeting(&said.names, &self.ranks);
+        let ranks = &self.ranks;
+        self.told
+            .amend(|heard| {
+                let mut colours = false;
+                for (key, name) in &said.names {
+                    if !heard.colours.contains_key(name) {
+                        heard.colours.insert(name.clone(), ranks[key]);
+                        colours = true;
+                    }
+                }
+                let mut change =
+                    PeopleChange { whole: false, colours: None, meetings: BTreeMap::new(), gone: Vec::new() };
+                if named.is_empty() {
+                    if heard.meetings.remove(id).is_some() {
+                        change.gone.push(id.clone());
+                    }
+                } else if heard.meetings.get(id) != Some(&named) {
+                    heard.meetings.insert(id.clone(), named.clone());
+                    change.meetings.insert(id.clone(), named);
+                }
+                if colours {
+                    change.colours = Some(heard.colours.clone());
+                }
+                (colours || !change.meetings.is_empty() || !change.gone.is_empty()).then_some(change)
+            })
+            .flatten()
+    }
+
+    // What the table changes of the one the apps last heard, when it changes anything.
+    fn tell(&mut self) -> Option<PeopleChange> {
+        let (people, ranks) = made(&self.said);
+        self.ranks = ranks;
+        self.told.tell_change(people, PeopleChange::between)
     }
 }
 
@@ -211,6 +332,7 @@ mod tests {
 
     use super::*;
     use crate::meeting::testing::{meeting as made_up, written};
+    use crate::testing::Draw;
 
     const FOR_THE_APPS: &str = include_str!("../tests/fixtures/bridge/people.json");
 
@@ -409,36 +531,169 @@ mod tests {
         assert_eq!(spelling("Clément".into(), &badly, &ActionId::of_rank(0)), "Clément");
     }
 
+    // The table as an app holds it, from what it was told alone.
+    #[derive(Default)]
+    struct App(People);
+
+    impl App {
+        fn hear(&mut self, change: Option<PeopleChange>) -> Option<People> {
+            let change = change?;
+            if change.whole {
+                self.0 = People::default();
+            }
+            if let Some(colours) = change.colours {
+                self.0.colours = colours;
+            }
+            for id in &change.gone {
+                self.0.meetings.remove(id);
+            }
+            self.0.meetings.extend(change.meetings);
+            Some(self.0.clone())
+        }
+    }
+
+    fn id(name: &str) -> MeetingId {
+        MeetingId::new(name).unwrap()
+    }
+
     #[test]
     fn the_table_is_told_once_and_again_only_when_a_name_or_a_start_changes() {
-        let mut roster = Roster::default();
+        let (mut roster, mut app) = (Roster::default(), App::default());
         let first = meeting("m1", 1, &["Clément"], &[]);
-        assert!(roster.listed(std::slice::from_ref(&first)).is_some());
+        assert!(app.hear(roster.listed(std::slice::from_ref(&first))).is_some());
         assert_eq!(roster.listed(std::slice::from_ref(&first)), None, "nothing new");
         let retitled = Meeting { title: Some("Revue".into()), transcribed_ms: Some(60_000), ..first.clone() };
         assert_eq!(roster.changed(&retitled), None, "a title or a window heard names no one");
         let renamed = Meeting { speakers: vec!["Lucas".into()], ..first.clone() };
-        assert!(roster.changed(&renamed).is_some());
+        assert!(app.hear(roster.changed(&renamed)).is_some());
         let second = meeting("m2", 2, &["Lucas"], &[]);
-        assert_eq!(roster.changed(&second).map(|people| of_meeting(&people, "m2")), Some(vec![("Lucas".into(), 0)]));
+        assert_eq!(
+            app.hear(roster.changed(&second)).map(|people| of_meeting(&people, "m2")),
+            Some(vec![("Lucas".into(), 0)])
+        );
         assert_eq!(roster.changed(&meeting("m3", 3, &[], &[])), None, "a meeting that names no one");
-        assert_eq!(roster.removed(&[MeetingId::new("m9").unwrap()]), None, "not a meeting of the table");
-        assert_eq!(roster.removed(&[MeetingId::new("m3").unwrap()]), None, "it named no one: nothing moved");
-        let without = roster.removed(&[MeetingId::new("m2").unwrap()]).unwrap();
+        assert_eq!(roster.removed(&[id("m9")]), None, "not a meeting of the table");
+        assert_eq!(roster.removed(&[id("m3")]), None, "it named no one: nothing moved");
+        let without = app.hear(roster.removed(&[id("m2")])).unwrap();
         assert_eq!((of_meeting(&without, "m1"), of_meeting(&without, "m2")), (vec![("Lucas".into(), 0)], vec![]));
-        assert_eq!(roster.removed(&[MeetingId::new("m1").unwrap()]), Some(People::default()));
+        assert_eq!(app.hear(roster.removed(&[id("m1")])), Some(People::default()));
+    }
+
+    // Told in the size of what changed: the whole table once, then the meetings whose people moved, and the colours only
+    // when one moved.
+    #[test]
+    fn a_change_tells_only_the_meetings_whose_people_moved() {
+        let mut roster = Roster::default();
+        let (a, b) = (meeting("m1", 1, &["Zoé"], &[]), meeting("m2", 2, &["Adam"], &[]));
+        let first = roster.listed(&[a.clone(), b.clone()]).unwrap();
+        assert!(first.whole && first.colours.is_some() && first.meetings.len() == 2);
+        let joined = Meeting { speakers: vec!["Adam".into(), "Zoé".into()], ..b.clone() };
+        let change = roster.changed(&joined).unwrap();
+        assert!(!change.whole);
+        assert_eq!(change.colours, None, "Zoé keeps her colour, Adam his");
+        assert_eq!(change.meetings.keys().collect::<Vec<_>>(), [&id("m2")]);
+        let new = roster.changed(&meeting("m3", 3, &["Inès"], &[])).unwrap();
+        assert_eq!(new.colours.map(|colours| colours["Inès"]), Some(2), "a spelling the apps did not know");
+        assert_eq!(roster.removed(&[id("m1")]).map(|change| change.gone), Some(vec![id("m1")]));
     }
 
     // A meeting moved to another start may give the people another order: the table follows it.
     #[test]
     fn a_meeting_that_starts_elsewhere_moves_the_colours_with_it() {
-        let mut roster = Roster::default();
+        let (mut roster, mut app) = (Roster::default(), App::default());
         let a = meeting("m1", 1, &["Zoé"], &[]);
         let b = meeting("m2", 2, &["Adam"], &[]);
-        roster.listed(&[a.clone(), b.clone()]);
+        app.hear(roster.listed(&[a.clone(), b.clone()]));
         let moved = Meeting { started_at: b.started_at + Duration::days(1), ..a };
-        let people = roster.changed(&moved).unwrap();
+        let people = app.hear(roster.changed(&moved)).unwrap();
         assert_eq!((colour(&people, "Adam"), colour(&people, "Zoé")), (Some(0), Some(1)));
+    }
+
+    // While meetings are gathered, each is told with its people in the size of the meeting, and the table made whole
+    // once at the end tells what it changes of that.
+    #[test]
+    fn meetings_gathered_are_told_one_by_one_and_the_table_made_once_at_the_end() {
+        let (mut roster, mut app) = (Roster::default(), App::default());
+        app.hear(roster.listed(&[meeting("m5", 5, &["Zoé"], &[])]));
+        roster.gather();
+        let older = meeting("m1", 1, &["Adam", "Zoé"], &[]);
+        let met = app.hear(roster.changed(&older)).unwrap();
+        assert_eq!(
+            of_meeting(&met, "m1"),
+            [("Adam".into(), 1), ("Zoé".into(), 0)],
+            "the next colour, for the meantime"
+        );
+        assert_eq!(colour(&met, "Adam"), Some(1), "never a name without its colour");
+        let end = app.hear(roster.gathered()).unwrap();
+        assert_eq!(
+            end,
+            People::of([&older, &meeting("m5", 5, &["Zoé"], &[])]),
+            "Adam came first: the colours move once"
+        );
+        assert_eq!(roster.gathered(), None, "told once");
+        roster.gather();
+        assert_eq!(roster.gathered(), None, "nothing received, nothing made");
+    }
+
+    #[test]
+    fn gatherings_that_overlap_make_the_table_once_the_last_ends() {
+        let mut roster = Roster::default();
+        roster.listed(&[]);
+        roster.gather();
+        roster.gather();
+        assert!(roster.changed(&meeting("m1", 1, &["Zoé"], &[])).is_some());
+        assert_eq!(roster.gathered(), None, "another still gathers");
+        assert_eq!(roster.gathered(), None, "the provisional table was the whole one");
+        roster.gather();
+        roster.changed(&meeting("m0", 0, &["Adam"], &[]));
+        assert!(roster.gathered().is_some());
+    }
+
+    // Whatever comes, in or out of a gathering, the app holds what it was told, and that is the table made whole once no
+    // gathering is open. Every name it was told has its colour.
+    #[test]
+    fn what_the_apps_hold_is_always_what_they_were_told_and_the_whole_table_after_a_gathering() {
+        let names = ["Adam", "adam", "Zoé", "Zoe", "Inès", "Lucas", "Clément", "Nathan", "Amine", "Sadik", "Léa"];
+        let mut draw = Draw(7);
+        for _ in 0..crate::testing::cases(200) {
+            let (mut roster, mut app) = (Roster::default(), App::default());
+            let mut kept: BTreeMap<MeetingId, Meeting> = BTreeMap::new();
+            app.hear(roster.listed(&[]));
+            for _ in 0..30 {
+                match draw.below(10) {
+                    0 => roster.gather(),
+                    1 => {
+                        app.hear(roster.gathered());
+                    }
+                    2 => {
+                        let gone = id(&format!("m{}", draw.below(8)));
+                        kept.remove(&gone);
+                        app.hear(roster.removed(&[gone]));
+                    }
+                    _ => {
+                        let speakers: Vec<&str> = (0..draw.below(4)).map(|_| names[draw.below(names.len())]).collect();
+                        let owners: Vec<&str> = (0..draw.below(2)).map(|_| names[draw.below(names.len())]).collect();
+                        let changed =
+                            meeting(&format!("m{}", draw.below(8)), draw.below(20) as i64, &speakers, &owners);
+                        kept.insert(changed.id.clone(), changed.clone());
+                        app.hear(roster.changed(&changed));
+                        // The app shows the meeting next: each of its names has its colour by then.
+                        for name in super::names(&changed, None) {
+                            assert!(app.0.colours.contains_key(name), "{name} shown without its colour");
+                        }
+                    }
+                }
+                assert_eq!(Some(&app.0), roster.told.heard());
+                for named in app.0.meetings.values().flatten() {
+                    for name in std::iter::once(&named.name).chain(&named.other_spellings) {
+                        assert!(app.0.colours.contains_key(name), "a name without its colour");
+                    }
+                }
+                if roster.gathering == 0 {
+                    assert_eq!(app.0, People::of(kept.values()));
+                }
+            }
+        }
     }
 
     #[test]
@@ -447,9 +702,14 @@ mod tests {
         let newer = meeting("recorded-2", 2, &["Lucas"], &["clement"]);
         let silent = meeting("recorded-3", 3, &[], &[]);
         let fixture: Value = serde_json::from_str(FOR_THE_APPS).unwrap();
-        let told = crate::library::Event::People(People::of([&newer, &silent, &older]));
+        let table = People::of([&newer, &silent, &older]);
+        let told = crate::library::Event::People(PeopleChange::between(None, &table));
         assert_eq!(serde_json::to_value(told).unwrap(), fixture["event"]);
-        let nobody = crate::library::Event::People(People::default());
+        let nobody = crate::library::Event::People(PeopleChange::between(None, &People::default()));
         assert_eq!(serde_json::to_value(nobody).unwrap(), fixture["nobody"]);
+        // Then only what moved: Zoé speaks in the newer meeting, and the older leaves the table.
+        let joined = meeting("recorded-2", 2, &["Lucas", "Zoé"], &["clement"]);
+        let change = PeopleChange::between(Some(&table), &People::of([&joined, &silent]));
+        assert_eq!(serde_json::to_value(crate::library::Event::People(change)).unwrap(), fixture["change"]);
     }
 }

@@ -80,14 +80,27 @@ describe("the examples of the core", () => {
   });
 
   it("tell who is who, as the window colours a name in its meeting", () => {
-    const { event, nobody } = fixture<{ event: CoreEvent; nobody: CoreEvent }>("people");
-    for (const told of [event, nobody]) expect(parseEvent(JSON.stringify(told))).toEqual(told);
+    const { event, nobody, change } = fixture<{ event: CoreEvent; nobody: CoreEvent; change: CoreEvent }>("people");
+    for (const told of [event, nobody, change]) expect(parseEvent(JSON.stringify(told))).toEqual(told);
     const { people } = reduce(initial, event);
     expect(placeOf(people, "recorded-1", "Clement")).toBe(0);
     expect(placeOf(people, "recorded-2", "Lucas")).toBe(1);
     expect(placeOf(people, "recorded-9", "Zoé")).toBe(2);
     expect(placeOf(people, "recorded-1", "Sophie")).toBeUndefined();
     expect(reduce(reduce(initial, event), nobody).people).toEqual(initial.people);
+    // Then only what moved: the older meeting leaves, the newer is told again with every colour.
+    const changed = reduce(reduce(initial, event), change).people;
+    expect(Object.keys(changed.meetings)).toEqual(["recorded-2"]);
+    expect(placeOf(changed, "recorded-2", "Zoé")).toBe(1);
+    expect(changed.colours).toEqual({ Lucas: 0, Zoé: 1, clement: 2 });
+  });
+
+  it("keep the colours held when what moved does not tell them", () => {
+    const { event } = fixture<{ event: CoreEvent }>("people");
+    const held = reduce(initial, event).people;
+    const moved = reduce(reduce(initial, event), { type: "people", meetings: { "recorded-5": [{ name: "Lucas", colour: 1 }] } });
+    expect(moved.people.colours).toEqual(held.colours);
+    expect(moved.people.meetings["recorded-1"]).toEqual(held.meetings["recorded-1"]);
   });
 
   it("file the meetings as the window reads and asks it", () => {
@@ -119,14 +132,16 @@ describe("the examples of the core", () => {
   it("tell the conflicts of the meetings, and dismiss them as the window asks it", () => {
     const conflicts = fixture<{ event: CoreEvent; none: CoreEvent; dismiss: Change; dismissShown: Change }>("conflicts");
     const told = reduce(initial, conflicts.event);
-    expect(told.conflicts?.conflicts.map((conflict) => [conflict.meeting, conflict.what, conflict.field, conflict.action])).toEqual([
-      ["recorded-1", "title", "title", undefined],
-      ["recorded-1", "actions/0/done", "done", "0"],
+    const lines = told.conflicts?.meetings[0]?.lines ?? [];
+    expect(lines.map((line) => [line.subject, line.kept, line.lost, line.shown.length])).toEqual([
+      [{ of: "title" }, { is: "here" }, { is: "linked", name: "MacBook de Clément" }, 1],
+      [{ of: "done", text: "Envoyer le devis" }, { is: "another" }, { is: "here" }, 1],
+      [{ of: "other" }, undefined, undefined, 2],
     ]);
-    expect(reduce(told, conflicts.none).conflicts?.conflicts).toEqual([]);
+    expect(reduce(told, conflicts.none).conflicts?.meetings).toEqual([]);
     const dismiss: Change = { type: "dismissConflicts", meeting: "recorded-1" };
     expect(conflicts.dismiss).toEqual(dismiss);
-    const shown: Change = { type: "dismissConflicts", meeting: "recorded-1", conflicts: [{ what: "actions/0/done", kept: "computer-1", lost: "phone-2" }] };
+    const shown: Change = { type: "dismissConflicts", meeting: "recorded-1", conflicts: [{ what: "actions/0/done", kept: "tablet-9", lost: "phone-2" }] };
     expect(conflicts.dismissShown).toEqual(shown);
   });
 

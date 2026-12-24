@@ -147,16 +147,30 @@ export interface Conflict {
   lost: string;
 }
 
-// A conflict as the core tells the apps it, the name of the value read for them: field is the value's own name
-// ("title", "done"...), action the action it is of, when it is one's.
-export interface Unread extends Conflict {
-  meeting: string;
-  field: string;
-  action?: string;
+// A conflict shown to the user, named as the core noted it: sent back, never read.
+export type Shown = Pick<Conflict, "what" | "kept" | "lost">;
+
+// What a conflict changed, as the core names it: of is its name of the value ("title", "done"...), text the action's,
+// absent when the minutes no longer hold it.
+export interface ConflictSubject {
+  of: string;
+  text?: string;
 }
 
-// A conflict shown to the user, named as the core told it.
-export type Shown = Pick<Conflict, "what" | "kept" | "lost">;
+// Whose version a side is: "here", "linked" with the device's name, or "another".
+export interface ConflictSide {
+  is: string;
+  name?: string;
+}
+
+// One line of a meeting's banner, as the core names it: kept and lost absent both when the two versions were written
+// under one device's name, and shown the conflicts it says, sent back once the user has read them.
+export interface ConflictLine {
+  subject: ConflictSubject;
+  kept?: ConflictSide;
+  lost?: ConflictSide;
+  shown: Shown[];
+}
 
 // How a connection ended (core/tests/fixtures/bridge/connection.json). `pairing` marks the end of a QR scanned, apart
 // from the synchronisations of the devices already linked, which reach this computer at any time.
@@ -195,6 +209,15 @@ export interface People {
   meetings: Record<string, Named[]>;
 }
 
+// What the core tells of who is who: the whole table at launch, then only what moved, the meetings whose people
+// changed, those that left the table, and every colour only when one moved.
+export interface PeopleChange {
+  whole?: boolean;
+  colours?: Record<string, number>;
+  meetings: Record<string, Named[]>;
+  gone?: string[];
+}
+
 // Where a meeting new here came from: a linked device, by its key, or a file read.
 export type Arrival = { type: "link"; key: string } | { type: "file" };
 
@@ -225,11 +248,10 @@ export type CoreEvent =
   | { type: "settings"; keepAudio: KeepAudio }
   | ({ type: "organisation" } & Organisation)
   // Before the meetings that bring a name, and after a removal: a name never shows without its colour.
-  | ({ type: "people" } & People)
+  | ({ type: "people" } & PeopleChange)
   | { type: "devices"; devices: LinkedDevice[] }
-  // The values of meetings two devices wrote, of which this one kept one, until the user reads them. device is this
-  // computer, as kept and lost name it.
-  | { type: "conflicts"; device: string; conflicts: Unread[] }
+  // The values of meetings two devices wrote, of which this one kept one, until the user reads them, named by the core.
+  | { type: "conflicts"; meetings: { meeting: string; lines: ConflictLine[] }[] }
   // The meetings that came from elsewhere and that the user has not opened on this computer yet.
   | { type: "unopened"; meetings: string[] }
   // Told by the app, not the core, at the end of each connection to this computer (host/src/link.rs).

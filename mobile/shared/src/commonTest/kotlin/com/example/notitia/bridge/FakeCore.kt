@@ -30,7 +30,7 @@ private val active = setOf(Phase.Recording, Phase.Paused, Phase.Interrupted)
 internal open class FakeCore(
     vararg stored: Meeting,
     private val opens: Boolean = true,
-    private val people: String = CoreJson.encodeToString(CoreEvent.serializer(), CoreEvent.People(emptyMap(), emptyMap())),
+    private val people: String = CoreJson.encodeToString(CoreEvent.serializer(), CoreEvent.People(whole = true, colours = emptyMap(), meetings = emptyMap())),
 ) : NotitiaCore {
     // What the screens asked. The session's own tidy-ups are counted apart.
     val applied = mutableListOf<CoreRequest>()

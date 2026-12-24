@@ -291,8 +291,6 @@ fun App(
                                 backDescription = stringResource(tab.backDescription),
                                 onBack = { openedMeetingId = null },
                                 conflicts = conflicts[openedMeeting.first.id],
-                                thisDevice = conflicts.device,
-                                devices = notitia.deviceLinks.devices,
                                 onDismissConflicts = { meetingsModel.dismissConflicts(openedMeeting.first.id, it) },
                                 files = notitia.meetingFiles,
                                 reveal = actionSheet,

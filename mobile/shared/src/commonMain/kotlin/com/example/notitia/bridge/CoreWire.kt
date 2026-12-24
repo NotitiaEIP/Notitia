@@ -2,6 +2,7 @@ package com.example.notitia.bridge
 
 import com.example.notitia.meeting.ActionBoard
 import com.example.notitia.meeting.ActionId
+import com.example.notitia.meeting.ConflictLine
 import com.example.notitia.meeting.DueReminder
 import com.example.notitia.meeting.Grouped
 import com.example.notitia.meeting.KeepAudio
@@ -10,6 +11,7 @@ import com.example.notitia.meeting.Meeting
 import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.Milliseconds
 import com.example.notitia.meeting.Named
+import com.example.notitia.meeting.ShownConflict
 import com.example.notitia.meeting.Origin
 import com.example.notitia.meeting.Placed
 import com.example.notitia.meeting.PlacedPerson
@@ -105,16 +107,12 @@ internal data class SyncByHand(val key: String, val on: Boolean) : CoreRequest
 // or all of them when none is named.
 @Serializable
 @SerialName("dismissConflicts")
-internal data class DismissConflicts(val meeting: String, val conflicts: List<Shown>? = null) : CoreRequest
+internal data class DismissConflicts(val meeting: String, val conflicts: List<ShownConflict>? = null) : CoreRequest
 
 // The user opened a meeting that came from elsewhere: the core no longer tells it as unopened.
 @Serializable
 @SerialName("opened")
 internal data class Opened(val meeting: String) : CoreRequest
-
-// A conflict shown to the user, named as the core told it.
-@Serializable
-internal data class Shown(val what: String, val kept: String, val lost: String)
 
 // The actions as the core places them on a day. The ones just ticked keep their place: the app gives them again each
 // time. Answered by the board event, and nothing else changes.
@@ -286,11 +284,11 @@ internal sealed interface CoreEvent {
     @SerialName("devices")
     data class Devices(val devices: List<LinkedDevice>) : CoreEvent
 
-    // The values of meetings two devices wrote, of which this one kept one, until the user reads them: once the meetings
-    // are listed, then at each change. device is this one, as kept and lost name it.
+    // The values of meetings two devices wrote, of which this one kept one, until the user reads them, named by the
+    // core: once the meetings are listed, then whenever a line changes.
     @Serializable
     @SerialName("conflicts")
-    data class Conflicts(val device: String, val conflicts: List<Conflict>) : CoreEvent
+    data class Conflicts(val meetings: List<MeetingConflicts>) : CoreEvent
 
     // The meetings that came from elsewhere and that the user has not opened here yet: once the meetings are listed,
     // then after the change that brought one or the request that opened it.
@@ -304,12 +302,22 @@ internal sealed interface CoreEvent {
     @SerialName("organisation")
     data object Organisation : CoreEvent
 
-    // Who is who, as every app colours people: before the meetings at launch, then before a change of the meetings that
-    // moves a name or a colour, and after a removal, so that no name shows without its colour.
+    // Who is who, as every app colours people: the whole table before the meetings at launch, then what moved, before a
+    // change of the meetings that moves a name or a colour, after a removal, and once at the end of a sync, so that no
+    // name shows without its colour. colours is told only when one moved.
     @Serializable
     @SerialName("people")
-    data class People(val colours: Map<String, Int>, val meetings: Map<String, List<Named>>) : CoreEvent {
-        fun toPeople() = com.example.notitia.meeting.People(colours, meetings)
+    data class People(
+        val whole: Boolean = false,
+        val colours: Map<String, Int>? = null,
+        val meetings: Map<String, List<Named>>,
+        val gone: List<String> = emptyList(),
+    ) : CoreEvent {
+        // The table once this is told over what the app held.
+        fun over(held: com.example.notitia.meeting.People?): com.example.notitia.meeting.People {
+            val base = if (whole || held == null) com.example.notitia.meeting.People.None else held
+            return com.example.notitia.meeting.People(colours ?: base.colours, base.meetings - gone.toSet() + meetings)
+        }
     }
 
     // The board of the day asked, told to the one who asked. A group this app does not know makes it unreadable, so
@@ -472,17 +480,13 @@ internal sealed interface ConnectionEnd {
     }
 }
 
-// A value two devices wrote and one lost: meeting is null for the settings and for the devices. The conflicts event
-// reads its name for the apps: field, the value's own name, and action, the action it is of.
+// A value two devices wrote and one lost, as a connection's end counts it: meeting is null for the settings and for the
+// devices.
 @Serializable
-internal data class Conflict(
-    val meeting: String? = null,
-    val what: String,
-    val kept: String,
-    val lost: String,
-    val field: String? = null,
-    val action: String? = null,
-)
+internal data class Conflict(val meeting: String? = null, val what: String, val kept: String, val lost: String)
+
+@Serializable
+internal data class MeetingConflicts(val meeting: String, val lines: List<ConflictLine>)
 
 // null for a text this app cannot read, which the screens then show as any fault of the connection.
 internal fun readConnectionEnd(text: String): ConnectionEnd? = try {

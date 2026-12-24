@@ -11,7 +11,7 @@ use crate::audio::FRAMES_PER_SECOND;
 use crate::audio::opus::{PACKET_BYTES, Packet};
 use crate::library::link::{Claim, Document, Inventory, Name, Settled, Want};
 use crate::library::pairing::Standing;
-use crate::library::{Noted, Origin};
+use crate::library::{Gathering, Noted, Origin};
 use crate::meeting::MeetingId;
 use crate::meeting::merge::Conflict;
 use crate::opening::Refused;
@@ -156,6 +156,8 @@ pub(super) struct Exchange {
     conflicts: Vec<Told>,
     // The meetings of a file a deletion here kept out.
     deleted: Vec<MeetingId>,
+    // From the first document received to the end, whatever it is: who is who is made once for all of them.
+    gathering: Option<Gathering>,
 }
 
 impl Exchange {
@@ -174,7 +176,16 @@ impl Exchange {
     }
 
     fn with(session: Arc<Session>, state: State, peer: Peer) -> Self {
-        Self { session, state, peer, documents: 0, audios: 0, conflicts: Vec::new(), deleted: Vec::new() }
+        Self {
+            session,
+            state,
+            peer,
+            documents: 0,
+            audios: 0,
+            conflicts: Vec::new(),
+            deleted: Vec::new(),
+            gathering: None,
+        }
     }
 
     fn is_file(&self) -> bool {
@@ -375,6 +386,7 @@ impl Exchange {
         }
         self.trusted()?;
         let Some(document) = Document::read(name, bytes) else { return Ok(()) };
+        self.gathering.get_or_insert_with(|| self.session.library().gather());
         if let Ok(received) = self.session.receive(document, &self.origin()) {
             self.documents += 1;
             let meeting = name.meeting();

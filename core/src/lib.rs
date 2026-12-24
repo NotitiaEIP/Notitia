@@ -14,6 +14,7 @@ mod opening;
 pub mod people;
 pub mod pipeline;
 pub mod recorder;
+mod retold;
 pub mod search;
 pub mod secret;
 pub mod session;

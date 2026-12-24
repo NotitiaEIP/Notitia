@@ -17,11 +17,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.example.notitia.meeting.ConflictLine
+import com.example.notitia.meeting.ConflictSide
+import com.example.notitia.meeting.ConflictSubject
 import com.example.notitia.ui.theme.NotitiaPreviews
 import com.example.notitia.ui.theme.NotitiaTheme
 import notitia.shared.generated.resources.Res
 import notitia.shared.generated.resources.close
-import notitia.shared.generated.resources.conflict_action_done
 import notitia.shared.generated.resources.conflict_banner_close
 import notitia.shared.generated.resources.conflict_banner_title
 import notitia.shared.generated.resources.conflict_kept
@@ -29,7 +31,6 @@ import notitia.shared.generated.resources.conflict_kept_one
 import notitia.shared.generated.resources.conflict_of_another
 import notitia.shared.generated.resources.conflict_of_device
 import notitia.shared.generated.resources.conflict_of_this_phone
-import notitia.shared.generated.resources.conflict_title
 import notitia.shared.generated.resources.sync_problem
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -87,20 +88,21 @@ fun ConflictBanner(lines: List<ConflictLine>, onClose: () -> Unit, modifier: Mod
 
 @Composable
 private fun conflictText(line: ConflictLine): String {
-    val subject = line.subject.let { subject ->
-        subject.action?.let { stringResource(subject.text, it) } ?: stringResource(subject.text)
-    }
-    return when (line) {
-        is ConflictLine.Kept -> stringResource(Res.string.conflict_kept, subject, sideText(line.kept), sideText(line.lost))
-        is ConflictLine.OneDevice -> stringResource(Res.string.conflict_kept_one, subject)
+    val (words, action) = line.subject.words()
+    val subject = action?.let { stringResource(words, it) } ?: stringResource(words)
+    val (kept, lost) = line.kept to line.lost
+    return if (kept != null && lost != null) {
+        stringResource(Res.string.conflict_kept, subject, sideText(kept), sideText(lost))
+    } else {
+        stringResource(Res.string.conflict_kept_one, subject)
     }
 }
 
 @Composable
-private fun sideText(side: ConflictSide): String = when (side) {
-    ConflictSide.ThisDevice -> stringResource(Res.string.conflict_of_this_phone)
-    is ConflictSide.Linked -> stringResource(Res.string.conflict_of_device, side.name)
-    ConflictSide.Another -> stringResource(Res.string.conflict_of_another)
+private fun sideText(side: ConflictSide): String = when {
+    side.kind == "here" -> stringResource(Res.string.conflict_of_this_phone)
+    side.kind == "linked" && side.name != null -> stringResource(Res.string.conflict_of_device, side.name)
+    else -> stringResource(Res.string.conflict_of_another)
 }
 
 @NotitiaPreviews
@@ -108,15 +110,17 @@ private fun sideText(side: ConflictSide): String = when (side) {
 private fun ConflictBannerPreview() = NotitiaTheme {
     ConflictBanner(
         lines = listOf(
-            ConflictLine.Kept(
-                ConflictSubject(Res.string.conflict_title),
-                kept = ConflictSide.Linked("MacBook de Clément"),
-                lost = ConflictSide.ThisDevice,
+            ConflictLine(
+                ConflictSubject("title"),
+                kept = ConflictSide("linked", "MacBook de Clément"),
+                lost = ConflictSide("here"),
+                shown = emptyList(),
             ),
-            ConflictLine.Kept(
-                ConflictSubject(Res.string.conflict_action_done, "Envoyer le devis"),
-                kept = ConflictSide.ThisDevice,
-                lost = ConflictSide.Another,
+            ConflictLine(
+                ConflictSubject("done", "Envoyer le devis"),
+                kept = ConflictSide("here"),
+                lost = ConflictSide("another"),
+                shown = emptyList(),
             ),
         ),
         onClose = {},

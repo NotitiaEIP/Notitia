@@ -8,7 +8,6 @@ import com.example.notitia.meeting.Arrived
 import com.example.notitia.meeting.KeepAudio
 import com.example.notitia.meeting.LinkedDevice
 import com.example.notitia.meeting.Meeting
-import com.example.notitia.meeting.MeetingConflict
 import com.example.notitia.meeting.MeetingStage
 import com.example.notitia.meeting.MinutesState
 import com.example.notitia.meeting.Origin
@@ -452,7 +451,7 @@ internal class CoreSession(
             is CoreEvent.Devices -> if (linked.getAndUpdate { read.devices }.named() != read.devices.named()) count()
             is CoreEvent.Conflicts -> noted.value = read.unread()
             is CoreEvent.Unopened -> notOpened.value = read.meetings
-            is CoreEvent.People -> known.value = read.toPeople()
+            is CoreEvent.People -> known.update { read.over(it) }
             is CoreEvent.Organisation -> askBoard()
         }
     }
@@ -482,14 +481,7 @@ private fun searchName(number: Int) = "s-$number"
 // Only written minutes hold actions: a meeting recorded or heard meanwhile moves nothing on the board.
 private fun Meeting.holdsActions() = (minutes as? MinutesState.Written)?.minutes?.actions?.isNotEmpty() == true
 
-// By meeting, in the order the core told them. Those of the settings or of the devices name no meeting: no screen
-// shows them.
-private fun CoreEvent.Conflicts.unread() = UnreadConflicts(
-    device = device,
-    byMeeting = conflicts.mapNotNull { told ->
-        told.meeting?.let { it to MeetingConflict(told.what, told.field ?: told.what, told.action, told.kept, told.lost) }
-    }.groupBy({ it.first }, { it.second }),
-)
+private fun CoreEvent.Conflicts.unread() = UnreadConflicts(meetings.associate { it.meeting to it.lines })
 
 // What the devices document says of each: the time and the address of a sync are this device's own notes.
 private fun List<LinkedDevice>.named() = map { it.key to it.name }
