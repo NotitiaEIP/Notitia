@@ -4,7 +4,7 @@ from datetime import date
 
 from notitia_train import store
 from notitia_train.tasks import TASKS, answer, minutes
-from notitia_train.tasks.appsource import contract_state, rust_template
+from notitia_train.tasks.appsource import contract_state, rust_constant, rust_template
 from notitia_train.tasks.text import align, similarity, stems, unsourced_names
 
 SAMPLES = {name: store.examples(name, sample=True) for name in TASKS}
@@ -363,10 +363,18 @@ class MinutesDataTest(unittest.TestCase):
 class AnswerTest(unittest.TestCase):
     cited, silent, both = SAMPLES["answer"]
 
-    def test_prompt_is_the_one_the_app_writes(self):
+    def test_prompt_is_the_one_the_core_writes(self):
+        # The same passages as the core's test the_model_reads_each_passage_after_the_day_of_its_meeting.
         prompt = answer.user_prompt({"question": "Qui prépare la démo ?", "passages": [
-            {"name": "Lucas", "text": "Je prépare la démo."}, {"name": "Adam", "text": "On garde le violet."}]})
-        self.assertEqual(prompt, "[1] Lucas : Je prépare la démo.\n[2] Adam : On garde le violet.\n\nQuestion : Qui prépare la démo ?")
+            {"day": "2026-12-15", "name": "1", "text": "On garde le 15 novembre."},
+            {"day": "2026-12-15", "name": None, "text": "Le budget reste à zéro."}]})
+        self.assertEqual(prompt, "[1] 2026-12-15 (tuesday), speaker 1: On garde le 15 novembre.\n"
+                                 "[2] 2026-12-15 (tuesday): Le budget reste à zéro.\n\nQuestion : Qui prépare la démo ?")
+
+    def test_instructions_are_read_from_a_rust_constant(self):
+        source = 'const MOST: usize = 4;\nconst INSTRUCTIONS: &str = "Answer [1].\nSay \\"NOTHING\\" \\\n    else.";\n'
+        self.assertEqual(rust_constant(source, "INSTRUCTIONS"), 'Answer [1].\nSay "NOTHING" else.')
+        self.assertIsNone(rust_constant(source, "FOLLOW_UP"))
 
     def test_an_answer_that_cites_nothing_is_not_trusted(self):
         self.assertIsNone(answer.parse("NOTHING", 3))
@@ -397,8 +405,17 @@ class AnswerTest(unittest.TestCase):
         self.assertTrue(spec["answerable"] or spec["distractors"])
 
     def test_a_pasted_question(self):
-        given = answer.read_input("[1] Lucas : Je prépare la démo.\n\nQuestion : Qui prépare la démo ?")
-        self.assertEqual(given, {"question": "Qui prépare la démo ?", "passages": [{"name": "Lucas", "text": "Je prépare la démo."}]})
+        given = answer.read_input("[1] Lucas : Je prépare la démo.\n\nQuestion : Qui prépare la démo ?", "2026-11-06")
+        self.assertEqual(given, {"question": "Qui prépare la démo ?",
+                                 "passages": [{"day": "2026-11-06", "name": "Lucas", "text": "Je prépare la démo."}]})
+        written = answer.user_prompt({"question": "Qui prépare la démo ?", "passages": [
+            {"day": "2026-12-15", "name": "1", "text": "Je prépare la démo."},
+            {"day": "2026-12-16", "name": None, "text": "On garde le violet."}]})
+        self.assertEqual(answer.read_input(written, "2026-11-06")["passages"],
+                         [{"day": "2026-12-15", "name": "1", "text": "Je prépare la démo."},
+                          {"day": "2026-12-16", "name": None, "text": "On garde le violet."}])
+        with self.assertRaises(ValueError):
+            answer.read_input("[1] 2026-02-30 (monday): Je prépare la démo.\n\nQuestion : Qui ?")
         self.assertEqual(answer.read_target("NOTHING"), {"answer": None, "follow_ups": []})
         self.assertEqual(answer.truth_from(answer.read_target("Lucas la prépare [1].")), {"supporting": [1]})
         with self.assertRaises(ValueError):

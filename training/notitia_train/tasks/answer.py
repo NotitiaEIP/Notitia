@@ -1,19 +1,21 @@
-"""The answer to a question about past meetings, asked and read exactly as the app does (RagAnswerEngine.kt)."""
+"""The answer to a question about past meetings, asked and read exactly as the app's core does (core/src/search)."""
 
 import random
 import re
+from datetime import date
 
 from .checks import Check
+from .minutes import WEEKDAYS
 from .text import f1, sentences, stems
 
 NAME = "answer"
 TITLE = "Réponse avec sources"
 ROLE = "Répond à une question à partir des passages retrouvés, en citant ses sources."
-APP_FILE = "mobile/shared/src/commonMain/kotlin/com/example/notitia/ai/RagAnswerEngine.kt"
-APP_TEMPLATE = "ANSWER_INSTRUCTIONS"
+APP_FILE = "core/src/search/answer.rs"
+APP_TEMPLATE = "INSTRUCTIONS"
 MAX_NEW_TOKENS = 200
 
-# Copied from the app, character for character: tests/test_tasks.py fails when the app changes it.
+# Copied from the app's core, character for character: tests/test_tasks.py fails when the core changes it.
 SYSTEM = (
     "You answer questions about meetings, in French, using only the numbered passages you are given.\n"
     "Write one or two short sentences. Right after the words a passage backs, put its number in square brackets: [1].\n"
@@ -37,8 +39,15 @@ METRICS = [
 
 # --- What the app sends and reads ------------------------------------------------------------
 
+def _source(n, passage):
+    """A passage after the day of its meeting, which tells the model the later of two that disagree."""
+    day = date.fromisoformat(passage["day"])
+    speaker = f", speaker {passage['name']}" if passage.get("name") else ""
+    return f"[{n}] {day} ({WEEKDAYS[day.weekday()]}){speaker}: {passage['text']}\n"
+
+
 def user_prompt(given):
-    passages = "".join(f"[{n}] {p['name']} : {p['text']}\n" for n, p in enumerate(given["passages"], 1))
+    passages = "".join(_source(n, p) for n, p in enumerate(given["passages"], 1))
     return f"{passages}\nQuestion : {given['question']}"
 
 
@@ -241,9 +250,13 @@ REPONSE: ...
 MIN_PASSAGE_WORDS = 8
 
 
+def _dated(meeting):
+    return [{**line, "day": meeting["input"]["day"]} for line in meeting["input"]["lines"]]
+
+
 def _passage(line):
-    # « Voix 1 » is what the app shows for a speaker nobody named yet.
-    return {"name": line.get("speaker") or "Voix 1", "text": line["text"]}
+    # No name for a line whose voice is not told apart: the core then writes no speaker.
+    return {"day": line["day"], "name": line.get("speaker"), "text": line["text"]}
 
 
 def plan(seed, index, meetings, focus=None):
@@ -256,7 +269,7 @@ def plan(seed, index, meetings, focus=None):
     rng = random.Random(f"answer-{seed}-{index}" if focus is None else f"answer-{seed}-{focus}-{index}")
     meeting = rng.choice(meetings)
     # Not the first and last lines: « on commence », « merci à tous » answer no question worth asking.
-    lines = [line for line in meeting["input"]["lines"][1:-1] if len(line["text"].split()) >= MIN_PASSAGE_WORDS]
+    lines = [line for line in _dated(meeting)[1:-1] if len(line["text"].split()) >= MIN_PASSAGE_WORDS]
     if len(lines) < 4:
         raise ValueError("réunion trop courte pour en tirer des passages")
     marked = {item.get("at") for item in meeting["target"]["decisions"] + meeting["target"]["actions"]}
@@ -271,7 +284,7 @@ def plan(seed, index, meetings, focus=None):
 
     near = [n for n in range(len(lines)) if all(abs(n - s) >= 3 for s in supporting)]
     others = [line for other in rng.sample(meetings, min(3, len(meetings))) if other["id"] != meeting["id"]
-              for line in other["input"]["lines"] if len(line["text"].split()) >= MIN_PASSAGE_WORDS]
+              for line in _dated(other) if len(line["text"].split()) >= MIN_PASSAGE_WORDS]
     answerable = rng.random() < 0.7
     if focus:
         answerable = focus == "deux_sources"
@@ -301,7 +314,7 @@ def make_example(gateway, teacher, seed, index, corpus, focus=None):
     numbers = " et ".join(f"[{n}]" for n in supporting)
     several = len(supporting) > 1
     request = TEACHER_REQUEST.format(
-        passages="".join(f"[{n}] {p['name']} : {p['text']}\n" for n, p in enumerate(passages, 1)),
+        passages="".join(f"[{n}] {p['name'] or 'Quelqu’un'} : {p['text']}\n" for n, p in enumerate(passages, 1)),
         backing=f"Les passages {numbers} y répondent ensemble" if several else f"Le passage {numbers} y répond",
         these=f"les passages {numbers}" if several else f"le passage {numbers}",
         first=supporting[0],
@@ -364,13 +377,32 @@ def disagreements(example, reply):
 
 # --- Questions that come from elsewhere ------------------------------------------------------
 
+CORE_PASSAGE = re.compile(r"\s*\[\d+\]\s*(\d{4}-\d{2}-\d{2})\s*\(\w+\)(?:\s*,\s*speaker\s+([^:]+?))?\s*:\s*(.+)")
+HAND_PASSAGE = re.compile(r"\s*\[\d+\]\s*([^:]+?)\s*:\s*(.+)")
+
+
+def _day(text):
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise ValueError(f"jour impossible : {text}") from None
+
+
 def read_input(text, day=None):
-    """« [1] Prénom : passage » lines, then « Question : … », as the app writes them."""
-    passages = [{"name": name.strip(), "text": words.strip()}
-                for name, words in re.findall(r"^\s*\[\d+\]\s*([^:]+?)\s*:\s*(.+)$", text, re.M)]
+    """Passages as the core writes them, « [1] 2026-11-06 (friday), speaker Prénom: … », or by hand, « [1] Prénom : … »,
+    said on `day`; then « Question : … »."""
+    day = _day(day) if day else date.today().isoformat()
+    passages = []
+    for line in text.splitlines():
+        if core := CORE_PASSAGE.fullmatch(line):
+            on, name, words = core.groups()
+            passages.append({"day": _day(on), "name": name and name.strip(), "text": words.strip()})
+        elif hand := HAND_PASSAGE.fullmatch(line):
+            passages.append({"day": day, "name": hand.group(1).strip(), "text": hand.group(2).strip()})
     question = re.search(r"^\s*Question\s*:\s*(.+)$", text, re.M | re.I)
     if not passages or not question:
-        raise ValueError("il faut des passages « [1] Prénom : … » puis une ligne « Question : … »")
+        raise ValueError("il faut des passages « [1] 2026-11-06 (friday), speaker Prénom: … » ou « [1] Prénom : … », "
+                         "puis une ligne « Question : … »")
     return {"question": question.group(1).strip(), "passages": passages[:MAX_SOURCES]}
 
 
