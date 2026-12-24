@@ -7,7 +7,7 @@ import time
 
 from . import store, tasks
 from .config import ROOT, hub_settings, load_config
-from .hub import resume_point
+from .hub import resume_point, set_aside
 from .jobs import history, report
 from .local import cached_first, render
 
@@ -92,6 +92,8 @@ def main(argv):
     if not pairs:
         raise SystemExit("Aucun exemple ne tient dans max_length : augmente-le dans le fichier de réglages.")
     train_set = Dataset.from_list(pairs)
+    if not args.resume:
+        set_aside(checkpoints_dir, run_dir / "hub")
 
     quantization = BitsAndBytesConfig(
         load_in_4bit=True,
