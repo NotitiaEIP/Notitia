@@ -93,6 +93,9 @@ class Notitia(
     val recording: Recording =
         session?.let { CoreRecording(it, microphone, clock) } ?: PreviewRecording
 
+    // The model that hears the meetings now, by its name: null while there is none.
+    val hearing: StateFlow<String?> = session?.hearing ?: MutableStateFlow(null)
+
     // How long the audio stays, chosen by the user and kept by the core for every app.
     val audioKeeping: AudioKeeping = session?.let(::CoreAudioKeeping) ?: PreviewAudioKeeping()
 

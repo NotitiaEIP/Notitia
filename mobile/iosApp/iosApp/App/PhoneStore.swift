@@ -11,6 +11,8 @@ final class PhoneStore {
     private(set) var actions: ActionsBoard?
     // As the core names the choice: untilHeard, day, week or month. nil until the core has said.
     private(set) var keepAudio: String?
+    // Whether Notitia hears the meetings with its own model, not Apple's.
+    private(set) var hearsItself = false
 
     // The Ask conversations, newest first. Kept in memory only: on disk they would need the core's sealed storage,
     // as they quote the meetings (product rule 3).
@@ -38,6 +40,9 @@ final class PhoneStore {
             },
             phone.watchKeepAudio { [weak self] choice in
                 MainActor.assumeIsolated { self?.keepAudio = choice }
+            },
+            phone.watchOwnEar { [weak self] own in
+                MainActor.assumeIsolated { self?.hearsItself = own.boolValue }
             },
         ]
     }

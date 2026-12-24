@@ -283,7 +283,10 @@ impl Session {
     pub fn offer(&self, offer: Offer, lender: Arc<dyn Lender>) {
         self.offered.store(true, Ordering::Release);
         // Before the app is told: a listener that panics does not keep the pipeline from the engines.
-        self.engines.offer(offer, &lender, || self.pipeline.offered());
+        self.engines.offer(offer, &lender, || {
+            self.pipeline.chose(self.engines.current().speech_model());
+            self.pipeline.offered();
+        });
     }
 
     // The engines as they are now: they stay as they are for whoever holds them.

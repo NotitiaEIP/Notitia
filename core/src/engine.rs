@@ -11,7 +11,7 @@ pub mod lent;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 
-use compiled::{Compiled, Model, Refusal, Runtimes};
+use compiled::{Compiled, Key, Model, Refusal, Runtimes};
 
 // What the core asks of a model, and nothing of how or where it runs: compiled into the core (engine/compiled.rs), lent
 // by the app (the gateway, Gemini Nano, Apple's), or trained by the team. The core picks one per kind of work.
@@ -240,6 +240,11 @@ impl Catalogue {
 
     pub fn speech(&self) -> Option<&dyn SpeechEngine> {
         self.speech.iter().find(usable).map(|engine| &**engine)
+    }
+
+    // The model of the core that hears now: None when the chosen engine is the app's, or when there is none.
+    pub fn speech_model(&self) -> Option<&Key> {
+        self.speech()?.model()?.key()
     }
 
     pub fn text(&self) -> Option<&dyn TextEngine> {

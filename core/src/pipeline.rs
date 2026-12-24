@@ -126,6 +126,8 @@ struct Shared {
     forgotten: Mutex<HashSet<MeetingId>>,
     // The engine call under way, to stop it.
     call: Mutex<Option<(Caller, Arc<Stop>)>>,
+    // The model of the core that call runs, if it runs one, to stop it when the app takes the model back.
+    running: Mutex<Option<(Key, Arc<Stop>)>>,
 }
 
 impl Shared {
@@ -184,6 +186,16 @@ impl Pipeline {
 
     pub fn waker(&self) -> Waker {
         Waker(self.shared.clone())
+    }
+
+    // The model of the core now chosen for speech, or none: a call under way on another stops, and its window is heard
+    // again later. An iPhone in the background ends an app whose processor works for long, the recording with it.
+    pub fn chose(&self, chosen: Option<&Key>) {
+        if let Some((model, stop)) = &*lock(&self.shared.running)
+            && Some(model) != chosen
+        {
+            stop.stop();
+        }
     }
 
     // Other engines, or the same back: what waited for one goes on.
@@ -388,8 +400,7 @@ impl Worker {
             self.drafts.retain(|meeting, _| owed.iter().any(|job| matches!(job, Job::Write(owed) if owed == meeting)));
             let catalogue = self.engines.current();
             // The model in memory is the chosen engine's, or none: an offer that took it away gives its memory back.
-            let chosen = catalogue.speech().and_then(|engine| engine.model()).and_then(Model::key);
-            self.engines.compiled().resident.keep_only(chosen);
+            self.engines.compiled().resident.keep_only(catalogue.speech_model());
             // Before every work on the meetings, the one being recorded included: the user waits for it.
             if let Some(asked) = self.question.as_ref().map(|asked| asked.question.clone()) {
                 if panic::catch_unwind(AssertUnwindSafe(|| self.answer(&catalogue, offers))).is_err() {
@@ -425,6 +436,7 @@ impl Worker {
                 // A fault of the core, of an engine or of the app's listener: this meeting waits for the next launch,
                 // only its search when it is its search that failed, and the others go on.
                 *lock(&self.shared.call) = None;
+                *lock(&self.shared.running) = None;
                 self.windows = None;
                 self.drafts.remove(job.meeting());
                 self.building.take_if(|(meeting, ..)| meeting == job.meeting());
@@ -514,15 +526,19 @@ impl Worker {
                 let hint = Hint { language: LANGUAGE, previous: &speech::previous(&meeting.transcript) };
                 let heard = match engine.model() {
                     None => Ok(engine.transcribe(&window.sound, &hint, &stop)),
-                    Some(model) => match self.guarded(id, from_ms, model, recording, &stop) {
-                        Guarded::Go(calling) => {
-                            let heard = engine.transcribe(&window.sound, &hint, &stop);
-                            calling.ended(&heard, stop.stopped());
-                            Ok(heard)
+                    Some(model) => {
+                        self.running(model, &stop);
+                        match self.guarded(id, from_ms, model, recording, &stop) {
+                            Guarded::Go(calling) => {
+                                let heard = engine.transcribe(&window.sound, &hint, &stop);
+                                calling.ended(&heard, stop.stopped());
+                                Ok(heard)
+                            }
+                            Guarded::Instead(instead) => Err(instead),
                         }
-                        Guarded::Instead(instead) => Err(instead),
-                    },
+                    }
                 };
+                *lock(&self.shared.running) = None;
                 *lock(&self.shared.call) = None;
                 let heard = match heard {
                     Ok(heard) => heard,
@@ -612,6 +628,15 @@ impl Worker {
             stop.stop();
         }
         stop
+    }
+
+    // Written down before the engines are read again: an offer that took the model back just before is not missed.
+    fn running(&self, model: &Model, stop: &Arc<Stop>) {
+        let Some(key) = model.key() else { return };
+        *lock(&self.shared.running) = Some((key.clone(), stop.clone()));
+        if self.engines.current().speech_model() != Some(key) {
+            stop.stop();
+        }
     }
 
     fn set_aside(&mut self, id: &MeetingId) {

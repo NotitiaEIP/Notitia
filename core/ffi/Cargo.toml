@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 notitia = { path = ".." }
 uniffi.workspace = true
 
-# Whisper heard in the core, for the Android build alone until a Mac can test the iPhone's (docs/adr/0019-whisper.md).
+# Whisper heard in the core, turned on by the builds of the apps (docs/adr/0019-whisper.md).
 [features]
 whisper = ["notitia/whisper"]
 

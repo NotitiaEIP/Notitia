@@ -36,8 +36,8 @@ tempfile.workspace = true
 [features]
 # The helpers of the tests, opened to the tests of the bridge alone: no app ever builds with it.
 testing = []
-# Whisper, heard in the core (src/engine/whisper.rs): the Android build and the Windows and Linux app turn it on, the
-# iPhone and the Mac not yet.
+# Whisper, heard in the core (src/engine/whisper.rs): each app turns it on. Off by default, so that the core is tested
+# without C++ too.
 whisper = ["dep:notitia-ggml"]
 
 [lints]

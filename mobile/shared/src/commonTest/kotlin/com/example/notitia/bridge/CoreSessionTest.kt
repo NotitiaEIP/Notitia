@@ -293,6 +293,20 @@ class CoreSessionTest {
         assertEquals(listOf(listOf("ear"), listOf("ear")), offering.offered())
     }
 
+    @Test
+    fun theModelThatHearsIsTheFirstTheCoreChose() {
+        val dispatcher = ManualDispatcher()
+        val core = FakeCore()
+        val session = CoreSession(core, "meetings", calls = dispatcher)
+        dispatcher.runAll()
+        assertEquals(null, session.hearing.value)
+        val chosen = listOf(EngineAbout("whisper-small", remote = false), EngineAbout("ear", remote = false))
+        core.tell(CoreEvent.Engines(chosen, text = emptyList(), embedding = emptyList()))
+        assertEquals("whisper-small", session.hearing.value)
+        core.tell(CoreEvent.Engines(emptyList(), text = emptyList(), embedding = emptyList()))
+        assertEquals(null, session.hearing.value)
+    }
+
     // A release build lends nothing: the core hears with its own model all the same.
     @Test
     fun anAppThatLendsNoEngineStillOffersTheModelsOfTheCore() {

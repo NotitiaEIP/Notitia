@@ -7,6 +7,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.example.notitia.ai.Engine
 import com.example.notitia.bridge.CoreSelfCheck
 import com.example.notitia.bridge.NotitiaCore
+import com.example.notitia.bridge.PhoneModels
 import com.example.notitia.bridge.meetingsDirectory
 import com.example.notitia.bridge.meetingsKey
 import com.example.notitia.recording.IosMicrophone
@@ -20,17 +21,21 @@ private var notitia: Notitia? = null
 
 // Once per process, like the Android Application: SwiftUI may build the view controller again. Only the main
 // thread comes here.
-internal fun notitia(core: NotitiaCore, engines: Flow<List<Engine>> = flowOf(emptyList())): Notitia = notitia ?: Notitia(
+internal fun notitia(core: NotitiaCore, engines: Flow<List<Engine>> = flowOf(emptyList())): Notitia =
+    notitia ?: make(core, PhoneModels(engines)).also {
+        notitia = it
+        resumeAfterCalls(it.recording)
+    }
+
+private fun make(core: NotitiaCore, models: PhoneModels) = Notitia(
     core = core,
     meetingsDirectory = meetingsDirectory(),
     meetingsKey = ::meetingsKey,
     microphone = IosMicrophone(),
-    engines = engines,
+    engines = models.engines,
+    models = models::offered,
     reminderScheduler = NotificationReminderScheduler(),
-).also {
-    notitia = it
-    resumeAfterCalls(it.recording)
-}
+)
 
 // The core comes from Swift: only Swift can call the Rust library on the iPhone. Compose would slide the whole
 // screen up to show a focused field. The search field places itself on the keyboard instead, with imePadding.

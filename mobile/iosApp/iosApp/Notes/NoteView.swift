@@ -122,7 +122,9 @@ struct NoteView: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
 
             switch page {
-            case .note: MinutesSections(store: store, detail: detail)
+            case .note:
+                MinutesSections(store: store, detail: detail)
+                TranscriptSection(model: model, title: "Transcription")
             case .transcript: TranscriptSection(model: model)
             }
         }
@@ -233,6 +235,8 @@ private struct BulletStyle: LabelStyle {
 
 private struct TranscriptSection: View {
     let model: MeetingModel
+    // Under the minutes only: on its own page, the picker names it already.
+    var title: String?
 
     var body: some View {
         Section {
@@ -248,6 +252,8 @@ private struct TranscriptSection: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
+        } header: {
+            if let title { Text(title) }
         } footer: {
             Text("Transcription d’origine, non modifiable. Restez appuyé sur une phrase pour la copier.")
         }

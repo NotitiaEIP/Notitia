@@ -446,6 +446,7 @@ cmd_ios() {
   is_mac || die "Le projet iOS ne se construit que sur un Mac avec Xcode. Ici, choisis une option Android."
   command -v xcodebuild >/dev/null 2>&1 || die "Xcode introuvable. Installe-le depuis l'App Store, puis relance."
   iosApp/build-core.sh || die "Le cœur Rust ne compile pas. Lis l'erreur au-dessus."
+  iosApp/fetch-model.sh || warn "Modèle Whisper non récupéré (message au-dessus) : l'app transcrira avec celui d'Apple."
   open iosApp/iosApp.xcodeproj || die "Impossible d'ouvrir iosApp/iosApp.xcodeproj."
   ok "Xcode s'ouvre. En haut de la fenêtre, choisis un iPhone (simulateur), puis clique sur ▶."
   info "Le premier build est long : Xcode compile aussi le code Kotlin partagé."
@@ -466,7 +467,7 @@ cmd_check() {
   # every Monday, so that one published overnight holds no pull request that leaves the crates alone.
   cargo_core deny --workspace --locked check bans licenses sources \
     || die "Une crate du cœur n'est pas permise (message au-dessus) : vois core/deny.toml et docs/adr/0009-garde-fous.md."
-  # Without whisper, as the iPhone builds the core, then with it, as Android and the computer do.
+  # Without whisper, the core as its tests build it by default, then with it, as the apps do.
   cargo_core clippy --locked --workspace --all-targets -- -D warnings \
     && cargo_core clippy --locked --workspace --all-targets --all-features -- -D warnings \
     || die "clippy relève un problème dans le cœur Rust : corrige-le (message au-dessus)."

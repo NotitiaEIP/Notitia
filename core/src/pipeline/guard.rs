@@ -690,6 +690,42 @@ mod tests {
         assert_eq!(file(&library), None);
     }
 
+    // An iPhone leaving the foreground takes its model back: a call that went on would have the system end the app.
+    #[test]
+    fn a_model_taken_back_during_its_call_stops_it_and_the_window_is_heard_once_it_is_offered_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
+        drop(library);
+        let ((called, calling), (go, going)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        let fake = Fake::hearing(vec![Heard::Hold { called, go: going }]);
+        let path = model_file(folder.path(), "model.bin");
+        let (session, pipeline, library) = launch(&folder, &fake, &path);
+        calling.recv().unwrap();
+        let stopped = || lock(&pipeline.shared.call).as_ref().is_some_and(|(_, stop)| stop.stopped());
+        pipeline.chose(session.engines.current().speech_model());
+        assert!(!stopped(), "the same model offered again lets its call end");
+        let lender: Arc<dyn Lender> = App::answering(&[]);
+        session.engines.offer(Offer::read("[]").unwrap(), &lender, || {});
+        pipeline.chose(session.engines.current().speech_model());
+        pipeline.offered();
+        assert!(stopped());
+        go.send(()).unwrap();
+        pipeline.settled();
+        assert_eq!(library.meeting(&meeting).unwrap().transcribed_ms, Some(0), "nothing heard is kept");
+        assert_eq!(
+            (file(&library), fake.alive.load(Ordering::SeqCst)),
+            (None, 0),
+            "no fault, and the memory given back"
+        );
+
+        session.offer(&path);
+        pipeline.chose(session.engines.current().speech_model());
+        pipeline.offered();
+        pipeline.settled();
+        assert!(transcript(&library, &meeting)[0].text.is_some());
+    }
+
     #[test]
     fn a_window_that_ended_the_app_twice_is_written_unheard_and_a_model_three_times_is_refused_for_good() {
         let folder = tempfile::tempdir().unwrap();

@@ -121,6 +121,11 @@ internal class CoreSession(
     private val suggestionsOwed = MutableStateFlow(false)
     private val suggested = MutableStateFlow<List<String>?>(null)
 
+    private val ear = MutableStateFlow<String?>(null)
+
+    // The model the core hears the meetings with now, by its name: null while it has none.
+    val hearing: StateFlow<String?> = ear.asStateFlow()
+
     // Done once the core holds the samples and the first offer of engines, or could not open: a search waits for it,
     // or it would miss the samples, or find no engine to answer with.
     private val searchable = CompletableDeferred<Unit>()
@@ -442,7 +447,10 @@ internal class CoreSession(
             is CoreEvent.Board -> if (read.today == day.value) placed.value = read.among(told.value)
             is CoreEvent.Unsaved -> behind.value = read.meetings
             is CoreEvent.Recorder -> read.toState()?.let(::tellRecorder)
-            is CoreEvent.Engines -> asking.value = keyed && read.embedding.isNotEmpty() && read.text.isNotEmpty()
+            is CoreEvent.Engines -> {
+                asking.value = keyed && read.embedding.isNotEmpty() && read.text.isNotEmpty()
+                ear.value = read.speech.firstOrNull()?.name
+            }
             is CoreEvent.Found -> tellSearch(read.search, read.toReply())
             is CoreEvent.Answer -> tellSearch(read.search, read.toReply())
             is CoreEvent.Suggestions -> suggested.value = read.words

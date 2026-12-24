@@ -107,6 +107,16 @@ fn main() {
             .define("ANDROID_PLATFORM", format!("android-{}", android_api()))
             .define("ANDROID_STL", "c++_static");
     }
+    if os == "ios" {
+        // CMake takes the SDK of the iPhone for the simulator too, unless told.
+        let simulator = target("ENV") == "sim" || target("ABI") == "sim";
+        cmake.define("CMAKE_OSX_SYSROOT", if simulator { "iphonesimulator" } else { "iphoneos" });
+        // Without it, clang builds for an iOS whose C++ library lacks what ggml calls.
+        println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
+        env::var("IPHONEOS_DEPLOYMENT_TARGET").expect(
+            "IPHONEOS_DEPLOYMENT_TARGET names the oldest iOS the app runs on: mobile/iosApp/build-core.sh sets it",
+        );
+    }
     if target("ENV") == "msvc" {
         // The C runtime of Rust: two in one program would each keep their own heap. Linked in, as the app of the
         // computer asks (desktop/.cargo/config.toml), a Windows that never installed Visual C++ runs it all the same.

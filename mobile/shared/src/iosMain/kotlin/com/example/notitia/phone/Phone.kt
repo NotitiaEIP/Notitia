@@ -82,6 +82,12 @@ class Phone(core: NotitiaCore, models: AppleOffer) {
     fun setOwner(meetingId: String, actionId: String, owner: String?) =
         notitia.meetings.setOwner(ActionId(meetingId, actionId), owner?.takeIf { it.isNotBlank() })
 
+    // Whether the core hears the meetings with its own model, Whisper, rather than one of the iPhone.
+    fun watchOwnEar(onChange: (Boolean) -> Unit): Watch =
+        Watch(scope.launch {
+            notitia.hearing.map { it?.startsWith("whisper") == true }.distinctUntilChanged().collect { onChange(it) }
+        })
+
     // As the core names the choices: untilHeard, day, week or month. null until the core has said.
     fun watchKeepAudio(onChange: (String?) -> Unit): Watch =
         Watch(scope.launch { notitia.audioKeeping.keepAudio.map { it?.wireName }.collect { onChange(it) } })

@@ -63,13 +63,13 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Transcription", value: label(store.models.speech))
+                    LabeledContent("Transcription", value: store.hearsItself ? "Notitia (Whisper)" : label(store.models.speech))
                     LabeledContent("Compte rendu", value: label(store.models.text))
                     LabeledContent("Recherche dans les réunions", value: label(store.models.embedding))
                 } header: {
-                    Text("Modèles de l’iPhone")
+                    Text("Modèles sur l’iPhone")
                 } footer: {
-                    Text("Notitia utilise les modèles d’Apple, sur l’appareil. Il faut iOS 26, et Apple Intelligence activé pour le compte rendu et les réponses aux questions.")
+                    Text(models)
                 }
 
                 Section("À propos") {
@@ -93,6 +93,12 @@ struct SettingsView: View {
         case .off: "Apple Intelligence désactivé"
         case .unsupported: "Indisponible"
         }
+    }
+
+    private var models: String {
+        store.hearsItself
+            ? "Notitia transcrit avec son propre modèle, quand l’app est à l’écran. Le compte rendu et les réponses aux questions viennent des modèles d’Apple, sur l’appareil : il faut iOS 26 et Apple Intelligence activé."
+            : "Notitia utilise les modèles d’Apple, sur l’appareil. Il faut iOS 26, et Apple Intelligence activé pour le compte rendu et les réponses aux questions."
     }
 
     private var version: String {
