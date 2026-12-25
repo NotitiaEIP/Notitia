@@ -10,7 +10,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "screens": "node scripts/screens.mjs"
+    "screens": "node scripts/screens.mjs",
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "astro": "7.4.13",
