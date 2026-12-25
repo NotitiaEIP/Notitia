@@ -1,0 +1,79 @@
+---
+// Where someone asked for their opinion lands: what to look at, and what to answer.
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import { home } from "../../site";
+
+const versions = [
+  { id: "actuelle", name: "Actuelle", idea: "Un ordinateur en 3D s’ouvre, puis on entre dans son écran." },
+  { id: "paroles", name: "Paroles", idea: "Les mots d’une réunion s’envolent et composent le compte rendu." },
+  { id: "table", name: "Table", idea: "Un téléphone posé sur une table, et les voix qui vont jusqu’à lui." },
+  { id: "document", name: "Document", idea: "La page est elle-même un compte rendu, relié à ce qui a été dit." },
+  { id: "relief", name: "Relief", idea: "La réunion est un paysage qu’on survole, jusqu’à ce qu’il en reste quatre lignes." },
+  { id: "seance", name: "Séance", idea: "La page prend des notes sur votre visite, sans rien envoyer." },
+  { id: "avion", name: "Avion", idea: "Un interrupteur coupe le réseau. À vous de voir qui continue." },
+];
+---
+
+<Base bands title="Quelle version préférez-vous ?">
+  <section class="opening">
+    <div class="page">
+      <h1>Quelle version préférez-vous&nbsp;?</h1>
+      <p class="lead">
+        Sept idées pour l’accueil du site de Notitia. Ouvrez-les et défilez jusqu’en bas&nbsp;: la barre du bas mène de
+        l’une à l’autre. Sur un téléphone ou sur un ordinateur, les deux nous aident.
+      </p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="page">
+      <ol>
+        {versions.map(({ id, name, idea }) => (
+          <li>
+            <a href={`${home}versions/${id}/`}>
+              <span class="name">{name}</span>
+              <span class="idea">{idea}</span>
+              <span class="go" aria-hidden="true">›</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      <div class="answer">
+        <h2>Puis dites-nous</h2>
+        <ul>
+          <li>Laquelle vous garderiez, et pourquoi.</li>
+          <li>Ce qui vous a gêné, ou ce que vous n’avez pas compris.</li>
+          <li>Votre appareil, et s’il a ralenti quelque part.</li>
+        </ul>
+        <p>Répondez simplement à la personne qui vous a envoyé ce lien. Cette page n’enregistre rien.</p>
+        <p>
+          Encore un peu de temps&nbsp;?{" "}
+          <a class="more" href={`${home}versions/boutons/`}>Essayez aussi les boutons et les curseurs <span aria-hidden="true">›</span></a>
+        </p>
+      </div>
+    </div>
+  </section>
+  <Picker />
+</Base>
+
+<style>
+  :global(:root) { --page-max-width: 980px; }
+  .opening { padding-block: var(--section-gap) var(--space-xxxl); background: var(--canvas); }
+  .opening .page { display: grid; gap: var(--space-l); }
+  h1 { max-width: 14ch; font: var(--hero); letter-spacing: var(--tight); text-wrap: balance; }
+  h2 { font: var(--statement); letter-spacing: var(--tight); }
+  .lead { max-width: 52ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .band { padding-block: var(--section-gap) calc(var(--section-gap) + 60px); background: var(--band); }
+  ol { margin: 0; padding: var(--space-s) var(--panel-padding); border-radius: var(--radius-card); background: var(--panel); list-style: none; }
+  ol li + li { border-top: 1px solid var(--divider); }
+  ol a { display: grid; grid-template-columns: 9rem 1fr auto; align-items: baseline; gap: var(--space-xs) var(--space-l); padding-block: 22px; color: var(--text); text-decoration: none; }
+  .name { font: var(--kicker); }
+  .idea { color: var(--text-secondary); text-wrap: pretty; }
+  .go { font: var(--kicker); transition: translate 250ms var(--ease-out); }
+  @media (hover: hover) { ol a:hover .go { translate: 6px 0; } ol a:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; } }
+  .answer { display: grid; gap: var(--space-l); max-width: var(--content-max-width); margin-top: var(--section-gap); }
+  .answer ul { display: grid; gap: var(--space-s); margin: 0; padding-left: 1.2em; font: var(--lead); }
+  .answer p { color: var(--text-secondary); }
+  @media (max-width: 640px) { ol a { grid-template-columns: 1fr auto; } .idea { grid-row: 2; } }
+</style>

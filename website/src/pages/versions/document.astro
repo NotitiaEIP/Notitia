@@ -1,0 +1,174 @@
+---
+// Axis: layout. The page is itself the minutes of a conversation, and each of its lines is tied to what was said.
+import Screen from "../../components/Screen.astro";
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import { home } from "../../site";
+import minutesDark from "../../assets/screens/compte-rendu-sombre.webp";
+import minutesLight from "../../assets/screens/compte-rendu-clair.webp";
+
+const talk = [
+  { at: "00:04", you: true, text: "C’est quoi, Notitia ?" },
+  { id: "what", at: "00:06", text: "Une application qui enregistre vos réunions, les transcrit et en tire un compte rendu." },
+  { at: "00:19", you: true, text: "Les miennes sont confidentielles. L’audio part où ?" },
+  { id: "nowhere", at: "00:24", text: "Nulle part. Tout se fait sur votre téléphone, même en mode avion." },
+  { at: "00:41", you: true, text: "Teams et Copilot le font déjà, non ?" },
+  { id: "servers", at: "00:45", text: "Sur leurs serveurs. Notitia n’en a pas besoin : personne d’autre n’entend vos réunions, pas même nous." },
+  { at: "01:02", you: true, text: "Il faut créer un compte ?" },
+  { id: "account", at: "01:04", text: "Non. Ni compte, ni sauvegarde dans le cloud." },
+  { at: "01:15", you: true, text: "Et si on me demande qui a dit ça ?" },
+  { id: "source", at: "01:19", text: "Chaque décision et chaque action renvoient à la phrase d’où elles viennent." },
+  { at: "01:33", you: true, text: "Vous gardez le son combien de temps ?" },
+  { id: "sound", at: "01:36", text: "Trente jours, chiffré, sur votre appareil. Puis il s’efface et le compte rendu reste." },
+  { at: "01:52", you: true, text: "Et mes visios ?" },
+  { id: "calls", at: "01:55", text: "Bientôt, depuis l’ordinateur, sans bot qui rejoint l’appel." },
+  { at: "02:08", you: true, text: "Je peux l’essayer ?" },
+  { id: "beta", at: "02:10", text: "En février, sur Android et iPhone." },
+];
+const at = (id: string) => talk.find((line) => line.id === id)!.at;
+const decisions = [
+  ["nowhere", "Rien ne quitte votre téléphone."],
+  ["servers", "Personne d’autre n’entend vos réunions."],
+  ["account", "Pas de compte, pas de cloud."],
+  ["source", "Chaque ligne garde sa preuve."],
+  ["sound", "Le son s’efface au bout de 30 jours."],
+];
+const actions = [
+  { id: "beta", task: "Rejoindre la bêta", who: "Vous", due: "Maintenant", href: `${home}beta/` },
+  { id: "beta", task: "Ouvrir l’app sur Android et iPhone", who: "L’équipe", due: "Février" },
+  { id: "calls", task: "Enregistrer les visios depuis l’ordinateur", who: "L’équipe", due: "Ensuite" },
+];
+---
+
+<Base bands>
+  <div class="desk wide" data-desk>
+    <svg class="threads" aria-hidden="true"><path></path></svg>
+    <div class="minutes">
+      <section class="opening" data-source="what">
+        <h1>Le compte rendu de vos réunions, écrit sur votre téléphone</h1>
+        <p class="lead">
+          Notitia enregistre vos réunions, les transcrit et en tire le résumé, les décisions et les actions. Cette page en
+          est un exemple&nbsp;: elle résume la conversation qui l’accompagne.
+        </p>
+        <div class="links">
+          <a class="button" href={`${home}beta/`}>Rejoindre la bêta</a>
+          <a class="more" href={`${home}telecharger/`}>Télécharger <span aria-hidden="true">›</span></a>
+        </div>
+      </section>
+
+      <section aria-labelledby="decisions">
+        <h2 id="decisions">Décisions</h2>
+        <ol>
+          {
+            decisions.map(([id, text]) => (
+              <li data-source={id}>
+                <a href={`#dit-${id}`}>
+                  <span class="statement">{text}</span>
+                  <span class="proof">Notitia · {at(id)}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ol>
+      </section>
+
+      <section aria-labelledby="actions">
+        <h2 id="actions">Actions</h2>
+        <ul>
+          {
+            actions.map(({ id, task, who, due, href }) => (
+              <li data-source={id} class="action">
+                <span class="box" aria-hidden="true" />
+                <div>
+                  <p class="task">{href ? <a href={href}>{task}</a> : task}</p>
+                  <p class="proof">
+                    {who} · {due}
+                  </p>
+                </div>
+              </li>
+            ))
+          }
+        </ul>
+      </section>
+    </div>
+
+    <aside class="talk" aria-labelledby="transcription">
+      <h2 id="transcription">Transcription</h2>
+      <div class="reel">
+        <ol>
+          {
+            talk.map(({ id, at, you, text }) => (
+              <li id={id && `dit-${id}`} class:list={{ you }} data-line={id}>
+                <span class="meta">{you ? "Vous" : "Notitia"} <span>{at}</span></span>
+                <span class="said">{text}</span>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </aside>
+  </div>
+
+  <section class="band">
+    <div class="wide" data-reveal>
+      <h2 class="statement">Le vôtre ressemblera à ça</h2>
+      <Screen
+        light={minutesLight}
+        dark={minutesDark}
+        alt="Le compte rendu d’une revue de sprint : un résumé, deux décisions et trois actions, chacune avec son responsable, son échéance et la phrase de la réunion d’où elle vient."
+        caption="L’app Windows et Linux, sur une réunion d’exemple."
+      />
+    </div>
+  </section>
+  <Picker />
+</Base>
+
+<script>
+  import { threads } from "../../home-versions/document.js";
+  threads(document.querySelector("[data-desk]"));
+</script>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .wide { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; }
+  h1 { font: var(--hero); font-size: clamp(2.5rem, 1.1rem + 4vw, 4.25rem); letter-spacing: var(--tight); text-wrap: balance; }
+  .lead { max-width: 46ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .statement { font: var(--statement); letter-spacing: var(--tight); text-wrap: balance; }
+  h2:not(.statement) { padding-bottom: var(--space-l); color: var(--text-secondary); font: var(--label); }
+  ol, ul { margin: 0; padding: 0; list-style: none; }
+
+  :global(main) { background: var(--canvas); }
+  .desk { position: relative; }
+  .minutes { display: grid; gap: clamp(72px, 10vw, 128px); padding-block: var(--section-gap); }
+  .opening { display: grid; gap: var(--space-xl); }
+  .links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xl); }
+  .minutes li { border-top: 1px solid var(--divider); }
+  .minutes li > a { display: grid; gap: var(--space-xs); padding-block: var(--space-xl); color: inherit; text-decoration: none; }
+  .proof, .meta { color: var(--text-secondary); font: var(--callout); font-variant-numeric: tabular-nums; }
+  .action { display: flex; gap: var(--space-l); padding-block: var(--space-xl); }
+  .box { flex: none; width: 24px; height: 24px; margin-top: 3px; border: 1.5px solid var(--outline); border-radius: var(--radius-full); }
+  .task { font: var(--title2); }
+  .talk { padding-block: 0 var(--section-gap); }
+  .talk li { display: grid; gap: 2px; padding-block: var(--space-m); scroll-margin-top: 40vh; }
+  .said { font: var(--lead); text-wrap: pretty; }
+  .you .said { color: var(--text-secondary); }
+  .threads { display: none; }
+
+  .band { padding-block: var(--section-gap); background: var(--band); }
+  .band .statement { margin-bottom: var(--space-xxl); }
+
+  @media (min-width: 1000px) {
+    .desk { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); column-gap: 112px; }
+    .minutes { padding-bottom: 34vh; }
+    .talk { position: sticky; top: 52px; display: flex; flex-direction: column; height: calc(100vh - 52px); padding-block: var(--space-xxl) 0; }
+    .reel { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; overscroll-behavior: auto; }
+    .desk:global(.is-tied) .reel { overflow: clip; mask-image: linear-gradient(transparent, #000 12%, #000 82%, transparent); }
+    .desk:global(.is-tied) .said { color: var(--text-tertiary); transition: color var(--standard) var(--ease-out); }
+    .desk:global(.is-tied) .talk li:global(.is-now) .said { color: var(--text); }
+    .desk:global(.is-tied) .talk li:global(.is-now.you) .said { color: var(--text-secondary); }
+    .desk:global(.is-tied) .threads { display: block; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .threads path { fill: none; stroke: var(--text); stroke-width: 1.25; }
+    .desk:global(.is-tied) .minutes li :is(.statement, .task, .task a) { transition: color var(--standard) var(--ease-out); }
+    .desk:global(.is-tied) .minutes li:not(:global(.is-now)):not(:hover) :is(.statement, .task, .task a) { color: var(--text-tertiary); }
+  }
+</style>

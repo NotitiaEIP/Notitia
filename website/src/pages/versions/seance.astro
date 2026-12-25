@@ -1,0 +1,140 @@
+---
+// Axis: the visitor's own session. The page takes notes on the visit, on the device, and hands back its minutes.
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import { home } from "../../site";
+
+const parts = [
+  { id: "pour-qui", name: "Pour qui", title: "Les réunions qui ne peuvent pas passer par le cloud d’un autre", text: "Santé, éducation, industrie. Là où ce qui se dit autour de la table doit y rester, et où il faut quand même un compte rendu." },
+  { id: "comment", name: "Comment", title: "Posez le téléphone, parlez, relisez", text: "Touchez Enregistrer. À la fin, Notitia transcrit la réunion et rédige le compte rendu. Chaque décision et chaque action renvoient à la phrase d’où elles viennent." },
+  { id: "ou", name: "Où vont vos données", title: "Nulle part. C’est tout l’intérêt.", text: "L’audio, la transcription et le compte rendu restent chiffrés sur votre téléphone, sans compte ni sauvegarde dans le cloud. L’audio s’efface au bout de 30\u00a0jours, le compte rendu reste." },
+  { id: "quand", name: "Quand", title: "La bêta arrive en février", text: "Sur Android et iPhone. Ensuite viendront les visios depuis l’ordinateur, sans bot qui rejoint l’appel, puis le téléphone et l’ordinateur reliés, sans compte." },
+];
+---
+
+<Base bands>
+  <div class="visit" data-visit>
+    <div class="tape" aria-hidden="true"><canvas></canvas></div>
+    <section class="opening">
+      <h1>Cette page peut prendre des notes sur votre visite</h1>
+      <p class="lead">
+        C’est ce que Notitia fait de vos réunions. Enregistrez, lisez, arrêtez&nbsp;: le compte rendu s’écrit ici, sur votre
+        appareil. Rien n’est envoyé.
+      </p>
+      <div class="actions">
+        <button type="button" class="record" data-record aria-pressed="false">
+          <span class="disc" aria-hidden="true"><span></span></span>
+          <span data-record-label>Enregistrer ma visite</span>
+        </button>
+        <a class="more" href={`${home}beta/`}>Rejoindre la bêta <span aria-hidden="true">›</span></a>
+      </div>
+    </section>
+    {parts.map(({ id, name, title, text }) => (
+      <section class="part" id={id} data-part={name}>
+        <p class="kicker">{name}</p>
+        <h2>{title}</h2>
+        <p class="lead">{text}</p>
+      </section>
+    ))}
+  </div>
+
+  <section class="band" id="compte-rendu">
+    <div class="wide">
+      <div class="invite" data-invite>
+        <h2>Le compte rendu de votre visite s’écrira ici</h2>
+        <p class="lead">Appuyez sur Enregistrer, relisez ce qui vous intéresse, puis arrêtez.</p>
+        <button type="button" class="button" data-record>Enregistrer ma visite</button>
+      </div>
+      <article class="minutes" data-minutes hidden>
+        <header>
+          <h2 tabindex="-1" data-title>Votre visite</h2>
+          <p class="meta" data-meta></p>
+        </header>
+        <div class="player" aria-hidden="true"><div class="wave" data-wave></div></div>
+        <h3>Résumé</h3>
+        <p data-summary></p>
+        <h3>Ce qui ressort</h3>
+        <ul data-findings></ul>
+        <h3>Actions</h3>
+        <ul class="tasks" data-tasks></ul>
+        <h3>Transcription</h3>
+        <ol data-transcript></ol>
+        <footer>
+          <p>Ces notes n’existent que dans cet onglet. Fermez-le, elles disparaissent.</p>
+          <button type="button" class="button compact" data-again>Recommencer</button>
+        </footer>
+      </article>
+    </div>
+  </section>
+
+  <div class="recorder" data-recorder hidden>
+    <span class="live" aria-hidden="true"></span>
+    <span class="clock" data-clock aria-hidden="true">00:00</span>
+    <span class="hearing" data-hearing aria-hidden="true"></span>
+    <button type="button" data-stop>Arrêter</button>
+  </div>
+  <p class="unseen" role="status" data-status></p>
+  <Picker />
+</Base>
+
+<script>
+  import { seance } from "../../home-versions/seance.js";
+  seance(document.querySelector("[data-visit]"));
+</script>
+
+<style is:global>
+  .minutes li { position: relative; padding-block: var(--space-m); border-top: 1px solid var(--divider); }
+  .minutes .from { display: block; margin-top: 2px; color: var(--text-secondary); font: var(--callout); }
+  .minutes .time { color: var(--text-secondary); font: var(--callout); font-variant-numeric: tabular-nums; }
+  .minutes .tasks li { padding-left: 38px; }
+  .minutes .tasks li::before { content: ""; position: absolute; left: 0; top: 14px; width: 20px; height: 20px; border: 1.5px solid var(--outline); border-radius: 50%; }
+  .minutes ol li { display: grid; grid-template-columns: 4rem 1fr; gap: var(--space-m); }
+  .wave i { flex: 1; min-width: 1px; border-radius: 2px; background: var(--text); transform-origin: 50% 50%; animation: grow 700ms var(--ease-out) backwards; }
+  @keyframes grow { from { transform: scaleY(0.03); } }
+  @media (prefers-reduced-motion: reduce) { .wave i { animation: none; } }
+</style>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .visit { --tape: clamp(28px, 13vw, 190px); position: relative; padding-left: calc(max(var(--space-l), (100% - 1180px) / 2) + var(--tape)); background: var(--canvas); }
+  .tape { position: absolute; inset: 0 auto 0 max(0px, (100% - 1180px) / 2); width: var(--tape); }
+  .tape canvas { position: sticky; top: 0; display: block; width: 100%; height: 100vh; }
+  .opening, .part { display: grid; align-content: center; justify-items: start; gap: var(--space-xl); min-height: 82svh; padding: var(--space-xxxl) var(--space-xl) var(--space-xxxl) clamp(var(--space-l), 4vw, 64px); }
+  .opening { min-height: calc(100svh - 52px); }
+  h1 { max-width: 15ch; font: var(--hero); letter-spacing: var(--tight); text-wrap: balance; }
+  h2 { max-width: 18ch; font: var(--statement); font-size: clamp(2rem, 1.1rem + 3vw, 3.75rem); letter-spacing: var(--tight); text-wrap: balance; }
+  .kicker { font: var(--kicker); }
+  .lead { max-width: 46ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-l) var(--space-xxl); }
+
+  /* The app's own gesture, as big as it is there: one round button that records. */
+  .record { display: inline-flex; align-items: center; gap: var(--space-l); padding: 0; border: 0; background: none; color: var(--text); font: var(--title3); cursor: pointer; }
+  .disc { display: grid; place-items: center; width: 84px; height: 84px; border: 3px solid var(--text); border-radius: 50%; transition: border-color var(--standard) var(--ease-out); }
+  .disc span { width: 64px; height: 64px; border-radius: 32px; background: var(--text); transition: width 320ms var(--ease-out), height 320ms var(--ease-out), border-radius 320ms var(--ease-out); }
+  .record:active .disc span { width: 56px; height: 56px; }
+  .record[aria-pressed="true"] .disc span { width: 30px; height: 30px; border-radius: 7px; }
+
+  .recorder { position: fixed; top: 68px; right: max(var(--space-l), (100vw - 1180px) / 2); z-index: 9; display: flex; align-items: center; gap: var(--space-m); padding: 6px 6px 6px var(--space-l); border-radius: 999px; background: var(--accent); color: var(--on-accent); }
+  .recorder button { min-height: 40px; padding-inline: var(--space-l); border: 0; border-radius: 999px; background: var(--on-accent); color: var(--accent); font: var(--label-small); cursor: pointer; }
+  .live { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+  .clock { min-width: 3.2em; font: var(--label); font-variant-numeric: tabular-nums; }
+  .hearing { max-width: 12rem; overflow: hidden; font: var(--callout); text-overflow: ellipsis; white-space: nowrap; }
+  .recorder, .invite { animation: arrive 420ms var(--ease-out); }
+  @keyframes arrive { from { opacity: 0; transform: translateY(-10px); } }
+
+  .band { min-height: 80svh; padding-block: var(--section-gap) calc(var(--section-gap) + 40px); background: var(--band); }
+  .wide { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; }
+  .invite { display: grid; justify-items: start; gap: var(--space-xl); }
+  .minutes { display: grid; gap: var(--space-m); max-width: 780px; margin-inline: auto; padding: clamp(24px, 5vw, 56px); border-radius: var(--radius-card); background: var(--panel); }
+  .minutes h2 { font-size: clamp(1.75rem, 1rem + 2vw, 2.5rem); outline: 0; }
+  .minutes h3 { margin-top: var(--space-xl); font: var(--title3); }
+  .minutes ul, .minutes ol { margin: 0; padding: 0; list-style: none; }
+  .meta { margin-top: var(--space-xs); color: var(--text-secondary); font: var(--callout); }
+  .player { margin-top: var(--space-l); padding: var(--space-m) var(--space-l); border-radius: var(--radius-field); background: var(--band); }
+  .wave { display: flex; align-items: center; gap: 2px; height: 72px; }
+  .minutes footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-m); margin-top: var(--space-xl); color: var(--text-secondary); font: var(--callout); }
+  .minutes footer .button { border: 0; cursor: pointer; }
+  .invite .button { border: 0; cursor: pointer; }
+  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (max-width: 640px) { .hearing { display: none; } }
+</style>

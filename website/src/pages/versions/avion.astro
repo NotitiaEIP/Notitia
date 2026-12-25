@@ -1,0 +1,155 @@
+---
+// Axis: a demonstration the visitor drives. One big switch cuts the network: the online service stops, Notitia goes on.
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import Tail from "../../home-versions/Tail.astro";
+
+const lines = [
+  "Résumé : la démo est prête sur les trois systèmes.",
+  "Décision : la démo a lieu vendredi à 14 h.",
+  "Décision : l’enregistrement passe avant la recherche.",
+  "Action : préparer les réunions d’exemple. Lucas.",
+  "Action : tester sur une machine Linux. Nathan.",
+];
+const lanes = [
+  { id: "online", name: "Un service en ligne", place: "Vos voix partent vers un serveur" },
+  { id: "notitia", name: "Notitia", place: "Vos voix restent sur le téléphone" },
+];
+const needs = [
+  ["Enregistrer une réunion", "Sans réseau"],
+  ["La transcrire", "Sans réseau"],
+  ["Rédiger le compte rendu", "Sans réseau"],
+  ["Retrouver une décision", "Sans réseau"],
+  ["Installer l’app et ses modèles", "Réseau, une seule fois"],
+];
+---
+
+<Base bands>
+  <section class="flight" data-flight>
+    <div class="opening">
+      <h1>Coupez le réseau. Notitia continue.</h1>
+      <button type="button" class="switch" role="switch" aria-checked="false" data-switch>
+        <span class="track" aria-hidden="true">
+          <span class="knob">
+            <svg viewBox="0 0 24 24" width="44" height="44" fill="currentColor"><path d="M21 15.5v-1.9l-7.6-4.8V3.9a1.4 1.4 0 0 0-2.8 0v4.9L3 13.6v1.9l7.6-2.4v4.6l-1.9 1.4v1.5L12 19.6l3.3 1v-1.5l-1.9-1.4v-4.6z" /></svg>
+          </span>
+        </span>
+        <span class="switch-name">Mode avion</span>
+      </button>
+      <p class="lead" data-hint>Une réunion est en cours. Appuyez sur l’interrupteur et regardez qui écrit encore.</p>
+    </div>
+
+    <div class="lanes">
+      {lanes.map(({ id, name, place }) => (
+        <article class="lane" data-lane={id}>
+          <header><h2>{name}</h2><p>{place}</p></header>
+          <div class="wire" aria-hidden="true">
+            <svg viewBox="0 0 400 90" preserveAspectRatio="none">
+              <path class="left" pathLength="1" d={id === "online" ? "M0 82 C80 82 100 26 176 26" : "M0 45 H176"} />
+              <path class="right" pathLength="1" d={id === "online" ? "M224 26 C300 26 320 82 400 82" : "M224 45 H400"} />
+            </svg>
+            <span class="node">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                {id === "online"
+                  ? <path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.3 3.9 3.9 0 0 1-.7 7.7z" />
+                  : <path d="M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3zM10.5 18h3" />}
+              </svg>
+            </span>
+          </div>
+          <ol>{lines.map((line) => <li>{line}</li>)}</ol>
+          <p class="state" role="status" data-state></p>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="needs">
+    <div class="wide pair">
+      <div class="intro" data-reveal>
+        <h2>Essayez pour de vrai</h2>
+        <p class="lead">
+          Passez votre appareil en mode avion et relancez la démonstration. Cette page est déjà chargée&nbsp;: comme
+          Notitia, elle n’a plus besoin de personne.
+        </p>
+        <p class="truth" data-truth role="status">Vous êtes en ligne en ce moment.</p>
+      </div>
+      <dl data-reveal>
+        {needs.map(([what, how]) => <div><dt>{what}</dt><dd>{how}</dd></div>)}
+      </dl>
+    </div>
+  </section>
+  <Tail />
+  <Picker />
+</Base>
+
+<script>
+  import { avion } from "../../home-versions/avion.js";
+  avion(document.querySelector("[data-flight]"));
+</script>
+
+<style is:global>
+  /* The night of a flight spreads over the page from the switch. */
+  html.is-cutting::view-transition-old(root) { animation: none; z-index: 0; }
+  html.is-cutting::view-transition-new(root) { animation: spread 900ms cubic-bezier(0.7, 0, 0.2, 1) both; z-index: 1; }
+  @keyframes spread { from { clip-path: circle(0 at var(--x) var(--y)); } to { clip-path: circle(var(--reach) at var(--x) var(--y)); } }
+</style>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .flight { padding-block: clamp(40px, 7svh, 88px) var(--section-gap); background: var(--canvas); }
+  .opening { display: grid; justify-items: center; gap: var(--space-xl); padding-inline: var(--space-xl); text-align: center; }
+  h1 { max-width: 14ch; font: var(--hero); letter-spacing: var(--tight); text-wrap: balance; }
+  h2 { font: var(--statement); font-size: clamp(2rem, 1.1rem + 2.6vw, 3.25rem); letter-spacing: var(--tight); text-wrap: balance; }
+  .lead { max-width: 44ch; min-height: 2.8em; color: var(--text-secondary); font: var(--lead); text-wrap: balance; }
+
+  .switch { display: grid; justify-items: center; gap: var(--space-m); padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; }
+  .track { display: block; width: 188px; height: 100px; padding: 8px; border-radius: 50px; background: var(--accent-soft); transition: background-color 400ms var(--ease-out); }
+  .knob { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 42px; background: var(--accent); color: var(--on-accent); transition: transform 520ms cubic-bezier(0.34, 1.35, 0.5, 1), width 220ms var(--ease-out); }
+  .knob svg { transition: transform 620ms cubic-bezier(0.34, 1.35, 0.5, 1); }
+  /* The plane leans to take off as soon as the switch is pressed. */
+  @media (hover: hover) { .switch:hover .knob svg { transform: translate(2px, -3px) rotate(18deg); } }
+  .switch:active .knob { width: 100px; }
+  .switch[aria-checked="true"] .track { background: var(--accent-soft-hover); }
+  .switch[aria-checked="true"] .knob { transform: translateX(88px); }
+  .switch[aria-checked="true"]:active .knob { transform: translateX(72px); }
+  .switch[aria-checked="true"] .knob svg { transform: rotate(90deg); }
+  .switch:focus-visible { outline: 0; }
+  .switch:focus-visible .track { outline: 3px solid var(--text); outline-offset: 4px; }
+  .switch-name { font: var(--label); }
+
+  .lanes { display: grid; gap: var(--element-gap); width: min(100% - 2 * var(--space-xl), 1080px); margin: var(--space-xl) auto 0; }
+  @media (min-width: 760px) { .lanes { grid-template-columns: 1fr 1fr; } }
+  /* One under the other, the one that goes on writing comes first: it is what the switch must show. */
+  @media (max-width: 759px) { [data-lane="notitia"] { order: -1; } }
+  .lane { display: grid; align-content: start; gap: var(--space-m); padding: clamp(20px, 3vw, 36px); border-radius: var(--radius-card); background: var(--band); }
+  .lane h2 { font: var(--title2); letter-spacing: 0; }
+  .lane header p, .state { color: var(--text-secondary); font: var(--callout); }
+  .wire { position: relative; height: 90px; }
+  .wire > svg { display: block; width: 100%; height: 100%; }
+  .wire > svg path { fill: none; stroke: var(--text); stroke-width: 2; }
+  .node { position: absolute; top: 45px; left: 50%; display: grid; place-items: center; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: var(--accent); color: var(--on-accent); transition: background-color 400ms, color 400ms, transform 500ms cubic-bezier(0.34, 1.35, 0.5, 1); }
+  [data-lane="online"] .node { top: 26px; }
+  .is-cut .node { background: var(--accent-soft); color: var(--text-tertiary); transform: translateY(-6px) scale(0.86); }
+  .wire .right, .wire .left { stroke-dasharray: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 600ms cubic-bezier(0.7, 0, 0.2, 1), opacity 400ms; }
+  /* The cut ends draw back from each other. */
+  .lane.is-cut .left { stroke-dashoffset: 0.45; opacity: 0.35; }
+  .lane.is-cut .right { stroke-dashoffset: -0.45; opacity: 0.35; }
+  .lane ol { display: grid; gap: var(--space-m); min-height: 13.5rem; margin: 0; padding: 0; list-style: none; }
+  .lane li { opacity: 0; translate: 0 10px; transition: opacity 420ms var(--ease-out), translate 420ms var(--ease-out); }
+  .lane li.is-written { opacity: 1; translate: 0 0; }
+  .state { display: flex; align-items: center; gap: var(--space-s); min-height: 1.4em; }
+
+  .needs { padding-block: var(--section-gap); background: var(--canvas); }
+  .wide { width: min(100% - 2 * var(--space-xl), 1080px); margin-inline: auto; }
+  .pair { display: grid; gap: var(--space-xxxl); }
+  .intro { display: grid; align-content: start; justify-items: start; gap: var(--space-xl); }
+  .intro .lead { text-wrap: pretty; }
+  .truth { padding: var(--space-m) var(--space-l); border-radius: var(--radius-full); background: var(--accent-soft); font: var(--label-small); }
+  dl { margin: 0; }
+  dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-xs) var(--space-l); padding-block: var(--space-l); border-top: 1px solid var(--divider); }
+  dl div:first-child { border-top: 0; }
+  dt { font: var(--label); }
+  dd { margin: 0; color: var(--text-secondary); }
+  @media (min-width: 800px) { .pair { grid-template-columns: 5fr 6fr; } }
+  @media (prefers-reduced-motion: reduce) { .knob, .knob svg, .wire path, .node, .lane li { transition: none !important; } }
+</style>

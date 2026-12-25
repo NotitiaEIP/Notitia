@@ -1,0 +1,92 @@
+/* The effects being tried on the buttons, the links and the pointer. Black, white and movement: no blur, no colour. */
+.button[data-fx] { position: relative; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.button[data-fx]:hover { box-shadow: none; }
+.fx-label { display: inline-block; }
+.fx-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A copy of the button in the opposite colours, uncovered from the point where the pointer came in. */
+[data-fx="encre"] { transition: scale 160ms var(--ease-out); }
+[data-fx="encre"]:hover { background: var(--accent); }
+[data-fx="encre"]:active { scale: 0.97; }
+.fx-over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: inherit; background: var(--on-accent); box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); clip-path: circle(0 at var(--x, 50%) var(--y, 50%)); transition: clip-path 520ms cubic-bezier(0.5, 0, 0.1, 1); }
+[data-fx="encre"].is-on .fx-over { clip-path: circle(var(--reach, 200px) at var(--x, 50%) var(--y, 50%)); }
+
+/* A real key: it has a side, and goes down by its own height. */
+[data-fx="touche"] { --side: color-mix(in srgb, var(--accent) 55%, var(--canvas)); border-radius: 16px; box-shadow: 0 6px 0 var(--side) !important; transform: translateY(-3px); transition: transform 180ms cubic-bezier(0.34, 1.5, 0.5, 1), box-shadow 180ms cubic-bezier(0.34, 1.5, 0.5, 1); }
+[data-fx="touche"]:hover { background: var(--accent); transform: translateY(-5px); box-shadow: 0 8px 0 var(--side) !important; }
+[data-fx="touche"]:active { transform: translateY(3px); box-shadow: 0 0 0 var(--side) !important; transition-duration: 60ms; }
+
+[data-fx="relais"] .fx-letters { display: inline-flex; overflow: hidden; white-space: pre; }
+[data-fx="relais"] .fx-letters span { position: relative; display: inline-block; transition: transform 420ms cubic-bezier(0.6, 0, 0.1, 1); transition-delay: calc(var(--i) * 14ms); }
+[data-fx="relais"] .fx-letters span::after { content: attr(data-letter); position: absolute; left: 0; top: 100%; }
+[data-fx="relais"].is-on .fx-letters span { transform: translateY(-100%); }
+[data-fx="relais"]:active { scale: 0.97; }
+
+[data-fx="voix"] .fx-label, [data-fx="fleche"] .fx-label, [data-fx="point"] .fx-label { transition: transform 380ms cubic-bezier(0.34, 1.3, 0.5, 1); }
+[data-fx="voix"].is-on .fx-label { transform: translateX(-13px); }
+[data-fx="voix"]:active { scale: 0.96; }
+.fx-voice { position: absolute; right: 12px; top: 50%; display: flex; align-items: center; gap: 3px; height: 26px; margin-top: -13px; opacity: 0; transition: opacity 200ms; }
+.fx-voice i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform: scaleY(0.12); }
+[data-fx="voix"].is-on .fx-voice { opacity: 1; }
+
+[data-fx="point"].is-on .fx-label { transform: translateX(10px); }
+.fx-dot { position: absolute; left: 15px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 6px; background: currentColor; transform: scale(0); transition: transform 380ms cubic-bezier(0.34, 1.6, 0.5, 1), border-radius 160ms; }
+[data-fx="point"].is-on .fx-dot { transform: scale(1); }
+[data-fx="point"]:active .fx-dot { border-radius: 3px; transform: scale(0.9); }
+.fx-ring { position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: inherit; opacity: 0; pointer-events: none; }
+[data-fx="point"].is-hit .fx-ring { animation: fx-ring 620ms var(--ease-out); }
+@keyframes fx-ring { from { opacity: 0.8; } to { opacity: 0; transform: scale(1.18, 1.5); } }
+
+[data-fx="fleche"] { overflow: hidden; }
+[data-fx="fleche"].is-on .fx-label { transform: translateX(-11px); }
+.fx-arrow { position: absolute; right: 12px; top: 50%; width: 20px; height: 20px; margin-top: -10px; transform: translateX(-26px); opacity: 0; transition: transform 380ms cubic-bezier(0.34, 1.3, 0.5, 1), opacity 160ms; }
+[data-fx="fleche"].is-on .fx-arrow { transform: none; opacity: 1; }
+[data-fx="fleche"]:active .fx-arrow { transform: translateX(6px); }
+
+[data-fx="lueur"] { overflow: hidden; }
+[data-fx="lueur"]:hover { background: var(--accent); }
+[data-fx="lueur"]::before { content: ""; position: absolute; left: var(--x, 50%); top: var(--y, 50%); width: 150px; height: 150px; margin: -75px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--on-accent) 46%, transparent), transparent); opacity: 0; scale: 0.5; transition: opacity 260ms, scale 420ms var(--ease-out); }
+[data-fx="lueur"].is-on::before { opacity: 1; scale: 1; }
+[data-fx="lueur"]:active::before { scale: 1.7; }
+[data-fx="lueur"] .fx-label { position: relative; }
+
+[data-fx="bascule"] { transform-style: preserve-3d; }
+[data-fx="bascule"] .fx-label { transform: translateZ(20px); }
+
+/* The same button from the press to the answer: it closes into a ring, turns, then says it is done. */
+[data-fx="envoi"] { transition: width 420ms cubic-bezier(0.6, 0, 0.1, 1), background-color 200ms; white-space: nowrap; }
+[data-fx="envoi"] .fx-label { transition: opacity 160ms; }
+[data-fx="envoi"][data-step] .fx-label { opacity: 0; }
+[data-fx="envoi"][data-step="done"] .fx-label { opacity: 1; transition-delay: 260ms; }
+.fx-progress { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; opacity: 0; }
+.fx-progress circle { stroke-dasharray: 100; stroke-dashoffset: 100; transform: rotate(-90deg); transform-origin: 50% 50%; }
+[data-step="sending"] .fx-progress { opacity: 1; }
+[data-step="sending"] .fx-progress circle { stroke-dashoffset: 0; transition: stroke-dashoffset 1100ms 260ms cubic-bezier(0.4, 0, 0.3, 1); }
+.fx-check { position: absolute; left: 24px; top: 50%; width: 20px; height: 20px; margin-top: -10px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 30; stroke-dashoffset: 30; opacity: 0; }
+[data-step="done"] .fx-check { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 360ms 320ms var(--ease-out); }
+
+/* Links */
+.more[data-fx] { text-decoration: none; }
+.more[data-fx="trait"], .more[data-fx="surligneur"] { background: linear-gradient(currentColor, currentColor) 100% 100% / 0 1.5px no-repeat; padding-block: 5px; transition: background-size 360ms cubic-bezier(0.6, 0, 0.1, 1); }
+.more[data-fx="trait"]:is(:hover, :focus-visible) { background-position: 0 100%; background-size: 100% 1.5px; }
+.more[data-fx="surligneur"] { margin-inline: -6px; padding-inline: 6px; background-image: linear-gradient(var(--accent), var(--accent)); background-position: 0 100%; background-size: 100% 1.5px; transition: background-size 320ms cubic-bezier(0.6, 0, 0.1, 1), color 160ms 60ms; }
+.more[data-fx="surligneur"]:is(:hover, :focus-visible) { background-size: 100% 100%; color: var(--on-accent); }
+.fx-chevrons { position: relative; display: inline-block; overflow: hidden; width: 0.8em; vertical-align: bottom; }
+.fx-chevrons span { display: inline-block; transition: transform 360ms cubic-bezier(0.6, 0, 0.1, 1); }
+.fx-chevrons span + span { position: absolute; left: 0; transform: translateX(-110%); }
+.more[data-fx="chevron"]:is(:hover, :focus-visible) .fx-chevrons span { transform: translateX(110%); }
+.more[data-fx="chevron"]:is(:hover, :focus-visible) .fx-chevrons span + span { transform: none; }
+
+/* The pointer: always beside the system's own arrow, never instead of it. */
+.fx-pointer { position: fixed; top: 0; left: 0; z-index: 2147483000; pointer-events: none; opacity: 0; transition: opacity 200ms; }
+.fx-pointer.is-here { opacity: 1; }
+.fx-halo { border: 1.5px solid var(--text); }
+.fx-drop { width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--text); }
+.fx-invert { width: 100px; height: 100px; margin: -50px; border-radius: 50%; background: #fff; mix-blend-mode: difference; }
+.fx-bars { display: flex; align-items: center; gap: 3px; height: 26px; margin: 12px 0 0 14px; }
+.fx-bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--text); transform: scaleY(0.12); }
+.fx-trail { width: 100vw; height: 100vh; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-fx] *, [data-fx], [data-fx]::before { transition-duration: 1ms !important; transition-delay: 0s !important; animation: none !important; }
+}

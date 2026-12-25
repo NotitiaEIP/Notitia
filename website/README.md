@@ -67,6 +67,12 @@ Un site statique ne peut pas envoyer d'e-mail sans montrer sa clé à tout le mo
 
 Le workflow `.github/workflows/website.yml` construit le site à chaque PR qui touche `website/`, et le publie sur GitHub Pages à chaque fusion sur `main` : https://notitiaeip.github.io/Notitia/. Il le republie aussi chaque matin, pour que la page Télécharger montre la version d'un tag sorti la veille (`android-v*`, `ios-v*`, `desktop-v*`). Le jour où `notitia.fr` arrive sur le VPS de l'école, seule la destination du workflow change.
 
+## Les versions de l'accueil à comparer
+
+Sept idées pour l'accueil, à montrer autour de soi avant d'en garder une : https://notitiaeip.github.io/Notitia/versions/ en donne la liste, une barre mène de l'une à l'autre (touches 0 à 8), et une page essaie des animations de boutons, de liens et de curseur. Rien n'y mène depuis le site, les moteurs de recherche ne les indexent pas, et rien n'y est enregistré ni envoyé : un avis se donne par message.
+
+Elles sont provisoires et s'écartent de la charte par endroits. Une fois la définitive choisie, ce qu'elle apporte entre dans `DESIGN.md`, et le reste part : `src/pages/versions/`, `src/home-versions/`, le `<slot />` de `src/pages/index.astro`, `compared` dans `src/layouts/Base.astro` et les `dataset.fx` de `src/scripts/motion.js`.
+
 ## Publier un téléchargement
 
 Le jour où une version sort, mets son lien dans `downloads`, dans `src/site.ts` : la carte de son système passe de « Bientôt » à un bouton « Télécharger ». Pour Android et iPhone, c'est le lien du test fermé du Play Store et celui de TestFlight ; pour Windows et Linux, celui de la release GitHub qui porte les installeurs.

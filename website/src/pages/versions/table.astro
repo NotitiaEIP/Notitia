@@ -1,0 +1,134 @@
+---
+// Axis: space. A single camera move around the table, the page's text beside it.
+import Screen from "../../components/Screen.astro";
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import { home } from "../../site";
+import panes from "../../assets/screens/panes.json";
+import phoneDark from "../../assets/screens/telephone-sombre.webp";
+import phoneLight from "../../assets/screens/telephone-clair.webp";
+---
+
+<Base bands>
+  <section class="stage" data-table data-panes={JSON.stringify(panes)} data-phone-light={phoneLight.src} data-phone-dark={phoneDark.src}>
+    <script is:inline>
+      // Before the first paint, so the text never jumps when the scene arrives.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches && document.createElement("canvas").getContext("webgl2"))
+        document.currentScript.parentElement.classList.add("is-3d");
+    </script>
+    <div class="view"><canvas aria-hidden="true"></canvas></div>
+    <div class="story">
+      <div class="chapter opening" data-pose>
+        <div class="words">
+          <h1>Le compte rendu de vos réunions, écrit sur votre téléphone</h1>
+          <p class="lead">
+            Posez le téléphone sur la table et parlez. Notitia en tire le résumé, les décisions et une action par ligne,
+            même en mode avion.
+          </p>
+          <div class="actions">
+            <a class="button" href={`${home}beta/`}>Rejoindre la bêta</a>
+            <a class="more" href={`${home}telecharger/`}>Télécharger <span aria-hidden="true">›</span></a>
+          </div>
+        </div>
+      </div>
+      <div class="chapter" data-pose>
+        <div class="words">
+          <h2>À la fin, vous relevez le téléphone. C’est écrit.</h2>
+          <p class="lead">Touchez Enregistrer en arrivant. Quand la réunion se termine, Notitia la transcrit et rédige le compte rendu.</p>
+        </div>
+      </div>
+      <div class="chapter" data-pose>
+        <div class="words">
+          <h2>Le résumé et les décisions d’abord</h2>
+          <p class="lead">Ce qu’il faut savoir quand on n’y était pas, en quelques lignes.</p>
+        </div>
+      </div>
+      <div class="chapter" data-pose>
+        <div class="words">
+          <h2>Une action par ligne, et la phrase qui la prouve</h2>
+          <p class="lead">Chacune a son responsable, son échéance, et renvoie au moment où elle a été dite.</p>
+        </div>
+      </div>
+      <div class="chapter" data-pose>
+        <div class="words">
+          <h2>Personne d’autre n’entend vos réunions. Pas même nous.</h2>
+          <p class="lead">
+            Les voix s’arrêtent au téléphone. L’audio, la transcription et le compte rendu y restent chiffrés, sans compte
+            ni sauvegarde dans le cloud.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="still page">
+      <Screen light={phoneLight} dark={phoneDark} alt="Le compte rendu d’une revue de sprint sur un téléphone : un résumé, deux décisions et trois actions." caption="Un compte rendu dans Notitia, sur une réunion d’exemple." />
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wide pair">
+      <div data-reveal>
+        <h2>Pour les réunions qui ne peuvent pas passer par le cloud d’un autre</h2>
+        <p class="lead">
+          Santé, éducation, industrie. Granola, Teams et Copilot transcrivent et résument vos réunions sur leurs serveurs.
+          Notitia fait tout sur votre appareil.
+        </p>
+        <a class="more" href={`${home}confidentialite/`}>Ce que Notitia fait de vos données <span aria-hidden="true">›</span></a>
+      </div>
+      <dl data-reveal>
+        <div><dt>Février</dt><dd>La bêta, sur Android et iPhone.</dd></div>
+        <div><dt>Ensuite</dt><dd>Les visios depuis l’ordinateur, sans bot qui rejoint l’appel.</dd></div>
+        <div><dt>Et après</dt><dd>Le téléphone et l’ordinateur reliés, sans compte.</dd></div>
+      </dl>
+    </div>
+  </section>
+  <Picker />
+</Base>
+
+<script>
+  const stage = document.querySelector<HTMLElement>("[data-table]");
+  if (stage?.classList.contains("is-3d"))
+    import("../../home-versions/table.js").then(({ table }) => table(stage));
+</script>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .wide { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; }
+  h1 { font: var(--hero); font-size: clamp(2.5rem, 1.1rem + 4.2vw, 4.5rem); letter-spacing: var(--tight); text-wrap: balance; }
+  h2 { font: var(--statement); font-size: clamp(2rem, 1.1rem + 2.6vw, 3.25rem); letter-spacing: var(--tight); text-wrap: balance; }
+  .lead { max-width: 40ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .stage { position: relative; background: var(--canvas); }
+  .view { display: none; }
+  .words { display: grid; gap: var(--space-xl); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xl); }
+  .chapter { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; padding-block: var(--space-xxxl); }
+  .still { padding-bottom: var(--section-gap); }
+
+  /* Both in one cell, so the view stops with the stage. */
+  .stage:global(.is-3d) { display: grid; }
+  .stage:global(.is-3d) > * { grid-area: 1 / 1; min-width: 0; }
+  .stage:global(.is-3d) .view { display: block; position: sticky; top: 0; align-self: start; height: 100svh; overflow: clip; }
+  .stage:global(.is-3d) canvas { display: block; width: 100%; height: 100%; }
+  .stage:global(.is-3d) .still { display: none; }
+  .stage:global(.is-3d) .story { position: relative; }
+  .stage:global(.is-3d) .chapter { display: grid; align-items: center; min-height: 110svh; }
+  .stage:global(.is-3d) .opening { min-height: calc(100svh - 52px); }
+  .stage:global(.is-3d) .words { max-width: min(34rem, 50%); }
+  .stage:global(.is-3d) .opening .words { max-width: min(36rem, 52%); }
+
+  @media (max-width: 799px) {
+    .stage:global(.is-3d) .chapter { align-items: end; padding-bottom: 88px; }
+    .stage:global(.is-3d) .chapter .words { max-width: none; gap: var(--space-m); padding: var(--space-xl); border-radius: var(--radius-card); background: var(--band); }
+    .stage:global(.is-3d) .opening { align-items: start; padding-block: var(--space-xxxl); }
+    .stage:global(.is-3d) .opening .words { gap: var(--space-l); padding: 0; background: none; }
+  }
+
+  .band { padding-block: var(--section-gap); background: var(--band); }
+  .pair { display: grid; gap: var(--space-xxxl); }
+  .pair > div { display: grid; align-content: start; justify-items: start; gap: var(--space-xl); }
+  dl { margin: 0; }
+  dl div { display: grid; grid-template-columns: 7rem 1fr; gap: var(--space-l); padding-block: var(--space-l); border-top: 1px solid var(--divider); }
+  dl div:first-child { border-top: 0; }
+  dt { font: var(--label); }
+  dd { margin: 0; color: var(--text-secondary); }
+  @media (min-width: 800px) { .pair { grid-template-columns: 6fr 5fr; } }
+</style>

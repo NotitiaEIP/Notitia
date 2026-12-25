@@ -1,0 +1,41 @@
+---
+// The end the new versions share: who it is for, what comes when, and the way in.
+import { home } from "../site";
+---
+
+<section class="band">
+  <div class="wide pair">
+    <div data-reveal>
+      <h2>Pour les réunions qui ne peuvent pas passer par le cloud d’un autre</h2>
+      <p class="lead">
+        Santé, éducation, industrie. Granola, Teams et Copilot transcrivent et résument vos réunions sur leurs serveurs.
+        Notitia fait tout sur votre appareil.
+      </p>
+      <div class="actions">
+        <a class="button" href={`${home}beta/`}>Rejoindre la bêta</a>
+        <a class="more" href={`${home}confidentialite/`}>Ce que Notitia fait de vos données <span aria-hidden="true">›</span></a>
+      </div>
+    </div>
+    <dl data-reveal>
+      <div><dt>Février</dt><dd>La bêta, sur Android et iPhone.</dd></div>
+      <div><dt>Ensuite</dt><dd>Les visios depuis l’ordinateur, sans bot qui rejoint l’appel.</dd></div>
+      <div><dt>Et après</dt><dd>Le téléphone et l’ordinateur reliés, sans compte.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<style>
+  .wide { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; }
+  .band { padding-block: var(--section-gap) calc(var(--section-gap) + 40px); background: var(--band); }
+  h2 { font: var(--statement); font-size: clamp(2rem, 1.1rem + 2.6vw, 3.25rem); letter-spacing: var(--tight); text-wrap: balance; }
+  .lead { max-width: 40ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-l) var(--space-xl); }
+  .pair { display: grid; gap: var(--space-xxxl); }
+  .pair > div { display: grid; align-content: start; justify-items: start; gap: var(--space-xl); }
+  dl { margin: 0; }
+  dl div { display: grid; grid-template-columns: 7rem 1fr; gap: var(--space-l); padding-block: var(--space-l); border-top: 1px solid var(--divider); }
+  dl div:first-child { border-top: 0; }
+  dt { font: var(--label); }
+  dd { margin: 0; color: var(--text-secondary); }
+  @media (min-width: 800px) { .pair { grid-template-columns: 6fr 5fr; } }
+</style>
