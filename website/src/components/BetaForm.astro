@@ -1,0 +1,437 @@
+---
+import { DEVICES, TRAP } from "../beta/signup";
+import { betaDataUntil, contact } from "../site";
+
+interface Props {
+  // Where the answers go: whatever listens there sends the e-mail.
+  endpoint: string;
+}
+
+const { endpoint } = Astro.props;
+---
+
+<noscript>
+  <style>
+    .signup {
+      display: none;
+    }
+  </style>
+  <p class="panel">
+    Ce formulaire a besoin de JavaScript. Écrivez-nous plutôt à <a href={`mailto:${contact}`}>{contact}</a>, avec votre
+    métier et vos appareils.
+  </p>
+</noscript>
+
+<div class="panel signup" data-signup>
+  {/* post: should the script fail to load, the answers never end up in the address of the page. */}
+  <form method="post" data-endpoint={endpoint} novalidate>
+    <div class="field">
+      <label for="email">Adresse e-mail</label>
+      <input
+        id="email"
+        name="email"
+        type="email"
+        autocomplete="email"
+        autocapitalize="none"
+        spellcheck="false"
+        maxlength="254"
+        required
+        aria-describedby="email-hint email-error"
+      />
+      <p class="hint" id="email-hint">Elle recevra l’invitation. Pour Android, donnez celle de votre compte Google.</p>
+      <p class="error" id="email-error" data-error="email" hidden></p>
+    </div>
+
+    <div class="field">
+      <label for="job">Métier</label>
+      <input
+        id="job"
+        name="job"
+        type="text"
+        autocomplete="organization-title"
+        maxlength="120"
+        required
+        aria-describedby="job-error"
+      />
+      <p class="error" id="job-error" data-error="job" hidden></p>
+    </div>
+
+    <fieldset class="field" aria-describedby="devices-error">
+      <legend>Vos appareils</legend>
+      <div class="devices">
+        {
+          DEVICES.map((device) => (
+            <label class="device">
+              <input type="checkbox" name="devices" value={device} aria-describedby="devices-error" />
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              {device}
+            </label>
+          ))
+        }
+      </div>
+      <p class="error" id="devices-error" data-error="devices" hidden></p>
+    </fieldset>
+
+    <div class="field">
+      <label class="consent">
+        <input type="checkbox" name="consent" value="oui" required aria-describedby="consent-error" />
+        <span>J’accepte que l’équipe Notitia garde mon adresse pour m’inviter à la bêta, au plus tard jusqu’au {betaDataUntil}.</span>
+      </label>
+      <p class="error" id="consent-error" data-error="consent" hidden></p>
+    </div>
+
+    <div class="trap" aria-hidden="true">
+      <label>Ne remplissez pas ce champ <input type="text" name={TRAP} tabindex="-1" autocomplete="off" /></label>
+    </div>
+
+    <p class="error" role="alert" data-failure hidden>
+      <span>L’envoi n’a pas abouti. Vos réponses sont toujours là&nbsp;: réessayez, ou écrivez-nous à <a href={`mailto:${contact}`}>{contact}</a>.</span>
+    </p>
+    <button class="button" type="submit">Demander ma place</button>
+  </form>
+
+  <section class="minutes" data-done aria-labelledby="done" hidden>
+    <h2 id="done" tabindex="-1">Votre demande est arrivée</h2>
+    <p data-line>En voici le compte rendu, comme Notitia en écrit après une réunion.</p>
+    <h3 data-line>Résumé</h3>
+    <p data-line><span data-job></span>, sur <span data-devices></span>.</p>
+    <h3 data-line>Actions</h3>
+    <ul>
+      <li data-line>
+        <strong>Envoyer l’invitation à <span data-email></span></strong>
+        <span class="who">L’équipe Notitia · <span data-when></span></span>
+      </li>
+      <li data-line>
+        <strong>Ouvrir l’invitation et installer Notitia</strong>
+        <span class="who">Vous · Dès qu’elle arrive</span>
+      </li>
+    </ul>
+  </section>
+</div>
+
+<script>
+  import { animate } from "motion/mini";
+  import { invitedWhen, list, readSignup, type Field, type Signup } from "../beta/signup";
+
+  const PATIENCE = 15_000;
+  const root = document.querySelector<HTMLElement>("[data-signup]");
+  const form = root?.querySelector("form");
+  if (root && form) start(root, form);
+
+  function start(root: HTMLElement, form: HTMLFormElement) {
+    const button = form.querySelector("button")!;
+    const failure = form.querySelector<HTMLElement>("[data-failure]")!;
+    const label = button.textContent;
+    let checked = false;
+    let sending = false;
+
+    // Nothing is called wrong while it is being typed for the first time; after a first try, each answer is checked live.
+    form.addEventListener("input", () => {
+      if (checked) check();
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (sending) return;
+      checked = true;
+      failure.hidden = true;
+      const signup = check();
+      if (!signup) {
+        form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        return;
+      }
+      sending = true;
+      button.setAttribute("aria-disabled", "true");
+      button.textContent = "Envoi en cours…";
+      try {
+        const answer = await fetch(form.dataset.endpoint!, {
+          method: "POST",
+          body: new FormData(form),
+          signal: AbortSignal.timeout(PATIENCE),
+        });
+        if (!answer.ok) throw new Error(String(answer.status));
+        confirm(signup);
+      } catch {
+        failure.hidden = false;
+      } finally {
+        sending = false;
+        button.removeAttribute("aria-disabled");
+        button.textContent = label;
+      }
+    });
+
+    function check(): Signup | undefined {
+      const { signup, errors } = readSignup(new FormData(form));
+      for (const place of form.querySelectorAll<HTMLElement>("[data-error]")) {
+        const field = place.dataset.error as Field;
+        const message = errors[field] ?? "";
+        if (place.textContent !== message) place.textContent = message;
+        place.hidden = !message;
+        for (const input of form.querySelectorAll(`[name="${field}"]`)) {
+          if (message) input.setAttribute("aria-invalid", "true");
+          else input.removeAttribute("aria-invalid");
+        }
+      }
+      return signup;
+    }
+
+    function confirm(signup: Signup) {
+      const done = root.querySelector<HTMLElement>("[data-done]")!;
+      const say = (name: string, text: string) => (done.querySelector(`[data-${name}]`)!.textContent = text);
+      say("job", signup.job);
+      say("devices", list(signup.devices));
+      say("email", signup.email);
+      say("when", invitedWhen(signup.devices));
+      form.hidden = true;
+      done.hidden = false;
+      done.querySelector<HTMLElement>("h2")!.focus({ preventScroll: true });
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      root.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+      if (still) return;
+      // The minutes write themselves, line after line.
+      done.querySelectorAll("[data-line]").forEach((element, order) => {
+        animate(
+          element,
+          { opacity: [0, 1], translate: ["0 8px", "0 0"] },
+          { duration: 0.28, delay: 0.08 + order * 0.06, ease: [0.23, 1, 0.32, 1] },
+        );
+      });
+    }
+  }
+</script>
+
+<style>
+  .panel {
+    padding: var(--panel-padding);
+    border-radius: var(--radius-card);
+    background: var(--panel);
+  }
+
+  form,
+  .field,
+  .minutes {
+    display: grid;
+  }
+
+  form {
+    gap: var(--space-xl);
+  }
+
+  .field {
+    gap: var(--space-s);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .field > label:not(.consent),
+  legend {
+    padding: 0;
+    font: var(--label);
+  }
+
+  legend {
+    margin-bottom: var(--space-s);
+  }
+
+  input:is([type="email"], [type="text"]) {
+    width: 100%;
+    min-height: 52px;
+    padding-inline: var(--space-l);
+    border: 1px solid var(--outline);
+    border-radius: var(--radius-field);
+    background: transparent;
+    color: var(--text);
+    caret-color: var(--accent);
+    font: var(--body);
+  }
+
+  input:is([type="email"], [type="text"]):focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+    border-radius: var(--radius-field);
+  }
+
+  input:is([type="email"], [type="text"])[aria-invalid="true"] {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .hint {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+
+  /* No red on this site: an error is a sign, a thicker line and words. */
+  .error {
+    display: flex;
+    gap: var(--space-s);
+    font: var(--label-small);
+    line-height: 1.375rem;
+  }
+
+  .error::before {
+    content: "!";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.75rem;
+    line-height: 18px;
+    text-align: center;
+  }
+
+  .devices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-s);
+  }
+
+  .device {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    padding-inline: var(--space-l);
+    border: 1px solid var(--outline);
+    border-radius: var(--radius-full);
+    font: var(--label);
+    cursor: pointer;
+    user-select: none;
+    transition:
+      background-color var(--quick) var(--ease-out),
+      color var(--quick) var(--ease-out),
+      scale var(--quick) var(--ease-out);
+  }
+
+  .device:active {
+    scale: 0.96;
+  }
+
+  .device input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  /* The tick opens its own place, so a chosen device reads without its colour. */
+  .device svg {
+    width: 0;
+    opacity: 0;
+    transition:
+      width var(--quick) var(--ease-out),
+      margin var(--quick) var(--ease-out),
+      opacity var(--quick) var(--ease-out);
+  }
+
+  .device:has(:checked) {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .device:has(:checked) svg {
+    width: 16px;
+    margin-right: var(--space-s);
+    opacity: 1;
+  }
+
+  .device:has(:focus-visible) {
+    outline: 2px solid var(--accent-content);
+    outline-offset: 2px;
+  }
+
+  .device:has([aria-invalid="true"]) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  @media (hover: hover) {
+    .device:not(:has(:checked)):hover {
+      background: var(--accent-soft);
+    }
+  }
+
+  .consent {
+    display: flex;
+    gap: var(--space-m);
+    min-height: 48px;
+    font: var(--callout);
+    cursor: pointer;
+  }
+
+  .consent input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  /* Out of sight without display: none, which some programs know to skip. */
+  .trap {
+    position: absolute;
+    left: -9999px;
+  }
+
+  .button {
+    border: 0;
+    cursor: pointer;
+  }
+
+  .button[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: progress;
+  }
+
+  .minutes {
+    gap: var(--space-s);
+  }
+
+  .minutes h2 {
+    font: var(--statement);
+    letter-spacing: var(--tight);
+    text-wrap: balance;
+  }
+
+  .minutes h2:focus {
+    outline: none;
+  }
+
+  .minutes h3 {
+    margin-top: var(--space-l);
+    font: var(--title3);
+  }
+
+  .minutes ul {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .minutes li {
+    display: grid;
+    gap: var(--space-xxs);
+    padding-block: var(--space-m);
+    border-top: 1px solid var(--divider);
+  }
+
+  .minutes strong {
+    font: var(--label);
+    overflow-wrap: anywhere;
+  }
+
+  .who {
+    color: var(--text-secondary);
+    font: var(--callout);
+  }
+</style>

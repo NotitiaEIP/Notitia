@@ -1,67 +1,134 @@
 ---
+import BetaForm from "../components/BetaForm.astro";
 import Base from "../layouts/Base.astro";
-import { betaDataUntil, betaForm, contact, home } from "../site";
+import { betaDataUntil, betaEndpoint, contact, home } from "../site";
 ---
 
 <Base
+  bands
   title="Rejoindre la bêta"
   description="Demandez une place dans la bêta de Notitia, sur Android et iPhone en février, puis sur ordinateur."
 >
-  <section class="intro">
-    <h1>Rejoindre la bêta</h1>
-    <p class="lead">
-      La bêta ouvre en février sur Android et iPhone, puis sur ordinateur. Laissez votre adresse&nbsp;: vous recevrez
-      l’invitation dès son ouverture.
-    </p>
-    <p><a class="button" href={betaForm}>Demander une place dans la bêta</a></p>
+  <section class="band">
+    <div class="page signup-band">
+      <div class="intro">
+        <h1>Rejoindre la bêta</h1>
+        <p class="lead">
+          Elle ouvre en février sur Android et iPhone, puis sur ordinateur. Laissez votre adresse&nbsp;: vous recevrez
+          l’invitation dès son ouverture.
+        </p>
+      </div>
+      {
+        betaEndpoint ? (
+          <BetaForm endpoint={betaEndpoint} />
+        ) : (
+          <div class="soon">
+            <h2>Les inscriptions ouvrent bientôt</h2>
+            <p>D’ici là, écrivez-nous avec votre métier et vos appareils&nbsp;: nous vous répondrons.</p>
+            <a class="button" href={`mailto:${contact}?subject=${encodeURIComponent("Bêta de Notitia")}`}>
+              Écrire à l’équipe
+            </a>
+          </div>
+        )
+      }
+    </div>
   </section>
 
-  <section class="section">
-    <h2>Ce que nous vous demandons</h2>
-    <ul>
-      <li>Votre adresse e-mail, qui recevra l’invitation du Play Store ou de TestFlight.</li>
-      <li>Votre métier, pour savoir si Notitia sert à ceux pour qui nous l’écrivons.</li>
-      <li>Vos appareils, pour vous inviter sur le bon.</li>
-    </ul>
-  </section>
-
-  <section class="section">
-    <h2>Ce que devient votre adresse</h2>
-    <p>
-      Elle sert seulement à vous inviter à la bêta. Nous la gardons jusqu’à la fin de la bêta,
-      au plus tard le {betaDataUntil}, puis nous l’effaçons. Pour la faire effacer plus tôt,
-      écrivez à <a href={`mailto:${contact}`}>{contact}</a>.
-    </p>
-    <p>
-      Le formulaire est hébergé par Tally, une entreprise belge qui garde les réponses dans l’Union européenne. Ce site,
-      lui, ne charge rien de Tally tant que vous n’ouvrez pas le formulaire.
-    </p>
-    <p>
-      Pour vous inviter, nous donnons votre adresse à Google (test du Play Store) ou à Apple (TestFlight), qui envoient
-      l’invitation. Le détail est dans la <a href={`${home}confidentialite/#politique`}>politique de confidentialité</a>.
-    </p>
+  <section class="canvas" aria-labelledby="adresse">
+    <div class="page data">
+      <h2 id="adresse">Ce que devient votre adresse</h2>
+      <p>
+        Elle sert seulement à vous inviter. Nous la gardons jusqu’à la fin de la bêta, au plus tard le {betaDataUntil},
+        puis nous l’effaçons. Pour la faire effacer plus tôt, écrivez à <a href={`mailto:${contact}`}>{contact}</a>.
+      </p>
+      <p>
+        L’invitation vient de Google (test du Play Store) ou d’Apple (TestFlight), à qui nous donnons votre adresse pour
+        cela. Le détail est dans la <a href={`${home}confidentialite/#politique`}>politique de confidentialité</a>.
+      </p>
+    </div>
   </section>
 </Base>
 
 <style>
-  .intro,
-  .section {
+  .band {
+    background: var(--band);
+  }
+
+  .canvas {
+    background: var(--canvas);
+  }
+
+  .signup-band,
+  .data {
     display: grid;
-    gap: var(--space-l);
+    gap: var(--space-xxl) var(--space-xxxl);
+    padding-block: var(--section-gap);
   }
 
   .intro {
-    gap: var(--space-xl);
-  }
-
-  .section {
-    margin-top: var(--space-xxxl);
-  }
-
-  ul {
     display: grid;
-    gap: var(--space-s);
-    margin: 0;
-    padding-left: var(--space-xl);
+    align-content: start;
+    gap: var(--element-gap);
+  }
+
+  h1 {
+    font: var(--hero);
+    font-size: clamp(2.5rem, 1.5rem + 3.5vw, 4rem);
+    letter-spacing: var(--tight);
+    text-wrap: balance;
+  }
+
+  .lead {
+    max-width: 34ch;
+    color: var(--text-secondary);
+    font: var(--lead);
+    text-wrap: pretty;
+  }
+
+  .soon {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: var(--space-l);
+    padding: var(--panel-padding);
+    border-radius: var(--radius-card);
+    background: var(--panel);
+  }
+
+  h2 {
+    font: var(--statement);
+    letter-spacing: var(--tight);
+    text-wrap: balance;
+  }
+
+  .soon h2 {
+    font: var(--kicker);
+  }
+
+  .data p {
+    max-width: 60ch;
+    color: var(--text-secondary);
+    text-wrap: pretty;
+  }
+
+  @media (min-width: 800px) {
+    .signup-band {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+
+    /* The words stay beside the form while it is filled. */
+    .intro {
+      position: sticky;
+      top: calc(52px + var(--space-xxxl));
+      align-self: start;
+    }
+
+    .data {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .data h2 {
+      grid-column: 1 / -1;
+    }
   }
 </style>

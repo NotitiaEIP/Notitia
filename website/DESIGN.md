@@ -46,6 +46,13 @@ Tout vient de `src/styles/tokens.css`. Le clair est la valeur de `:root` ; le so
 - **Un chapitre éditorial** : un petit sujet en `--kicker`, une phrase forte en `--statement` alignée à gauche, un texte en `--lead`, puis la capture.
 - **L'en-tête** reste en haut et laisse voir la page en flou derrière lui ; le pied de page est une bande.
 
+## Les formulaires
+
+- **Un champ** : son nom au-dessus en `--label`, 52 px de haut, un filet de 1 px en `--outline`, des coins de `--radius-field`. Une aide en `--callout` dessous, jamais dans le champ.
+- **Un choix parmi quelques-uns** : des boutons arrondis de 48 px. Choisi, il passe en noir et ouvre la place d'une coche : la couleur ne le dit jamais seule.
+- **Une erreur** : un point d'exclamation dans un rond, un filet plus épais et une phrase qui dit quoi faire. Pas de rouge. Elle n'arrive qu'au premier envoi, puis suit la frappe, et le curseur va au premier champ à corriger.
+- **Une confirmation** prend la place du formulaire, en forme de compte rendu : un résumé, puis des actions avec leur responsable et leur échéance. Ses lignes arrivent l'une après l'autre, une seule fois.
+
 ## La scène 3D de l'accueil
 
 Sous le titre, un portable, ou un téléphone quand la page est étroite, affiche Notitia. Au défilement, il tourne pour se mettre face au visiteur, puis la vue plonge dans son écran pendant que le compte rendu y défile. Quand l'écran remplit la fenêtre, il devient la page, qui continue de défiler. En remontant, tout repart en arrière.
