@@ -7,6 +7,9 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.example.notitia.bridge.CoreSelfCheck
 import com.example.notitia.bridge.NotitiaCore
 import com.example.notitia.bridge.meetingsDirectory
+import com.example.notitia.bridge.meetingsKey
+import com.example.notitia.recording.IosMicrophone
+import com.example.notitia.recording.resumeAfterCalls
 import com.example.notitia.reminder.NotificationReminderScheduler
 import com.example.notitia.reminder.reminderTaps
 
@@ -17,8 +20,13 @@ private var notitia: Notitia? = null
 internal fun notitia(core: NotitiaCore): Notitia = notitia ?: Notitia(
     core = core,
     meetingsDirectory = meetingsDirectory(),
+    meetingsKey = ::meetingsKey,
+    microphone = IosMicrophone(),
     reminderScheduler = NotificationReminderScheduler(),
-).also { notitia = it }
+).also {
+    notitia = it
+    resumeAfterCalls(it.recording)
+}
 
 // The core comes from Swift: only Swift can call the Rust library on the iPhone. Compose would slide the whole
 // screen up to show a focused field. The search field places itself on the keyboard instead, with imePadding.
