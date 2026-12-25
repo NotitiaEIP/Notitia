@@ -48,12 +48,15 @@ Tout vient de `src/styles/tokens.css`. Le clair est la valeur de `:root` ; le so
 
 ## La scène 3D de l'accueil
 
-Sous le titre, un portable, ou un téléphone quand la page est étroite, affiche Notitia. Au défilement, il tourne pour se mettre face au visiteur, puis la vue plonge dans son écran pendant que le compte rendu y défile. Quand l'écran remplit la fenêtre, il devient la page, qui continue de défiler. En remontant, tout repart en arrière.
+Sous le titre, un portable, ou un téléphone quand la page est étroite, affiche Notitia. Il s'ouvre en arrivant sous le titre et tourne pour se mettre face au visiteur, puis la vue plonge dans son écran pendant que le compte rendu y défile. Quand l'écran remplit la fenêtre, il devient la page, qui continue de défiler. En remontant, tout repart en arrière.
 
-- **Rien ne bouge seul** : la scène suit le défilement et s'arrête avec lui. Pas de rotation automatique ni de vidéo.
+- **Rien ne bouge seul** : la scène suit le défilement, se penche de quelques degrés vers la souris, et s'arrête avec eux. Pas de rotation automatique ni de vidéo.
+- **Une lumière de studio**, faite en code (`src/scripts/studio.js`) : des lampes douces au-dessus, sur les côtés et derrière, jamais en face du visiteur. Le verre noir autour de l'écran y deviendrait blanc.
 - **Des appareils génériques**, dessinés en code (`src/scripts/devices.js`) : ni logo ni forme propre à une marque, en graphite en clair et en argent en sombre, selon le choix du visiteur.
 - **Un vrai écran** : une capture de l'app, jamais une maquette. Seul le panneau du compte rendu défile, comme dans l'app : la barre latérale et la liste des réunions restent en place.
 - **Un raccord sans fondu** : à la fin, l'écran couvre exactement la fenêtre, coins compris, et le compte rendu arrive au bout de son panneau à la vitesse de la page. La page le fait ensuite défiler, comme une zone qui défile passe la main à la page. Sur une fenêtre plus étroite que l'écran, l'écran déborde à gauche et à droite plutôt que de montrer son bord.
+- **Jamais en retard à la fin** : la scène suit le défilement avec un léger temps de retard, qui s'annule avant que la page reprenne la main, même en défilant vite.
+- **Fluide d'abord** : sur une machine lente, l'image perd en netteté pendant le mouvement, puis la retrouve à l'arrêt.
 - **Pour tous** : sans WebGL, ou si le visiteur a demandé moins d'animations, la capture reste à sa place, sans rien télécharger de plus.
 
 ## Le mouvement

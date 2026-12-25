@@ -34,6 +34,7 @@ Astro envoie par défaut des statistiques d'usage de ses commandes : `npx astro 
 | `src/layouts/Base.astro` | L'en-tête, le pied de page et les balises communes à toutes les pages |
 | `src/components/` | Les morceaux de page réutilisés : `Screen.astro` pour une capture de l'app, `Showcase.astro` pour la scène 3D de l'accueil, `SchemeToggle.astro` pour l'icône du mode sombre |
 | `src/scripts/` | `motion.js` pour le mouvement des boutons et des sections ; la scène 3D : `showcase.js` la lance là où elle peut tourner, `scene.js` la fait avancer au défilement, `devices.js` dessine le portable et le téléphone |
+| `src/scripts/studio.js` | Ce qu'une scène 3D partage avec une autre : la lumière, le chargement des captures, et la netteté qui baisse sur une machine lente |
 | `src/styles/` | Les variables de la charte (`tokens.css`) et les styles communs (`global.css`) |
 | `src/assets/screens/` | Les captures de l'app, en clair et en sombre |
 | `scripts/screens.mjs` | Ce qui refait ces captures |
