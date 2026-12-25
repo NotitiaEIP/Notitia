@@ -19,6 +19,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   const pointed = new WeakSet();
 
   hover(".button, .scheme-toggle", (element) => {
+    if (element.dataset.fx) return;
     pointed.add(element);
     animate(element, { scale: grown(element) }, SPRING);
     if (element.matches(".scheme-toggle")) animate(icon(element), { rotate: "-18deg" }, SPRING);
@@ -30,6 +31,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   });
 
   press(".button, .scheme-toggle", (element) => {
+    if (element.dataset.fx) return;
     animate(element, { scale: 0.94 }, PRESS);
     return () => animate(element, { scale: pointed.has(element) ? grown(element) : 1 }, SPRING);
   });
@@ -42,6 +44,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
 
   // The chevron of a « … › » link leans the way the link leads.
   hover(".more", (link) => {
+    if (link.dataset.fx) return;
     const chevron = link.querySelector("[aria-hidden]");
     if (!chevron) return;
     animate(chevron, { translate: "4px 0" }, SPRING);

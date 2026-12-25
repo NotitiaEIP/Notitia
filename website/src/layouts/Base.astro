@@ -20,6 +20,8 @@ const page = Astro.url.pathname.replace(/\/$/, "");
 // The page itself has the big button: the header does not repeat it.
 const onBeta = page.endsWith("/beta");
 const onDownload = page.endsWith("/telecharger");
+// The versions being compared are for those who were sent the link, not for a search engine.
+const compared = page.includes("/versions");
 ---
 
 <!doctype html>
@@ -29,6 +31,7 @@ const onDownload = page.endsWith("/telecharger");
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title ? `${title} · Notitia` : "Notitia"}</title>
     <meta name="description" content={description} />
+    {compared && <meta name="robots" content="noindex" />}
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#ffffff" />
     <script is:inline>

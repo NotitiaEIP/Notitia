@@ -1,0 +1,196 @@
+---
+// Axis: motion. The words of a meeting fly to their place in its minutes.
+import Screen from "../../components/Screen.astro";
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+import { home } from "../../site";
+import actionsDark from "../../assets/screens/actions-sombre.webp";
+import actionsLight from "../../assets/screens/actions-clair.webp";
+
+const said = [
+  { who: "Claire", at: "00:00", text: "Bonjour à tous, on commence par le planning de janvier." },
+  { who: "Karim", at: "00:21", text: "Il manque deux infirmières la semaine du 11, je ne peux pas couvrir les nuits." },
+  { who: "Claire", at: "06:52", text: "D’accord, les nuits passent en binôme jusqu’à la fin du mois.", key: "nights" },
+  { who: "Karim", at: "10:55", text: "J’appelle l’agence demain matin.", key: "agency" },
+  { who: "Claire", at: "13:10", text: "Sophie, tu envoies le nouveau planning avant vendredi.", key: "planning" },
+];
+const from = (key: string) => said.find((line) => line.key === key)!;
+const actions = [
+  { task: "Appeler l’agence d’intérim", who: "Karim", due: "demain", key: "agency" },
+  { task: "Envoyer le nouveau planning", who: "Sophie", due: "avant vendredi", key: "planning" },
+];
+const facts = [
+  ["Pour qui", "Les cadres et les équipes dont les réunions sont confidentielles : santé, éducation, industrie. Là où un compte rendu ne peut pas passer par le cloud d’un autre."],
+  ["Comment", "Posez le téléphone sur la table et touchez Enregistrer. À la fin, Notitia transcrit la réunion et rédige le compte rendu."],
+  ["Ce qui ne quitte jamais l’appareil", "L’audio, la transcription et le compte rendu. Ils restent chiffrés sur votre téléphone, sans compte ni sauvegarde dans le cloud. L’audio s’efface au bout de 30 jours, le compte rendu reste."],
+];
+---
+
+<Base bands>
+  <section class="hero">
+    <div class="wide">
+      <h1>Le compte rendu de vos réunions, écrit sur votre téléphone</h1>
+      <div class="beside">
+        <p class="lead">
+          Vous parlez. Notitia garde le résumé, les décisions et une action par ligne, avec son responsable. Tout se fait
+          sur l’appareil, même en mode avion.
+        </p>
+        <div class="actions">
+          <a class="button" href={`${home}beta/`}>Rejoindre la bêta</a>
+          <a class="more" href={`${home}telecharger/`}>Télécharger <span aria-hidden="true">›</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage" data-words aria-label="Une réunion d’exemple, puis son compte rendu">
+    <div class="view">
+      <div class="wide layer speech">
+        {
+          said.map(({ who, at, text, key }) => (
+            <p class="line" data-from={key}>
+              <span class="who">{who} <span>{at}</span></span>
+              <span class="text">{text}</span>
+            </p>
+          ))
+        }
+      </div>
+      <div class="wide layer written">
+        <article class="sheet">
+          <header class="late">
+            <h2>Planning de janvier</h2>
+            <p>14 min · Claire, Karim, Sophie</p>
+          </header>
+          <div class="columns">
+            <div>
+              <h3 class="late">Résumé</h3>
+              <p class="late">
+                Il manque deux infirmières la semaine du 11 janvier. Les nuits passent en binôme et l’agence est appelée en
+                renfort.
+              </p>
+              <h3 class="late">Décision</h3>
+              <p class="late task">Les nuits se font en binôme jusqu’à fin janvier.</p>
+              <blockquote data-to="nights">{from("nights").text}</blockquote>
+              <p class="late source">Claire · 06:52</p>
+            </div>
+            <div>
+              <h3 class="late">Actions</h3>
+              {
+                actions.map(({ task, who, due, key }) => (
+                  <div class="action">
+                    <p class="late task">{task}</p>
+                    <p class="late source">{who} · {due}</p>
+                    <blockquote data-to={key}>{from(key).text}</blockquote>
+                    <p class="late source">{from(key).who} · {from(key).at}</p>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+        </article>
+        <p class="note late">Réunion d’exemple. Chaque ligne garde la phrase d’où elle vient.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="ink" aria-labelledby="difference">
+    <div class="wide">
+      <h2 id="difference" data-reveal>Personne d’autre n’entend vos réunions. Pas même nous.</h2>
+      <p class="lead" data-reveal>
+        Granola, Teams et Copilot transcrivent et résument vos réunions sur leurs serveurs. Notitia fait tout sur votre
+        appareil.
+      </p>
+    </div>
+  </section>
+
+  <section class="facts">
+    <dl class="wide">
+      {
+        facts.map(([name, text]) => (
+          <div data-reveal>
+            <dt>{name}</dt>
+            <dd>{text}</dd>
+          </div>
+        ))
+      }
+    </dl>
+  </section>
+
+  <section class="capture">
+    <div class="wide" data-reveal>
+      <h2>Vos actions, toutes réunions confondues</h2>
+      <Screen
+        light={actionsLight}
+        dark={actionsDark}
+        alt="La liste des actions de toutes les réunions : trois à faire, dont une en retard, et une terminée."
+        caption="L’app Windows et Linux, sur des réunions d’exemple."
+      />
+    </div>
+  </section>
+  <Picker />
+</Base>
+
+<script>
+  import { words } from "../../home-versions/words.js";
+  words(document.querySelector("[data-words]"));
+</script>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .wide { width: min(100% - 2 * var(--space-xl), 1180px); margin-inline: auto; }
+  h2 { font: var(--statement); letter-spacing: var(--tight); text-wrap: balance; }
+  .lead { color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .hero { padding-block: var(--section-gap) var(--space-xxxl); background: var(--canvas); }
+  .hero .wide { display: grid; gap: var(--space-xxl); }
+  h1 { max-width: 17ch; font: var(--hero); letter-spacing: var(--tight); text-wrap: balance; }
+  .beside { display: grid; gap: var(--space-xl); }
+  .hero .lead { max-width: 52ch; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xl); }
+  @media (min-width: 900px) {
+    .beside { grid-template-columns: 1fr auto; align-items: end; }
+  }
+
+  .stage { background: var(--band); }
+  .layer { padding-block: var(--space-xxxl); }
+  .speech { display: grid; align-content: center; gap: clamp(12px, 2.6svh, 26px); }
+  .who { display: block; margin-bottom: 2px; color: var(--text-secondary); font: var(--callout); }
+  .who span { font-variant-numeric: tabular-nums; opacity: 0.8; }
+  .text { font-size: clamp(1.3125rem, min(3.2vw, 5.4svh), 2.875rem); line-height: 1.14; letter-spacing: var(--tight); }
+  .sheet { padding: clamp(20px, 4vw, 56px); border-radius: var(--radius-card); background: var(--panel); }
+  .sheet h2 { font: var(--statement); }
+  .sheet header p, .source, .note { color: var(--text-secondary); font: var(--callout); }
+  .sheet h3 { margin-top: var(--space-xxl); color: var(--text-secondary); font: var(--label); }
+  .sheet h3 + p:not(.task) { margin-top: var(--space-s); font: var(--lead); }
+  .columns { display: grid; column-gap: var(--space-xxxl); }
+  .task { margin-top: var(--space-m); font: var(--kicker); text-wrap: balance; }
+  .action + .action { margin-top: var(--space-xl); }
+  blockquote { margin: var(--space-s) 0 2px; font-size: 1.1875rem; line-height: 1.625rem; letter-spacing: var(--tight); }
+  .note { margin-top: var(--space-l); text-align: center; }
+  @media (min-width: 800px) { .columns { grid-template-columns: 1fr 1fr; } }
+
+  .stage:global(.is-live) { height: 460vh; }
+  .stage:global(.is-live) .view { position: sticky; top: 52px; height: calc(100svh - 52px); overflow: clip; }
+  .stage:global(.is-live) .layer { position: absolute; inset: 0; align-content: center; padding-block: 0; }
+  .stage:global(.is-live) .written { display: grid; }
+  .stage:global(.is-live) :global(.w) { display: inline-block; white-space: pre; transform-origin: 0 0; }
+  @media (max-width: 799px) {
+    .stage:global(.is-live) .sheet h3 { margin-top: var(--space-m); }
+    .stage:global(.is-live) .sheet header p, .stage:global(.is-live) h3 + p.late:not(.task), .stage:global(.is-live) h3:has(+ p:not(.task)) { display: none; }
+    .stage:global(.is-live) .layer { padding-bottom: 56px; }
+    .sheet h2 { font: var(--title2); }
+    blockquote { font-size: 0.9375rem; line-height: 1.25rem; }
+  }
+
+  .ink { padding-block: clamp(96px, 16vw, 200px); background: var(--text); color: var(--canvas); }
+  .ink h2 { max-width: 16ch; font: var(--hero); }
+  .ink .lead { max-width: 46ch; margin-top: var(--space-xxl); color: inherit; opacity: 0.72; }
+  .facts { padding-block: var(--section-gap); background: var(--canvas); }
+  dl { margin-block: 0; }
+  dl div { display: grid; gap: var(--space-s) var(--space-xxxl); padding-block: var(--space-xxl); border-top: 1px solid var(--divider); }
+  dl div:first-child { border-top: 0; }
+  dt { font: var(--kicker); }
+  dd { max-width: 58ch; margin: 0; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  @media (min-width: 800px) { dl div { grid-template-columns: 4fr 7fr; } }
+  .capture { padding-block: var(--section-gap); background: var(--band); }
+  .capture h2 { margin-bottom: var(--space-xxl); }
+</style>

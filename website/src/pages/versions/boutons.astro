@@ -1,0 +1,150 @@
+---
+// The bench: every effect on the real button, and a way to keep one and see it on all the versions.
+import Base from "../../layouts/Base.astro";
+import Picker from "../../home-versions/Picker.astro";
+---
+
+<Base bands title="Boutons et curseurs">
+  <section class="opening">
+    <div class="page">
+      <h1>Boutons et curseurs à l’essai</h1>
+      <p class="lead">
+        Passez la souris, appuyez, partez. «&nbsp;Garder&nbsp;» applique un effet à toutes les versions de l’accueil, pour
+        le juger en place.
+      </p>
+      <p class="kept"><span data-kept></span> <button type="button" class="button compact" data-forget>Tout remettre comme aujourd’hui</button></p>
+    </div>
+  </section>
+
+  <section class="band" data-lab>
+    <div class="page">
+      <h2>Le curseur</h2>
+      <p class="lead">Choisissez, puis promenez la souris sur cette page. La flèche du système reste toujours visible.</p>
+      <div class="grid small" role="radiogroup" aria-label="Le curseur" data-group="cursor"></div>
+
+      <h2>Le bouton</h2>
+      <p class="lead">Douze façons d’animer le même bouton.</p>
+      <div class="grid" role="radiogroup" aria-label="Le bouton" data-group="button"></div>
+
+      <h2>Le lien</h2>
+      <p class="lead">Celui qui accompagne le bouton noir.</p>
+      <div class="grid" role="radiogroup" aria-label="Le lien" data-group="link"></div>
+    </div>
+  </section>
+  <Picker />
+</Base>
+
+<script>
+  import { BUTTONS, CURSORS, LINKS, USUAL, choose, chosen, forget, useCursor } from "../../home-versions/effects.js";
+
+  type Effect = { name: string; note: string; sends?: boolean; attach: (element?: HTMLElement) => () => void };
+  const groups: Record<string, Record<string, Effect>> = { cursor: CURSORS, button: BUTTONS, link: LINKS };
+
+  function sample(group: string, effect: Effect) {
+    if (group === "button") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button";
+      button.textContent = effect.sends ? "Envoyer ma demande" : "Rejoindre la bêta";
+      return button;
+    }
+    const link = document.createElement("a");
+    link.className = "more";
+    link.href = "#";
+    link.innerHTML = 'Télécharger <span aria-hidden="true">›</span>';
+    link.addEventListener("click", (event) => event.preventDefault());
+    return link;
+  }
+
+  for (const [group, effects] of Object.entries(groups)) {
+    const holder = document.querySelector<HTMLElement>(`[data-group="${group}"]`)!;
+    for (const [key, effect] of Object.entries(effects)) {
+      const card = document.createElement("article");
+      card.className = "card";
+      if (group !== "cursor") {
+        const stage = document.createElement("div");
+        stage.className = "try";
+        const element = sample(group, effect);
+        stage.append(element);
+        card.append(stage);
+        effect.attach(element);
+      }
+      const words = document.createElement("div");
+      words.className = "words";
+      const title = document.createElement("h3");
+      title.textContent = effect.name;
+      const note = document.createElement("p");
+      note.textContent = effect.note;
+      words.append(title, note);
+      card.append(words);
+      if (!effect.sends) {
+        const keep = document.createElement("button");
+        keep.type = "button";
+        keep.className = "keep";
+        keep.setAttribute("role", "radio");
+        keep.dataset.key = key;
+        keep.setAttribute("aria-label", `Garder ${effect.name}`);
+        keep.addEventListener("click", () => {
+          choose({ [group]: key });
+          if (group === "cursor") useCursor(key);
+          show();
+        });
+        card.append(keep);
+      }
+      holder.append(card);
+    }
+    holder.addEventListener("keydown", (event) => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      const all = [...holder.querySelectorAll<HTMLElement>(".keep")];
+      const next = all.indexOf(document.activeElement as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1);
+      event.preventDefault();
+      all[(next + all.length) % all.length]?.focus();
+    });
+  }
+
+  function show() {
+    const kept: Record<string, string> = chosen();
+    for (const group of Object.keys(groups)) {
+      for (const keep of document.querySelectorAll<HTMLElement>(`[data-group="${group}"] .keep`)) {
+        const on = keep.dataset.key === kept[group];
+        keep.setAttribute("aria-checked", String(on));
+        keep.textContent = on ? "Gardé" : "Garder";
+        keep.closest(".card")!.classList.toggle("is-kept", on);
+      }
+    }
+    document.querySelector("[data-kept]")!.textContent =
+      `Gardés : bouton ${BUTTONS[kept.button as keyof typeof BUTTONS].name}, lien ${LINKS[kept.link as keyof typeof LINKS].name}, curseur ${CURSORS[kept.cursor as keyof typeof CURSORS].name}.`;
+  }
+  document.querySelector("[data-forget]")!.addEventListener("click", () => {
+    forget();
+    useCursor(USUAL.cursor);
+    show();
+  });
+  show();
+</script>
+
+<style is:global>
+  .card { display: grid; grid-template-rows: 176px 1fr auto; gap: var(--space-l); padding: var(--space-s) var(--space-s) var(--space-l); border-radius: var(--radius-card); background: var(--panel); }
+  .card .try { display: grid; place-items: center; border-radius: 22px; background: var(--band); }
+  .card .words { display: grid; align-content: start; gap: var(--space-xs); padding-inline: var(--space-m); }
+  .card h3 { font: var(--title3); }
+  .card p { color: var(--text-secondary); font: var(--callout); }
+  .keep { justify-self: start; min-height: 44px; margin-inline: var(--space-m); padding-inline: var(--space-l); border: 1px solid var(--outline); border-radius: 999px; background: none; color: var(--text); font: var(--label-small); cursor: pointer; transition: background-color 150ms, color 150ms, border-color 150ms; }
+  .keep[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .small .card { grid-template-rows: 1fr auto; padding-top: var(--space-l); }
+</style>
+
+<style>
+  :global(:root) { --page-max-width: 1180px; }
+  .opening { padding-block: var(--section-gap) var(--space-xxxl); background: var(--canvas); }
+  .opening .page { display: grid; gap: var(--space-l); }
+  h1 { max-width: 16ch; font: var(--hero); letter-spacing: var(--tight); text-wrap: balance; }
+  h2 { font: var(--statement); letter-spacing: var(--tight); }
+  .lead { max-width: 52ch; color: var(--text-secondary); font: var(--lead); text-wrap: pretty; }
+  .kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-m) var(--space-l); }
+  .kept .button { border: 0; cursor: pointer; }
+  .band { padding-block: var(--section-gap) calc(var(--section-gap) + 60px); background: var(--band); }
+  .band .lead { margin-top: var(--space-s); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--element-gap); margin-block: var(--space-xl) var(--section-gap); }
+  .grid:last-child { margin-bottom: 0; }
+</style>
