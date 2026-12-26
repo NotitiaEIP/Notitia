@@ -1,6 +1,6 @@
 # L'atelier : ce qui est fait, comment le lancer, ce qui reste
 
-État au 24 décembre 2026. L'atelier vit maintenant dans le repo de l'app, dossier `training/` ; son historique Git détaillé reste dans l'ancien repo `notitia-training`. Le README décrit l'atelier en entier ; ce fichier dit ce qui a été réellement vérifié et ce qui reste à faire.
+État au 25 décembre 2026. L'atelier vit maintenant dans le repo de l'app, dossier `training/` ; son historique Git détaillé reste dans l'ancien repo `notitia-training`. Le README décrit l'atelier en entier ; ce fichier dit ce qui a été réellement vérifié et ce qui reste à faire.
 
 ## En bref
 
@@ -49,10 +49,18 @@ Si le bulletin dit « Prêt pour l'app » : `.\run board --promote run`, puis `.
 
 ## Les données aujourd'hui
 
-- **Compte rendu :** 340 réunions inventées, dont 337 sûres. Chaque réunion part d'un plan tiré au sort : la bonne réponse (décisions, actions, responsables, dates calculées par le code) est connue d'avance.
-- **Réponse avec sources :** 387 questions, dont 362 sûres : 318 pour l'entraînement, 44 pour le test.
-- **Pour le test :** 45 réunions, dont 22 écrites pour le test seulement le 27 et le 30 novembre (0,018 $), et 44 questions. S'y ajoutent 14 cas écrits à la main (`data/<poste>/cases.jsonl`), jamais appris.
+- **Compte rendu :** 1 345 réunions inventées, dont 1 342 sûres : 1 212 pour l'entraînement, 130 pour le test. 26 dépassent `max_length` et ne sont pas apprises. Chaque réunion part d'un plan tiré au sort : la bonne réponse (décisions, actions, responsables, dates calculées par le code) est connue d'avance.
+- **Réponse avec sources :** 1 412 questions, dont 1 387 sûres : 1 241 pour l'entraînement, 146 pour le test.
+- **Pour le test :** 22 des 130 réunions ont été écrites pour le test seulement, le 27 et le 30 novembre (0,018 $). S'y ajoutent 14 cas écrits à la main (`data/<poste>/cases.jsonl`), jamais appris.
 - **À relire dans la page Données :** 1 réunion et 25 questions.
+
+### Les 1 005 réunions et 1 025 questions du 25 décembre
+
+Elles ont coûté **0,93 $** (T-175), en une demi-heure environ.
+
+- **Ciblées sur ce que le premier module rate :** 194 réunions aux échéances précises, 81 avec une tâche déjà faite, 70 avec un absent cité, et 392 questions où il faut se taire.
+- **Ce qui n'est pas entré dans le repo :** les 5 réunions et 256 questions que la relecture par les deux modèles n'a pas trouvées sûres, 9 questions où traînait un numéro de passage, et 10 questions trop vagues ou dont la réponse passait à côté de la date.
+- **Un échantillon de 30 réunions et 30 questions,** tiré au hasard, a servi à trouver ces derniers défauts, cherchés ensuite dans toutes les nouvelles questions.
 
 ### Les questions, telles que le téléphone les pose
 
@@ -65,7 +73,7 @@ Le 24 décembre, les 300 questions ont été reposées sous la forme de l'app. A
 
 ## Le premier module
 
-`notitia-proto`, entraîné le 2 décembre sur la RTX : 132 étapes, deux passages sur 283 réunions et 241 questions. 9 réunions plus longues que `max_length` ont été écartées. Le module pèse 35 Mo, et environ 1,1 Go en 4 bits avec Qwen3-1.7B ; il écrit 14 mots par seconde sur le PC qui l'a noté. Les réunions sont celles du repo ; les questions ont changé de forme depuis, donc ses 88 % ne se comparent pas aux notes du prochain module. Sur les 44 questions d'aujourd'hui il a **74 %** : il répond toujours quand il le faut, mais ne se tait que 14 fois sur 24. C'est la note à battre.
+`notitia-proto`, entraîné le 2 décembre sur la RTX : 132 étapes, deux passages sur 283 réunions et 241 questions. 9 réunions plus longues que `max_length` ont été écartées. Le module pèse 35 Mo, et environ 1,1 Go en 4 bits avec Qwen3-1.7B ; il écrit 14 mots par seconde sur le PC qui l'a noté. Les réunions sont celles du repo ; les questions ont changé de forme depuis, donc ses 88 % ne se comparent pas aux notes du prochain module. Sur les 44 questions d'aujourd'hui il a **74 %** : il répond toujours quand il le faut, mais ne se tait que 14 fois sur 24. C'est la note à battre, sur ces 44 questions-là : le test en compte 146 depuis le 25 décembre, donc ce module doit y être renoté avant de le comparer au prochain.
 
 | Modèle | Compte rendu | Réponse avec sources |
 | --- | --- | --- |
@@ -107,14 +115,13 @@ Ce que les réponses ratées montrent :
 
 ## Ce qui reste
 
-1. **Corriger ce que le bulletin du premier module montre :** les dates (`--focus dates`), puis les pièges `deja_fait` et `absent_cite`, et se taire quand les passages ne répondent pas (`--focus muettes`), avant de réentraîner.
+1. **Réentraîner (T-174, #442) :** les données ciblées sur les dates, les pièges `deja_fait` et `absent_cite`, et les questions sans réponse sont prêtes. Il y a 2 427 exemples à apprendre au lieu de 601 : compte environ quatre fois plus de temps que si tu entraînais sur ceux d'avant.
 2. **Un modèle de vecteurs dans le cœur :** l'app cherche les passages d'une question par leurs vecteurs, et le cœur n'a pas encore de moteur pour les faire (`docs/adr/0023-recherche.md`). Sur Android et sur l'ordinateur, sans la passerelle de test, une question reste donc sans réponse, quel que soit le module (T-173, #441).
-3. **Peu de cas par piège :** les tests de pièges n'ont que 1 à 5 cas chacun. `run generate --task minutes --n 20 --for-test --focus pieges:<type>` en ajoute, environ 0,02 $ par piège.
-4. **Relire la réunion et les 25 questions à relire** dans la page Données (bouton « Garder » ou « Écarter »).
-5. **Plus de données :** 340 réunions aujourd'hui ; 500 de plus par poste coûtent environ 0,45 $ (`run generate --task minutes --n 500`).
-6. **`run serve` avec un vrai téléphone :** jamais essayé. Android refuse le HTTP en clair par défaut, et l'app attend 60 s au plus : il faut le PC avec RTX et un tunnel HTTPS.
-7. **`run label` et les dates :** quand les deux modèles se trompent pareil sur une date, l'exemple passe « sûr » quand même. Vérifie les dates des exemples étiquetés.
-8. **`data/legacy/` :** les 198 réunions de l'ancien format (Markdown) ne servent plus et ne sont pas venues dans ce repo. Elles restent dans l'ancien repo `notitia-training`, si un jour on veut les ajouter comme transcriptions sans référence puis lancer `run label`.
+3. **Relire la réunion et les 25 questions à relire** dans la page Données (bouton « Garder » ou « Écarter »).
+4. **Plus de données :** 500 réunions de plus coûtent environ 0,42 $ (`run generate --task minutes --n 500`), 500 questions environ 0,04 $, dont une sur cinq est écartée.
+5. **`run serve` avec un vrai téléphone :** jamais essayé. Android refuse le HTTP en clair par défaut, et l'app attend 60 s au plus : il faut le PC avec RTX et un tunnel HTTPS.
+6. **`run label` et les dates :** quand les deux modèles se trompent pareil sur une date, l'exemple passe « sûr » quand même. Vérifie les dates des exemples étiquetés.
+7. **`data/legacy/` :** les 198 réunions de l'ancien format (Markdown) ne servent plus et ne sont pas venues dans ce repo. Elles restent dans l'ancien repo `notitia-training`, si un jour on veut les ajouter comme transcriptions sans référence puis lancer `run label`.
 
 ## Plus tard
 

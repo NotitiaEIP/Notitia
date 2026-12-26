@@ -361,7 +361,7 @@ Un point de sauvegarde est enregistré toutes les 25 étapes. Il contient le mod
 ## Ordres de grandeur
 
 - Une réunion écrite d'après son plan et relue par deux modèles coûte environ 0,001 $, soit 0,10 $ les 100 ; une question, dix fois moins. Le coût estimé s'affiche avant de lancer, le coût réel à la fin.
-- Au 24 décembre : 337 réunions sûres (dont 45 pour le test) et 362 questions sûres (dont 44 pour le test), plus 14 cas écrits à la main.
+- Au 25 décembre : 1 342 réunions sûres (dont 130 pour le test) et 1 387 questions sûres (dont 146 pour le test), plus 14 cas écrits à la main.
 - Sur le jeu de test du 2 décembre, DeepSeek V4 Flash a 60 % au compte rendu et 89 % aux réponses ; Mistral Small 24B, 78 % et 98 %. Qwen3-1.7B sans entraînement a 32 % et 69 %, et le premier module, `notitia-proto`, 91 % et 88 % (voir `docs/atelier-suite.md`).
 - Le test rapide prend une à deux minutes sur un processeur, une fois les modèles téléchargés.
 - Sans carte NVIDIA, Qwen3-1.7B écrit un compte rendu en une minute environ.
