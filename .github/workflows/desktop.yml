@@ -216,7 +216,8 @@ jobs:
             grep -E '/notices/whisper\.cpp\.txt$' <<< "$listing"
             grep -E '/notices/llama\.cpp\.txt$' <<< "$listing"
             grep -E '/notices/openai-whisper\.txt$' <<< "$listing"
-            grep -E '/usr/share/mime/packages/notitia\.xml$' <<< "$listing"
+            # A deb lists its paths without the leading slash.
+            grep -E '[ /]usr/share/mime/packages/notitia\.xml$' <<< "$listing"
           done
           ls -l target/release/bundle/*/*
 
