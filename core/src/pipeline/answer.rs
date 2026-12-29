@@ -146,6 +146,8 @@ mod tests {
     use std::fs;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
@@ -599,6 +601,27 @@ mod tests {
         lock(&shared.signal).asking = Some(Asking::Stop);
         assert!(!worker.calling(meeting()).stopped(), "a search stopped stops no work on the meetings");
         assert!(worker.calling(Caller::Question).stopped());
+    }
+
+    // Told before, a slow machine lets the thread begin the call of the question itself, which `ask` then stops: the
+    // engine is called twice for one question.
+    #[test]
+    fn a_question_is_told_only_once_the_call_under_way_can_be_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let (pipeline, _) = spawn(&library, &Reader::new(vec![]), &Teller::new(vec![]));
+        pipeline.settled();
+        let generation = || lock(&pipeline.shared.signal).generation;
+        let before = generation();
+        thread::scope(|scope| {
+            let call = lock(&pipeline.shared.call);
+            let asking = scope.spawn(|| ask(&pipeline, "s-1"));
+            thread::sleep(Duration::from_millis(50));
+            let told = generation();
+            drop(call);
+            asking.join().unwrap();
+            assert_eq!((told, generation()), (before, before + 1));
+        });
     }
 
     // Offered beside a gateway, as in debug: the model of the core comes first for the minutes, never for a question.

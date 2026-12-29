@@ -218,11 +218,14 @@ impl Pipeline {
     // The question of the user, in place of the one before. It goes before every other work, and the engine call under
     // way, whatever it is, stops to let it through: that call is made again after it (docs/adr/0023-recherche.md).
     pub(crate) fn ask(&self, question: Question) {
+        // Held before the question is told: the thread cannot begin the call that answers it until the call under way is
+        // stopped, or that stop would reach its own call and have it made twice.
+        let call = lock(&self.shared.call);
         self.shared.wake(|signal| {
             signal.asking = Some(Asking::Ask(question));
             true
         });
-        if let Some((_, stop)) = &*lock(&self.shared.call) {
+        if let Some((_, stop)) = &*call {
             stop.stop();
         }
     }
