@@ -548,7 +548,6 @@ mod tests {
     use std::time::Instant;
 
     use notitia::BROKEN;
-    use notitia::known::Module;
     use tempfile::TempDir;
 
     use super::*;
@@ -1158,6 +1157,8 @@ mod tests {
     #[test]
     #[ignore = "needs the real models and French speech, outside the repo"]
     fn a_meeting_comes_out_with_its_minutes_from_an_app_closed_while_it_writes() {
+        use notitia::known::Module;
+
         let [models, speech] = ["NOTITIA_MODELS", "NOTITIA_SPEECH"]
             .map(|name| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder"))));
         let is_module = |path: &PathBuf| path.file_name().and_then(|name| name.to_str()).and_then(Module::of).is_some();
