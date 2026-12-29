@@ -2,7 +2,7 @@ use std::path::Path;
 
 use notitia_ggml::llama::{self as ggml, Open, Write};
 
-use super::compiled::{Load, Refusal, TextModel, TextRuntime};
+use super::compiled::{Load, Refusal, TextModel, TextRuntime, threads};
 use super::{EngineError, Stop, Window};
 
 // A model of the team's workshop (training/), run by llama.cpp inside the core on the ggml of whisper.cpp: the minutes
@@ -45,7 +45,7 @@ impl TextRuntime for Llama {
     }
 
     fn load(&self, path: &Path, stop: &Stop) -> Result<Box<dyn TextModel>, Load> {
-        match ggml::Model::open(path, CONTEXT, super::whisper::threads(), stop.flag()) {
+        match ggml::Model::open(path, CONTEXT, threads(), stop.flag()) {
             Ok(model) => Ok(Box::new(Model(model))),
             Err(Open::Stopped) => Err(Load::Stopped),
             Err(open) => Err(Load::Refused(refused(open))),

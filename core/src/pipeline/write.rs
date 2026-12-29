@@ -1,14 +1,13 @@
 use super::guard::Call;
-use super::{Guarded, Instead, Job, Worker};
+use super::{Caller, Guarded, Instead, Job, Worker};
 use crate::engine::{EngineError, TextEngine};
 use crate::library::lock;
 use crate::meeting::{Change, MeetingId, MinutesDraft};
 use crate::minutes::{self, Step};
 
 impl Worker {
-    // One call of the minutes, its draft kept until the next, then the minutes settled once written. `recording`: a
-    // meeting is being recorded.
-    pub(super) fn write(&mut self, id: &MeetingId, offers: u64, recording: bool, engine: &dyn TextEngine) {
+    // One call of the minutes, its draft kept until the next, then the minutes settled once written.
+    pub(super) fn write(&mut self, id: &MeetingId, offers: u64, engine: &dyn TextEngine) {
         let Ok(meeting) = self.library.meeting(id) else { return self.set_aside(id) };
         // Settled, or to be heard again, since it was listed.
         if !matches!(Job::owed(&meeting), Some(Job::Write(_))) {
@@ -27,16 +26,25 @@ impl Worker {
             return;
         }
         let mut draft = self.drafts.remove(id).unwrap_or_default();
-        let stop = self.call(id);
         let day = minutes::day(&meeting);
+        let stop = self.calling(match engine.model() {
+            None => Caller::Meeting(id.clone()),
+            Some(_) => Caller::Scribe(id.clone()),
+        });
         let written = match engine.model() {
             None => Ok(draft.step(&meeting.transcript, day, engine, &stop)),
             Some(model) => {
                 let call = |model| Call::Write { model, meeting: id.clone() };
-                match self.guarded(model, call, recording, &stop) {
+                // Never while a meeting is recorded: the call would be stopped before it began.
+                match self.guarded(model, call, false, &stop) {
                     Guarded::Go(calling) => {
                         let written = draft.step(&meeting.transcript, day, engine, &stop);
-                        calling.ended(&written, stop.stopped());
+                        match &written {
+                            // The parts start over at each launch: one written clears no fault, or an app that dies at
+                            // the next part would die there for ever.
+                            Ok(Step::More) => drop(calling),
+                            _ => calling.ended(&written, stop.stopped()),
+                        }
                         Ok(written)
                     }
                     Guarded::Instead(instead) => Err(instead),
@@ -50,12 +58,8 @@ impl Worker {
             Err(Instead::GiveUp) => Err(EngineError::Failed),
             Err(instead) => {
                 self.drafts.insert(id.clone(), draft);
-                match instead {
-                    Instead::Defer => {
-                        self.deferred.insert(id.clone());
-                    }
-                    Instead::Aside => self.set_aside(id),
-                    Instead::Wait | Instead::GiveUp => {}
+                if let Instead::Aside = instead {
+                    self.set_aside(id);
                 }
                 return;
             }
@@ -66,7 +70,7 @@ impl Worker {
                 self.drafts.insert(id.clone(), draft);
                 return;
             }
-            // Cut short by a delete or a close: whatever the engine says of it, the call is made again.
+            // Cut short by a delete, a close or a recording: whatever the engine says of it, the call is made again.
             Err(_) if stop.stopped() => {
                 self.drafts.insert(id.clone(), draft);
                 return;
@@ -87,7 +91,7 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::{Arc, Mutex, mpsc};
@@ -236,7 +240,7 @@ mod tests {
     }
 
     // Heard whole long before, its minutes owed: a meeting a killed app left, laid on the disk before the launch.
-    fn owed(folder: &tempfile::TempDir, name: &str, minutes_long: u64) -> MeetingId {
+    pub(in crate::pipeline) fn owed(folder: &tempfile::TempDir, name: &str, minutes_long: u64) -> MeetingId {
         let transcript: Vec<TranscriptLine> = (0..minutes_long)
             .map(|minute| {
                 line(minute * 60_000, &["On fait le point sur le budget et sur les recrutements."; 12].join(" "))
