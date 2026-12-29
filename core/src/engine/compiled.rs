@@ -62,6 +62,13 @@ pub trait TextModel: Send {
     fn complete(&mut self, system: &str, prompt: &str, stop: &Stop) -> Result<String, EngineError>;
 }
 
+// Two cores are left to the app: the microphone and the encoder of the recorder must keep up while a meeting is heard
+// live, or the recording is cut. Four at most until the phones are measured with more (docs/adr/0019-whisper.md).
+#[cfg(feature = "whisper")]
+pub(super) fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |cores| cores.get()).saturating_sub(2).clamp(1, 4)
+}
+
 // Why an engine of the core is not used. Told with the engines; carries no word of a meeting.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -669,6 +676,12 @@ pub mod testing {
         }
     }
 
+    // An engine of the core that writes with this runtime, as an offer makes it.
+    pub fn scribe(text: &Arc<FakeText>, model: &str) -> Arc<dyn TextEngine> {
+        let compiled = Arc::new(Compiled::new(Runtimes::default().writing(vec![text.clone()])));
+        compiled.text("scribe".into(), "fake-text", model, "1").unwrap()
+    }
+
     // A file the fake runtime takes for a model.
     pub fn model_file(folder: &Path, name: &str) -> String {
         let path = folder.join(name);
@@ -835,6 +848,12 @@ mod tests {
         stopped.stop();
         assert_eq!(model.load(&stopped), Err(Load::Stopped));
         assert_eq!(fake.alive.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    #[cfg(feature = "whisper")]
+    fn a_model_leaves_two_cores_to_the_app_and_takes_four_at_most() {
+        assert!((1..=4).contains(&threads()));
     }
 
     #[test]

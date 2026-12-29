@@ -2,7 +2,7 @@ use std::path::Path;
 
 use notitia_ggml::whisper::{self as ggml, Hear, Open};
 
-use super::compiled::{Load, Refusal, SpeechModel, SpeechRuntime};
+use super::compiled::{Load, Refusal, SpeechModel, SpeechRuntime, threads};
 use super::{EngineError, Hint, Segment, Stop};
 
 // Whisper, run by whisper.cpp inside the core (the crate notitia-ggml): the open model of the computers, and of the
@@ -11,12 +11,6 @@ pub struct Whisper;
 
 // What the model hears in one call: the 30 s it was trained on.
 const LONGEST_MS: u32 = 30_000;
-
-// Two cores are left to the app: the microphone and the encoder of the recorder must keep up while a meeting is heard
-// live, or the recording is cut. Four at most until the phones are measured with more (docs/adr/0019-whisper.md).
-pub(super) fn threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |cores| cores.get()).saturating_sub(2).clamp(1, 4)
-}
 
 impl Whisper {
     // None on a processor without the instructions whisper.cpp was compiled with: it would end the app.
@@ -108,11 +102,6 @@ mod tests {
         assert_eq!(whisper.check(&folder.path().join("none.bin")), Err(Refusal::Missing));
         let stop = Stop::default();
         assert_eq!(whisper.load(&folder.path().join("none.bin"), &stop).err(), Some(Load::Refused(Refusal::Missing)));
-    }
-
-    #[test]
-    fn whisper_leaves_two_cores_to_the_app_and_takes_four_at_most() {
-        assert!((1..=4).contains(&threads()));
     }
 
     // The machines that build the core run it: the CI's, the team's laptops and phones.

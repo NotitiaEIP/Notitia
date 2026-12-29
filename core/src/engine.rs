@@ -248,6 +248,12 @@ impl Catalogue {
         self.text.iter().find(usable).map(|engine| &**engine)
     }
 
+    // Who answers a question: for now, an engine of the app alone. A question is asked while a meeting is recorded too,
+    // when a model of the core that writes would take the memory of the recorder (docs/adr/0026-llama.md).
+    pub fn answering(&self) -> Option<&dyn TextEngine> {
+        self.text.iter().find(|engine| engine.model().is_none()).map(|engine| &**engine)
+    }
+
     pub fn embedding(&self) -> Option<&dyn EmbeddingEngine> {
         self.embedding.iter().find(usable).map(|engine| &**engine)
     }

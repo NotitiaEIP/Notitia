@@ -30,13 +30,19 @@ impl Worker {
     pub(super) fn answer(&mut self, catalogue: &Catalogue, offers: u64) {
         let Some(asked) = self.question.take() else { return };
         let (Some(embedding), Some(text)) =
-            (catalogue.embedding().filter(|_| self.library.has_key()), catalogue.text())
+            (catalogue.embedding().filter(|_| self.library.has_key()), catalogue.answering())
         else {
             return self.tell(&asked.question, Answering::Unavailable);
         };
         match asked.sources {
             None => self.look(asked.question, embedding, text, offers),
-            Some(sources) => self.write_answer(asked.question, sources, (embedding, text), offers),
+            Some(sources) => {
+                let away = self.write_answer(asked.question, sources, (embedding, text));
+                // The minutes wait with it only when it writes them too.
+                if away && catalogue.text().is_some_and(|scribe| scribe.model().is_none()) {
+                    self.text_resting = Some(offers);
+                }
+            }
         }
     }
 
@@ -92,32 +98,30 @@ impl Worker {
         self.question = Some(Asked { question, sources: Some(sources) });
     }
 
+    // Whether the engine that answers is away.
     fn write_answer(
         &mut self,
         question: Question,
         sources: Vec<Source>,
         (embedding, text): (&dyn EmbeddingEngine, &dyn TextEngine),
-        offers: u64,
-    ) {
+    ) -> bool {
         let stop = self.calling(Caller::Question);
         let reply = text.complete(search::instructions(), &search::prompt(&question.text, &sources), &stop);
         *lock(&self.shared.call) = None;
         if stop.stopped() {
             self.question = Some(Asked { question, sources: Some(sources) });
-            return;
+            return false;
         }
+        let away = reply == Err(EngineError::Unavailable);
         let state = match reply {
             Ok(reply) => match search::read(&reply, &sources) {
                 Some(answered) => Answering::Answered(answered),
                 None => Answering::Nothing { waiting: self.waiting(&embedding.about().name) },
             },
-            Err(EngineError::Unavailable) => {
-                self.text_resting = Some(offers);
-                Answering::Failed
-            }
-            Err(EngineError::Failed | EngineError::Stopped) => Answering::Failed,
+            Err(_) => Answering::Failed,
         };
         self.tell(&question, state);
+        away
     }
 
     // The meetings a question cannot search yet: being heard, or their search file still to make.
@@ -140,7 +144,10 @@ impl Worker {
 mod tests {
     use std::collections::VecDeque;
     use std::fs;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
@@ -148,11 +155,13 @@ mod tests {
     use super::super::tests::{
         Answer as Hearing, Ear, NOW, Told, begin, expected, open, recorded, recording, sentences, transcript,
     };
+    use super::super::write::tests::owed;
     use super::super::{Asking, Caller, Pipeline, Shared, Worker};
+    use crate::engine::compiled::testing::{Fake, FakeText, Heard, model_file, scribe};
     use crate::engine::{About, Catalogue, Engine, EngineError, Engines, Stop, TextEngine, Window};
     use crate::library::{Library, Organise, lock};
     use crate::meeting::testing::id;
-    use crate::meeting::{Meeting, MinutesState};
+    use crate::meeting::{Change, Meeting, MinutesState};
     use crate::search::{self, Question, SearchId};
     use crate::speech::testing::frames;
 
@@ -592,5 +601,71 @@ mod tests {
         lock(&shared.signal).asking = Some(Asking::Stop);
         assert!(!worker.calling(meeting()).stopped(), "a search stopped stops no work on the meetings");
         assert!(worker.calling(Caller::Question).stopped());
+    }
+
+    // Told before, a slow machine lets the thread begin the call of the question itself, which `ask` then stops: the
+    // engine is called twice for one question.
+    #[test]
+    fn a_question_is_told_only_once_the_call_under_way_can_be_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let (pipeline, _) = spawn(&library, &Reader::new(vec![]), &Teller::new(vec![]));
+        pipeline.settled();
+        let generation = || lock(&pipeline.shared.signal).generation;
+        let before = generation();
+        thread::scope(|scope| {
+            let call = lock(&pipeline.shared.call);
+            let asking = scope.spawn(|| ask(&pipeline, "s-1"));
+            thread::sleep(Duration::from_millis(50));
+            let told = generation();
+            drop(call);
+            asking.join().unwrap();
+            assert_eq!((told, generation()), (before, before + 1));
+        });
+    }
+
+    // Offered beside a gateway, as in debug: the model of the core comes first for the minutes, never for a question.
+    #[test]
+    fn a_question_is_answered_by_an_engine_of_the_app_whatever_the_core_holds() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let text = FakeText::beside(&Fake::new());
+        let (reader, teller) = (Reader::new(vec![]), Teller::new(vec![]));
+        let scribe = scribe(&text, &model_file(folder.path(), "scribe.gguf"));
+        let catalogue = Catalogue::new(vec![], vec![scribe.clone(), teller.clone()], vec![reader.clone()]);
+        let (pipeline, answers, engines) = spawn_with(&library, catalogue);
+        indexed(&library, &pipeline, &[said("recorded-1", 0, 2), said("recorded-2", 30, 3)]);
+        ask(&pipeline, "s-1");
+        pipeline.settled();
+        assert_eq!(states(&answers), [state("s-1", "writing"), state("s-1", "answered")]);
+        assert_eq!(told(&answers, "writing")["sources"].as_array().unwrap().len(), 4, "counted by who answers");
+        assert_eq!(teller.calls(), [true]);
+        assert_eq!((text.loads.load(Ordering::SeqCst), text.calls.load(Ordering::SeqCst)), (0, 0));
+
+        engines.set(Catalogue::new(vec![], vec![scribe], vec![reader]));
+        ask(&pipeline, "s-2");
+        pipeline.settled();
+        assert_eq!(states(&answers).last(), Some(&state("s-2", "unavailable")), "as with no engine at all");
+    }
+
+    #[test]
+    fn a_gateway_away_for_a_question_does_not_rest_the_minutes_a_model_of_the_core_writes() {
+        let folder = tempfile::tempdir().unwrap();
+        let meeting = owed(&folder, "recorded-1", 1);
+        let (_, library) = open(&folder);
+        let text = FakeText::beside(&Fake::new());
+        text.written.lock().unwrap().push_back(Heard::Fail);
+        let (reader, teller) = (Reader::new(vec![]), Teller::new(vec![Says::Unavailable]));
+        let scribe = scribe(&text, &model_file(folder.path(), "scribe.gguf"));
+        let (pipeline, answers, _) = spawn_with(&library, Catalogue::new(vec![], vec![scribe, teller], vec![reader]));
+        pipeline.settled();
+        assert_eq!(library.meeting(&meeting).unwrap().minutes, MinutesState::Failed);
+        ask(&pipeline, "s-1");
+        pipeline.settled();
+        assert_eq!(states(&answers).last(), Some(&state("s-1", "failed")));
+        assert!(library.change(Change::Rewrite { meeting: meeting.clone() }));
+        pipeline.changed();
+        pipeline.settled();
+        assert!(matches!(library.meeting(&meeting).unwrap().minutes, MinutesState::Written { .. }));
     }
 }

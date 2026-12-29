@@ -84,7 +84,10 @@ impl Draft {
                 continue;
             };
             let reply = engine.complete(&instructions, &prompt::summaries(&merging[..count], day), stop)?;
-            let merged = reply::read(&reply, &[]).ok_or(EngineError::Failed)?.summary.join(" ");
+            // The parts are written by now: a merge that says nothing the core reads costs none of them, and leaves
+            // their summaries end to end.
+            let merged = reply::read(&reply, &[]).map(|merged| merged.summary.join(" "));
+            let merged = merged.filter(|merged| !merged.is_empty()).unwrap_or_else(|| merging[..count].join(" "));
             merging.splice(..count, [merged]);
             if merging.len() > 1 {
                 return Ok(Step::More);
@@ -489,20 +492,26 @@ mod tests {
         let lines = [line(0, "Bonjour à tous.")];
         let scribe = Scribe::new(4_096, 1_024, vec![Answer::Say("Voici le compte rendu.".into())]);
         assert!(matches!(Draft::default().step(&lines, DAY, &scribe, &Stop::default()), Err(EngineError::Failed)));
-        // A merge as well.
-        let lines: Vec<TranscriptLine> = (0..30).map(|minute| talk(minute * 60_000)).collect();
+    }
+
+    #[test]
+    fn a_merge_that_cannot_be_read_keeps_the_parts_and_their_summaries_end_to_end() {
+        let said =
+            |minute: u64| if minute == 29 { line(1_740_000, "On décide de finir.") } else { talk(minute * 60_000) };
+        let lines: Vec<TranscriptLine> = (0..30).map(said).collect();
         let slices = slices_of(&lines, 4_096, 1_024);
-        let answers = (0..slices).map(|_| Answer::Read).chain([Answer::Say("Je ne sais pas.".into())]);
-        let failing = Scribe::new(4_096, 1_024, answers.collect());
-        let mut draft = Draft::default();
-        let failed = loop {
-            match draft.step(&lines, DAY, &failing, &Stop::default()) {
-                Ok(Step::More) => {}
-                other => break other,
-            }
-        };
-        assert!(slices > 1 && matches!(failed, Err(EngineError::Failed)));
-        assert_eq!(failing.asked().len(), slices + 1);
+        assert!(slices > 1);
+        for merge in ["La réunion a porté sur le budget.", "SUMMARY: -", "SUMMARY:"] {
+            let answers = (0..slices).map(|_| Answer::Read).chain([Answer::Say(merge.into())]);
+            let scribe = Scribe::new(4_096, 1_024, answers.collect());
+            let (minutes, _) = written_whole(&scribe, &lines);
+            assert_eq!(scribe.asked().len(), slices + 1, "asked once: {merge}");
+            assert_eq!(decisions(&minutes), ["de finir."], "{merge}");
+            // The summary of a part is the time it opens with, here.
+            let merging = &scribe.prompts()[slices];
+            let opened: Vec<&str> = merging.lines().filter_map(|part| Some(part.split_once(": ")?.1)).collect();
+            assert_eq!((opened.len(), summary(&minutes)), (slices, opened.join(" ")), "{merge}");
+        }
     }
 
     #[test]
