@@ -1,0 +1,145 @@
+---
+// A whole home page to judge: the recording pill, in 3D, goes from scene to scene as the page scrolls.
+import Frame from "../../../home-versions/pastille/Frame.astro";
+import { questions } from "../../../home-versions/pastille/questions";
+import { home } from "../../../site";
+import pillRec from "../../../home-versions/pastille/images/pill-rec.webp";
+import pillDoc from "../../../home-versions/pastille/images/pill-doc.webp";
+import pillJoin from "../../../home-versions/pastille/images/pill-cta.webp";
+import minutesL from "../../../home-versions/pastille/images/minutes-l.webp";
+import minutesP from "../../../home-versions/pastille/images/minutes-p.webp";
+import visioL from "../../../home-versions/pastille/images/visio-l.webp";
+import visioP from "../../../home-versions/pastille/images/visio-p.webp";
+import salleL from "../../../home-versions/pastille/images/salle-l.webp";
+import salleP from "../../../home-versions/pastille/images/salle-p.webp";
+import soirL from "../../../home-versions/pastille/images/soir-l.webp";
+import soirP from "../../../home-versions/pastille/images/soir-p.webp";
+---
+
+<Frame
+  title="Notitia : le compte rendu de vos réunions, sans cloud"
+  description="Notitia enregistre vos réunions, en visio ou en salle, et écrit le compte rendu sur votre téléphone ou votre ordinateur. Rien ne part dans le cloud."
+>
+  <main id="contenu">
+    <section id="accueil" data-scene>
+      <div class="pin">
+        <h1><span>Vous </span><span>parlez. </span><br><span>Notitia </span><span>écrit.</span></h1>
+        <p>L’application qui fait le compte rendu de vos réunions, sur votre téléphone et votre ordinateur. Sans cloud.</p>
+        <span class="dock" data-hold="0 0.0" data-rx="-0.32" data-ry="-0.5" data-rz="0.16" data-shade="0.3" data-bob="1"><img src={pillRec.src} alt="La pastille d’enregistrement de Notitia, avec la durée et le son" width="884" height="600"></span>
+      </div>
+    </section>
+
+    <section id="gestes" class="scene" data-scene data-steps="3">
+      <div class="pin">
+        <h2 class="hide">Comment ça marche</h2>
+        <ol>
+          <li class="step"><h3>Touchez.</h3><p>Un bouton, au début de la réunion.</p><span class="hole"><span class="dock" data-hold="0.04 0.24" data-rx="-0.1" data-ry="-0.14" data-shade="0.3"><img src={pillRec.src} alt="" width="884" height="600" loading="lazy"></span></span></li>
+          <li class="step"><h3>Parlez.</h3><p>Notitia écoute, vous restez dans la conversation.</p><span class="hole"><span class="dock" data-hold="0.42 0.6" data-rx="-0.1" data-ry="0.14" data-shade="0.3"></span></span></li>
+          <li class="step"><h3>Lisez.</h3><p>Le résumé, les décisions, les actions.</p><span class="hole"><span class="dock" data-hold="0.78 1" data-rx="-0.1" data-ry="-0.14" data-say="Compte rendu" data-shade="0.3"></span></span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="visio" class="scene" data-scene>
+      <div class="pin"><div class="photo">
+        <picture><source media="(max-aspect-ratio: 4/5)" srcset={visioP.src} width="946" height="1634"><img src={visioL.src} width="1892" height="1182" loading="lazy" decoding="async" alt="Un ordinateur portable sur un bureau en bois, au soleil, pendant une visio&nbsp;: Claire et Sophie d’un côté, Karim de l’autre. Notitia enregistre dans une petite fenêtre au-dessus de l’appel."></picture>
+        <div class="words"><h2>En <br class="p">visio.</h2></div>
+        <span class="dock" style="--lx:77.75%;--ly:72.19%;--lw:12.58%;--px:66.97%;--py:74.93%;--pw:29.64%;" data-hold="0.08 0.95" data-rx="-0.1" data-ry="-0.2" data-shade="0.42"><img src={pillRec.src} alt="" width="884" height="600" loading="lazy"></span>
+      </div>
+      <p class="cap">Teams, Meet, Zoom. Sans robot.</p></div>
+    </section>
+
+    <section id="salle" class="scene" data-scene>
+      <div class="pin"><div class="photo">
+        <picture><source media="(max-aspect-ratio: 4/5)" srcset={salleP.src} width="946" height="1634"><img src={salleL.src} width="1892" height="1182" loading="lazy" decoding="async" alt="Une table de réunion vue de dessus&nbsp;: des carnets, des cafés, et un téléphone posé au milieu, qui enregistre avec Notitia."></picture>
+        <div class="words"><h2>En <br class="p">salle.</h2></div>
+        <span class="dock" style="--lx:68.38%;--ly:48.49%;--lw:11.17%;--px:55.17%;--py:47.79%;--pw:24.58%;" data-hold="0.08 0.95" data-rx="-0.14" data-ry="0.16" data-rz="-0.115" data-shade="0.5"><img src={pillRec.src} alt="" width="884" height="600" loading="lazy"></span>
+      </div>
+      <p class="cap">Posé sur la table, c’est tout.</p></div>
+    </section>
+
+    <section id="ecrit" class="scene" data-scene>
+      <div class="pin">
+        <h2>Tout est <br class="p">écrit.</h2>
+        <div class="zoom"><div class="glow"></div>
+        <div class="win"><picture><source media="(max-aspect-ratio: 4/5)" srcset={minutesP.src} width="800" height="1736"><img src={minutesL.src} width="1920" height="1200" loading="lazy" decoding="async" alt="Le compte rendu «&nbsp;Planning de janvier&nbsp;» dans Notitia&nbsp;: un résumé, deux décisions, et deux actions avec leur responsable, leur date et la phrase d’où elles viennent. Appeler l’agence d’intérim, Karim. Envoyer le nouveau planning, Sophie."></picture><i class="a1"></i><i class="a2"></i><i class="b1"></i><i class="b2"></i><i class="c1"></i><i class="c2"></i></div></div>
+        <p class="qqq"><b>Quoi. </b><b>Qui. </b><b>Quand.</b></p>
+        <span class="dock seed" data-hold="0.05 0.14" data-shade="0.3"></span>
+        <span class="dock rise" data-hold="0.94 1" data-gone data-say="Planning de janvier" data-shade="0"></span>
+      </div>
+    </section>
+
+    <section id="zero" class="scene" data-scene data-dark data-steps="3">
+      <div class="pin">
+        <div class="big0"><svg viewBox="0 0 630 822" aria-hidden="true"><path d="M315 822Q386 822 443 791Q501 760 543 706Q585 651 608 576Q630 501 630 412Q630 323 608 248Q585 172 543 117Q501 62 443 31Q386 0 315 0Q244 0 187 31Q129 62 87 117Q45 172 22 248Q0 323 0 412Q0 501 22 576Q45 651 87 706Q129 760 187 791Q244 822 315 822ZM290 639C260 685 199 700 153 671C106 641 92 580 121 534L340 183C370 137 431 123 477 152C524 181 538 242 509 288Z"/></svg><span class="dock" data-hold="0.03 1" data-rz="1.012" data-rx="-0.06" data-ry="0.06" data-shade="0" data-say="zéro"></span></div>
+        <h2><span class="hide">Zéro </span><span class="step">serveur.</span> <span class="hide">Zéro </span><span class="step">compte.</span> <span class="hide">Zéro </span><span class="step">robot.</span></h2>
+      </div>
+    </section>
+
+    <section id="soir" class="scene" data-scene data-dark>
+      <div class="pin"><div class="photo">
+        <picture><source media="(max-aspect-ratio: 4/5)" srcset={soirP.src} width="946" height="1634"><img src={soirL.src} width="1892" height="1182" loading="lazy" decoding="async" alt="Le même bureau, le soir, sous une lampe&nbsp;: le téléphone et l’ordinateur montrent le même compte rendu."></picture>
+        <div class="words"><h2>Ce qui <br class="p">s’est dit <br class="l">ici <br class="p">reste ici.</h2></div>
+        <span class="dock" style="--lx:32.86%;--ly:69.43%;--lw:13.33%;--px:25.45%;--py:73.76%;--pw:19.95%;" data-hold="0.06 0.3" data-rx="-0.08" data-ry="0.24" data-say="Planning de janvier" data-shade="0.5"><img src={pillDoc.src} alt="" width="884" height="600" loading="lazy"></span>
+        <span class="dock" style="--lx:64.59%;--ly:62.06%;--lw:17.48%;--px:58.42%;--py:67.41%;--pw:35.03%;" data-hold="0.66 0.96" data-rx="-0.08" data-ry="-0.2" data-say="Planning de janvier" data-shade="0.5"><img src={pillDoc.src} alt="" width="884" height="600" loading="lazy"></span>
+      </div></div>
+    </section>
+
+    <section id="pour" class="scene" data-scene data-steps="3">
+      <div class="pin">
+        <h2>Pour les</h2>
+        <ul>
+          <li class="step"><b>soignants</b><p>La réunion de service reste dans le service.</p><span class="dock" data-hold="0.04 0.24" data-rx="-0.12" data-ry="-0.16" data-say="soignants" data-shade="0.3"></span></li>
+          <li class="step"><b>enseignants</b><p>Aucun nom d’élève ne part dans le cloud.</p><span class="dock" data-hold="0.42 0.6" data-rx="-0.12" data-ry="0.16" data-say="enseignants" data-shade="0.3"></span></li>
+          <li class="step"><b>ingénieurs</b><p>Le projet reste secret jusqu’à sa sortie.</p><span class="dock" data-hold="0.78 1" data-rx="-0.12" data-ry="-0.16" data-say="ingénieurs" data-shade="0.3"></span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="tarifs">
+      <h2>Tarifs.</h2>
+      <p class="under">Tout est gratuit pendant la bêta. Prix prévus à la sortie.</p>
+      <details name="prix" class="p1" open>
+        <summary><span>Gratuit</span><span>0&nbsp;€</span></summary>
+        <ul><li>Réunions illimitées</li><li>Résumé, décisions, actions</li><li>Recherche dans vos réunions</li><li>Toutes les protections</li></ul>
+      </details>
+      <details name="prix" class="p2">
+        <summary><span>Plus</span><span>6,99&nbsp;€<small> par mois</small></span></summary>
+        <ul><li>Tout ce qui est gratuit</li><li>Une question, la réponse dans toutes vos réunions</li><li>Téléphone et ordinateur toujours à jour</li><li>Vos modèles de compte rendu</li><li>59&nbsp;€ si vous payez à l’année</li></ul>
+      </details>
+      <details name="prix" class="p3">
+        <summary><span>Organisation</span><span>10&nbsp;€<small> par personne, par mois</small></span></summary>
+        <ul><li>Tout ce qui est dans Plus</li><li>Vos règles, appliquées à tous les appareils</li><li>Installation par votre service informatique</li><li>Le dossier RGPD, prêt à signer</li><li>À partir de 5 personnes</li></ul>
+      </details>
+    </section>
+
+    <span id="faq"></span>
+    <section class="faq">
+      <h2>Et sinon&nbsp;?</h2>
+      {
+        questions
+          .filter(({ onHome }) => onHome)
+          .map(({ question, answer }) => (
+            <details name="faq">
+              <summary>{question}</summary>
+              <p>{answer}</p>
+            </details>
+          ))
+      }
+      <a class="all" href={`${home}versions/pastille/questions/`}>Toutes les questions</a>
+    </section>
+
+    <section id="beta" class="scene" data-scene data-dark>
+      <div class="pin">
+        <h2>À vous <br class="p">de parler.</h2>
+        <a class="call" href={`${home}beta/`}><b>Rejoindre la bêta</b><span class="dock" data-hold="0 1" data-rx="-0.16" data-ry="0.14" data-say="Rejoindre la bêta" data-shade="0"><img src={pillJoin.src} alt="" width="884" height="600" loading="lazy"></span></a>
+        <p>En février, sur Android et iPhone. Puis sur ordinateur.</p>
+      </div>
+    </section>
+  </main>
+  <script>
+    // Three.js is only fetched where the pill can turn: elsewhere, its still pictures stay.
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!calm && document.createElement("canvas").getContext("webgl2")) import("../../../home-versions/pastille/pill.js");
+  </script>
+</Frame>

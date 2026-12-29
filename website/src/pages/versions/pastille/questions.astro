@@ -1,0 +1,21 @@
+---
+import Frame from "../../../home-versions/pastille/Frame.astro";
+import { questions } from "../../../home-versions/pastille/questions";
+---
+
+<Frame
+  title="Questions sur Notitia"
+  description="Où vont vos réunions, avec quels outils Notitia marche, combien il coûte et quand il sort."
+>
+  <main id="contenu" class="questions">
+    <h1>Questions</h1>
+    {
+      questions.map(({ question, answer }) => (
+        <article>
+          <h2>{question}</h2>
+          <p>{answer}</p>
+        </article>
+      ))
+    }
+  </main>
+</Frame>
