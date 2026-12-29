@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::library::lock;
 
@@ -18,6 +18,15 @@ use compiled::{Compiled, Model, Refusal, Runtimes};
 // What the core asks of a model, and nothing of how or where it runs: compiled into the core (engine/compiled.rs), lent
 // by the app (the gateway, Gemini Nano, Apple's), or trained by the team. The core picks one per kind of work.
 // docs/adr/0010-moteurs.md.
+
+// The work an engine does, as an offer names it and as the catalogue tells it back.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Speech,
+    Text,
+    Embedding,
+}
 
 #[derive(Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -214,7 +223,7 @@ pub struct Catalogue {
     text: Vec<Arc<dyn TextEngine>>,
     embedding: Vec<Arc<dyn EmbeddingEngine>>,
     // Offered, and that this core does not run: told, in the order offered.
-    unsupported: Vec<String>,
+    unsupported: Vec<(Kind, String)>,
 }
 
 fn usable<E: Engine + ?Sized>(engine: &&Arc<E>) -> bool {
@@ -235,7 +244,7 @@ impl Catalogue {
         Self { speech, text, embedding, unsupported: Vec::new() }
     }
 
-    pub(crate) fn unsupported(mut self, names: Vec<String>) -> Self {
+    fn unsupported(mut self, names: Vec<(Kind, String)>) -> Self {
         self.unsupported = names;
         self
     }
@@ -271,6 +280,7 @@ impl Serialize for Catalogue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Refused<'a> {
+            kind: Kind,
             name: &'a str,
             why: Refusal,
         }
@@ -284,20 +294,21 @@ impl Serialize for Catalogue {
         fn kept<E: Engine + ?Sized>(engines: &[Arc<E>]) -> Vec<&About> {
             engines.iter().filter(usable).map(|engine| engine.about()).collect()
         }
-        fn refused<'a, E: Engine + ?Sized>(engines: &'a [Arc<E>]) -> impl Iterator<Item = Refused<'a>> {
-            engines.iter().filter_map(|engine| {
+        fn refused<'a, E: Engine + ?Sized>(kind: Kind, engines: &'a [Arc<E>]) -> impl Iterator<Item = Refused<'a>> {
+            engines.iter().filter_map(move |engine| {
                 let why = engine.model()?.refused()?;
-                Some(Refused { name: &engine.about().name, why })
+                Some(Refused { kind, name: &engine.about().name, why })
             })
         }
-        let unsupported = self.unsupported.iter().map(|name| Refused { name, why: Refusal::Unsupported });
+        let unsupported = self.unsupported.iter();
+        let unsupported = unsupported.map(|(kind, name)| Refused { kind: *kind, name, why: Refusal::Unsupported });
         Told {
             speech: kept(&self.speech),
             text: kept(&self.text),
             embedding: kept(&self.embedding),
-            refused: refused(&self.speech)
-                .chain(refused(&self.text))
-                .chain(refused(&self.embedding))
+            refused: refused(Kind::Speech, &self.speech)
+                .chain(refused(Kind::Text, &self.text))
+                .chain(refused(Kind::Embedding, &self.embedding))
                 .chain(unsupported)
                 .collect(),
         }

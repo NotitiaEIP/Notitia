@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::compiled::Compiled;
 use super::{
-    About, Catalogue, EmbeddingEngine, Engine, EngineError, Hint, LONGEST_CONTEXT, LONGEST_MS, SHORTEST_MS,
+    About, Catalogue, EmbeddingEngine, Engine, EngineError, Hint, Kind, LONGEST_CONTEXT, LONGEST_MS, SHORTEST_MS,
     SHORTEST_PROMPT, Segment, SpeechEngine, Stop, TextEngine, Window, bounded,
 };
 use crate::audio::SAMPLES_PER_MS;
@@ -31,14 +31,6 @@ const LONGEST_PATH: usize = 4_096;
 // of them may hold more tokens than counted: the minutes keep a margin under the window. An engine of the core counts
 // its own.
 const BYTES_PER_TOKEN: usize = 3;
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Kind {
-    Speech,
-    Text,
-    Embedding,
-}
 
 // An entry as the app writes it, each field read alone: an engine the app runs says whether it is remote, one the core
 // runs names its runtime, its model and the build of the app that hands it. Read whole and checked after, so that an
@@ -142,17 +134,17 @@ impl Offer {
                 Offered::Compiled { kind: Kind::Speech, name, runtime, model, build } => {
                     match compiled.speech(name.clone(), &runtime, &model, &build) {
                         Some(engine) => speech.push(engine),
-                        None => unsupported.push(name),
+                        None => unsupported.push((Kind::Speech, name)),
                     }
                 }
                 Offered::Compiled { kind: Kind::Text, name, runtime, model, build } => {
                     match compiled.text(name.clone(), &runtime, &model, &build) {
                         Some(engine) => text.push(engine),
-                        None => unsupported.push(name),
+                        None => unsupported.push((Kind::Text, name)),
                     }
                 }
                 // No runtime of the core makes vectors yet: a model of them is told unsupported.
-                Offered::Compiled { kind: Kind::Embedding, name, .. } => unsupported.push(name),
+                Offered::Compiled { kind: Kind::Embedding, name, .. } => unsupported.push((Kind::Embedding, name)),
             }
         }
         Catalogue::new(speech, text, embedding).unsupported(unsupported)
@@ -659,8 +651,10 @@ mod tests {
         let catalogue = offer.lend(&lender, &Arc::default());
         let told = serde_json::to_value(&catalogue).unwrap();
         assert_eq!(told["speech"], json!([{"name": "gateway-transcribe", "remote": true}]));
-        let refused =
-            json!([{"name": "whisper-small-q5_1", "why": "unsupported"}, {"name": "qwen-1.5b", "why": "unsupported"}]);
+        let refused = json!([
+            {"kind": "speech", "name": "whisper-small-q5_1", "why": "unsupported"},
+            {"kind": "text", "name": "qwen-1.5b", "why": "unsupported"},
+        ]);
         assert_eq!(told["refused"], refused);
         assert_eq!(catalogue.speech().unwrap().about().name, "gateway-transcribe");
     }

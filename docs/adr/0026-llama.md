@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 9 décembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 29 décembre 2026 par T-180 (#455) : une tranche réussie n'efface aucune faute, un enregistrement arrête l'écriture, une question ne va pas encore à un modèle du cœur |
+| Modifiée | Le 29 décembre 2026 par T-180 (#455) : une tranche réussie n'efface aucune faute, un enregistrement arrête l'écriture, une question ne va pas encore à un modèle du cœur. Par T-181 (#456) : l'app de bureau écrit aussi le compte rendu |
 | Proposée par | Alexandre |
 | Relue par | Clément pour le cœur, Nathan pour Android |
 | Tâche d'origine | T-105 (#285). Le contrat des modèles du cœur est dans l'[ADR 0018](0018-modeles-du-coeur.md), qu'elle étend au texte. Le module vient de l'atelier (`training/`, T-102 et T-142). Ses mesures sont versées à T-06 (#23) |
@@ -53,8 +53,8 @@ L'atelier de l'équipe (`training/`) a entraîné un premier module, `notitia-pr
 
       L'app offre chaque `notitia-*.gguf` qu'elle trouve dans `files/models`, le plus récent d'abord : leur nom porte l'heure de leur entraînement (`CoreModels.android.kt`).
     - **En production** : Play for On-device AI sur Android, Background Assets sur l'iPhone (AGENTS.md).
-    - **Sur l'ordinateur** : l'app de bureau ne compile pas encore llama.cpp (voir « Ce qui reste ouvert »).
-12. **Les licences** : llama.cpp sous MIT, les poids de Qwen3-1.7B sous Apache 2.0, le LoRA de l'équipe. Leurs avis rejoindront ceux de whisper.cpp dans l'écran des licences.
+    - **Sur l'ordinateur** (Windows et Linux) : l'app de bureau compile llama.cpp comme le téléphone, et offre les modules qu'elle trouve dans les deux dossiers de Whisper, celui de l'installateur puis celui où on les pose à la main (ADR 0019, point 12). Le même nom n'est offert qu'une fois : une offre qui nomme deux moteurs pareil est refusée entière, et la transcription partirait avec. La règle du nom est dans `core/src/engine/known.rs` (`Module`). Aucun installateur n'embarque encore de module (voir « Ce qui reste ouvert »). Réglages › Moteurs dit, pour la rédaction comme pour la transcription, quel modèle sert ou pourquoi aucun.
+12. **Les licences** : llama.cpp sous MIT, les poids de Qwen3-1.7B sous Apache 2.0, le LoRA de l'équipe. L'avis de llama.cpp est livré avec l'app de bureau, à côté de celui de whisper.cpp ; celui de Qwen3 viendra avec le premier module livré. Sur le téléphone, ils rejoindront l'écran des licences.
 
 ## Options écartées
 
@@ -103,13 +103,13 @@ Sous Windows, ggml était compilé sans optimisation, quel que soit le profil : 
 ## Conséquences
 
 **Ce qu'on gagne.**
-- Une réunion enregistrée en mode avion sort avec son compte rendu, écrit sur le téléphone.
-- Le module de l'équipe passe de l'atelier au téléphone sans autre conversion que `run package --gguf`, et le cœur lui parle comme l'atelier.
+- Une réunion enregistrée en mode avion sort avec son compte rendu, écrit sur le téléphone ou sur l'ordinateur.
+- Le module de l'équipe passe de l'atelier à l'app sans autre conversion que `run package --gguf`, et le cœur lui parle comme l'atelier.
 - Un seul ggml pour la voix et pour le texte.
 
 **Ce qu'on paie.**
-- 1,83 Go à livrer sur le téléphone, et 2,3 Go de mémoire pendant le compte rendu.
-- Le C++ de llama.cpp à compiler, deux fois pour Android (arm64 et x86_64) : plusieurs minutes de plus au premier build, et dans les jobs `core` de Windows et de macOS, qui passent à 45 min.
+- 1,83 Go à livrer, et 2,3 Go de mémoire pendant le compte rendu.
+- Le C++ de llama.cpp à compiler, deux fois pour Android (arm64 et x86_64) : plusieurs minutes de plus au premier build, dans l'app de bureau, et dans les jobs `core` de Windows et de macOS, qui passent à 45 min.
 - Le compte rendu attend la fin de l'enregistrement quand un modèle du cœur l'écrit.
 
 **Ce qui reste ouvert.**
@@ -117,6 +117,6 @@ Sous Windows, ggml était compilé sans optimisation, quel que soit le profil : 
 - **4 bits**, et le choix du module selon la mémoire du téléphone : T-06. Un téléphone de 8 Go n'a pas été mesuré.
 - **Rédiger en arrière-plan** : l'app Android n'a pas de service de premier plan. Dès l'écran verrouillé, elle n'a plus que trois cœurs sur huit (vu sur le Pixel 10) ; ensuite le système peut la figer ou la fermer, et un compte rendu interrompu par une fermeture repart de sa première tranche. Une heure de réunion demande donc de garder l'app à l'écran.
 - **Les longues réunions dans l'atelier** (T-178, #453) : le module n'a appris que des réunions entières. À la fusion des résumés d'une heure de réunion, `notitia-proto-20261202-2028` répond en prose, sans la ligne `SUMMARY:`, et les résumés restent bout à bout (ADR 0013, point 4).
-- **L'app de bureau** : la feature `llama` et l'offre du GGUF, avec son empreinte dans `known.rs` (T-181, #456).
+- **Le module dans les installateurs de l'ordinateur** : une fois un module choisi, son fichier dans la release des modèles et son empreinte dans `known.rs`, comme Whisper. À 1,83 Go, il reste à vérifier que chaque format d'installateur le porte.
 - **Les réponses aux questions** par un modèle du cœur, que l'atelier y entraîne déjà (T-174, #442) : à ouvrir après T-173 (#441), avec son chargement sous la garde, ce qu'une question devient pendant un enregistrement, et une app qui ne propose d'en poser une que si un moteur peut y répondre.
 - **L'iPhone et le Mac**, comme pour Whisper.

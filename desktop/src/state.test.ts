@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invitation, allActions, canRetry, floatingFace, initial, linkStep, matches, openActions, opening, owed, owedBy, placeOf, reduce, speechStatus } from "./state";
+import { type Invitation, allActions, canRetry, floatingFace, initial, engineStatus, linkStep, matches, openActions, opening, owed, owedBy, placeOf, reduce } from "./state";
 import type { ConnectionEnd, CoreEvent, Engines, Meeting, People, Refusal, Stage } from "./wire";
 
 function meeting(id: string, extra: Partial<Meeting> = {}): Meeting {
@@ -59,7 +59,7 @@ describe("the events of the core, applied", () => {
   });
 
   it("keeps the engines the core names", () => {
-    const refused = [{ name: "b", why: "missing" as const }];
+    const refused = [{ kind: "speech" as const, name: "b", why: "missing" as const }];
     const after = reduce(listed, { type: "engines", speech: [{ name: "a", remote: false }], text: [], embedding: [], refused });
     expect(after.engines).toEqual({ speech: [{ name: "a", remote: false }], text: [], embedding: [], refused });
   });
@@ -118,12 +118,12 @@ describe("search and actions", () => {
   });
 });
 
-describe("what the settings say of the transcription", () => {
+describe("what the settings say of the engine of a kind", () => {
   const engines = (extra: Partial<Engines>): Engines => ({ speech: [], text: [], embedding: [], refused: [], ...extra });
 
   it("names the engine the core chose, whatever it refused besides", () => {
     const chosen = { name: "whisper-small-q5_1", remote: false };
-    const status = speechStatus(engines({ speech: [chosen], refused: [{ name: "whisper-small-q8_0", why: "crashed" }] }));
+    const status = engineStatus(engines({ speech: [chosen], refused: [{ kind: "speech", name: "whisper-small-q8_0", why: "crashed" }] }), "speech");
     expect(status).toEqual({ kind: "ready", engine: chosen });
     expect(canRetry(status)).toBe(false);
   });
@@ -131,14 +131,21 @@ describe("what the settings say of the transcription", () => {
   it("gives the reason of the model offered first, and offers to look again only when it may help", () => {
     const retried: Record<Refusal, boolean> = { missing: true, unreadable: true, failed: true, crashed: false, unsupported: false };
     for (const [why, retry] of Object.entries(retried) as [Refusal, boolean][]) {
-      const status = speechStatus(engines({ refused: [{ name: "first", why }, { name: "second", why: "missing" }] }));
+      const status = engineStatus(engines({ refused: [{ kind: "text", name: "first", why }, { kind: "text", name: "second", why: "missing" }] }), "text");
       expect(status).toEqual({ kind: "refused", why });
       expect(canRetry(status), why).toBe(retry);
     }
   });
 
+  it("never gives one kind the reason of the other", () => {
+    const known = engines({ refused: [{ kind: "speech", name: "whisper-small-q8_0", why: "missing" }, { kind: "text", name: "notitia-proto", why: "failed" }] });
+    expect(engineStatus(known, "speech")).toEqual({ kind: "refused", why: "missing" });
+    expect(engineStatus(known, "text")).toEqual({ kind: "refused", why: "failed" });
+    expect(engineStatus(engines({ refused: known.refused.slice(0, 1) }), "text")).toEqual({ kind: "none" });
+  });
+
   it("says no engine before the core told any", () => {
-    expect(speechStatus(initial.engines)).toEqual({ kind: "none" });
+    expect(engineStatus(initial.engines, "speech")).toEqual({ kind: "none" });
     expect(canRetry({ kind: "none" })).toBe(true);
   });
 });

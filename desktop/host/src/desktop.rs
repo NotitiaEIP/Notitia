@@ -548,6 +548,7 @@ mod tests {
     use std::time::Instant;
 
     use notitia::BROKEN;
+    use notitia::known::Module;
     use tempfile::TempDir;
 
     use super::*;
@@ -1085,7 +1086,7 @@ mod tests {
         let app = opened();
         let engines = app.engines();
         assert_eq!(engines["speech"], json!([]));
-        assert_eq!(engines["refused"], json!([{"name": "whisper-small-q8_0", "why": "missing"}]));
+        assert_eq!(engines["refused"], json!([{"kind": "speech", "name": "whisper-small-q8_0", "why": "missing"}]));
         let info: Value = serde_json::from_str(&app.desktop.info().json()).unwrap();
         let wanted =
             json!({"folder": app.models().display().to_string(), "file": "ggml-small-q8_0.bin", "bytes": 264_464_607});
@@ -1099,7 +1100,10 @@ mod tests {
         fs::write(app.models().join("ggml-small-q8_0.bin"), b"not a model").unwrap();
         assert_eq!(app.engines()["refused"][0]["why"], "missing", "looked at once asked, not before");
         app.desktop.retry();
-        assert_eq!(app.engines()["refused"], json!([{"name": "whisper-small-q8_0", "why": "unreadable"}]));
+        assert_eq!(
+            app.engines()["refused"],
+            json!([{"kind": "speech", "name": "whisper-small-q8_0", "why": "unreadable"}])
+        );
     }
 
     #[test]
@@ -1110,8 +1114,20 @@ mod tests {
         }
         app.desktop.retry();
         let refused = json!([
-            {"name": "whisper-small-q5_1", "why": "unreadable"},
-            {"name": "whisper-large-v3-turbo-q5_0", "why": "unreadable"},
+            {"kind": "speech", "name": "whisper-small-q5_1", "why": "unreadable"},
+            {"kind": "speech", "name": "whisper-large-v3-turbo-q5_0", "why": "unreadable"},
+        ]);
+        assert_eq!(app.engines()["refused"], refused);
+    }
+
+    #[test]
+    fn a_module_put_in_place_is_offered_beside_the_model_that_hears() {
+        let app = opened();
+        fs::write(app.models().join("notitia-proto-20261209-1830-q8_0.gguf"), b"not a model").unwrap();
+        app.desktop.retry();
+        let refused = json!([
+            {"kind": "speech", "name": "whisper-small-q8_0", "why": "missing"},
+            {"kind": "text", "name": "notitia-proto-20261209-1830-q8_0", "why": "unreadable"},
         ]);
         assert_eq!(app.engines()["refused"], refused);
     }
@@ -1132,6 +1148,58 @@ mod tests {
             (&engines["speech"], &engines["refused"]),
             (&json!([{"name": "whisper-small-q8_0", "remote": false}]), &json!([]))
         );
+    }
+
+    // A meeting with no network, from the sound to its minutes, in an app closed twice while it writes: neither closing
+    // counts against the model, which two crashes would have given up. NOTITIA_MODELS holds a module beside Whisper, and
+    // NOTITIA_SPEECH what core/tests/whisper.rs says:
+    // NOTITIA_MODELS=… NOTITIA_SPEECH=… cargo test --release -p notitia-desktop-host -- --ignored closed_while
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the real models and French speech, outside the repo"]
+    fn a_meeting_comes_out_with_its_minutes_from_an_app_closed_while_it_writes() {
+        let [models, speech] = ["NOTITIA_MODELS", "NOTITIA_SPEECH"]
+            .map(|name| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder"))));
+        let is_module = |path: &PathBuf| path.file_name().and_then(|name| name.to_str()).and_then(Module::of).is_some();
+        let module = fs::read_dir(&models).unwrap().map(|file| file.unwrap().path()).find(is_module).unwrap();
+        let vault = Memory::default();
+        let fake = || Fake { mic: Arc::default(), computer: Pushed::refusing(Cut::Unavailable) };
+        let mut app = opened_from(&vault, fake(), &[]);
+        for model in [models.join("ggml-small-q8_0.bin"), module] {
+            std::os::unix::fs::symlink(&model, app.models().join(model.file_name().unwrap())).unwrap();
+        }
+        app.desktop.retry();
+        assert_eq!(app.engines()["refused"], json!([]));
+        app.desktop.start(60, None);
+        for rank in 0..10 {
+            app.mic.sink().sound(fs::read(speech.join(format!("{rank:03}.pcm"))).unwrap());
+            app.mic.sink().sound(vec![0; 48_000]);
+        }
+        app.desktop.recording("stop").unwrap();
+        let id = {
+            let told = app.told.lock().unwrap();
+            told.iter().find_map(|event| event["meeting"]["id"].as_str()).unwrap().to_owned()
+        };
+        // At the end of the transcript, then as the app opens again.
+        let writing =
+            |event: &Value| event["stage"]["type"] == "writing" || event["stages"][id.as_str()]["type"] == "writing";
+        for _ in 0..2 {
+            while !app.told.lock().unwrap().iter().any(writing) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            // Past the loading, and before the end of the shortest minutes.
+            thread::sleep(Duration::from_secs(4));
+            let Opened { _folder: folder, desktop, .. } = app;
+            let closing = Instant::now();
+            drop(desktop);
+            assert!(closing.elapsed() < Duration::from_secs(2), "closed in {:?}", closing.elapsed());
+            app = opened_at(folder, &vault, fake(), Arc::new(Lan::default()));
+            let owed: Value = serde_json::from_str(&app.desktop.meeting(&id).unwrap()).unwrap();
+            assert_eq!(owed["minutes"]["type"], "writing", "closed before the end");
+        }
+        let minutes = app.meetings()[0]["minutes"].clone();
+        assert_eq!(minutes["type"], "written");
+        assert!(!minutes["minutes"]["summary"].as_str().unwrap().is_empty());
     }
 
     #[test]

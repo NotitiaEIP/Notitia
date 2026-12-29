@@ -241,15 +241,15 @@ export function detailPane(app: App): HTMLElement {
     } else {
       const message = notice(stage, owedBy(stage, state.devices));
       const again = (stage?.type === "failed" || stage?.type === "neverWritten") && !live && !trashed;
-      // The transcript comes first: while no model hears it, the way to the engines is shown where the user looks.
-      const noEar = stage?.type === "waitingToHear" && !live;
+      // While no model hears it, or none writes its minutes, the way to the engines is shown where the user looks.
+      const noEngine = (stage?.type === "waitingToHear" || stage?.type === "waitingToWrite") && !live;
       sections.push(
         h(
           "section",
           { class: "block notice" },
           h("h2", {}, t.detail.summary),
           h("p", { class: "muted" }, live ? t.detail.writing : message),
-          noEar && seeEngines(),
+          noEngine && seeEngines(),
           again &&
             h(
               "button",
