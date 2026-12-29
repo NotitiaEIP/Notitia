@@ -1,7 +1,7 @@
 import { defaultTitle } from "./format";
 import { empty, entryOf, hasTag, isTrashed, minutesShown } from "./organisation";
 import { type Prefs, defaults } from "./prefs";
-import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Stage, Verdict } from "./wire";
+import type { Action, Arrival, ConnectionEnd, CoreEvent, EngineKind, EngineName, Engines, FileEnd, Info, KeepAudio, LinkedDevice, Meeting, Organisation, People, Recorder, Refusal, Stage, Verdict } from "./wire";
 
 // What the list shows: every meeting, the pinned ones, a folder, a tag, or the trash. Actions is a page of its own.
 export type Nav =
@@ -296,20 +296,20 @@ export function opening(end: FileEnd): Opening {
   }
 }
 
-// What the settings say of the transcription: the engine the core chose, or why it uses none. This app offers only
-// models of speech, the preferred first, so the first refused is the one to put right.
-export type SpeechStatus = { kind: "ready"; engine: EngineName } | { kind: "refused"; why: Refusal } | { kind: "none" };
+// What the settings say of the engine that hears, or of the one that writes: the engine the core chose, or why it uses
+// none. This app offers its models of a kind the preferred first, so the first refused is the one to put right.
+export type EngineStatus = { kind: "ready"; engine: EngineName } | { kind: "refused"; why: Refusal } | { kind: "none" };
 
-export function speechStatus(engines: Engines): SpeechStatus {
-  const [chosen] = engines.speech;
+export function engineStatus(engines: Engines, kind: EngineKind): EngineStatus {
+  const [chosen] = engines[kind];
   if (chosen) return { kind: "ready", engine: chosen };
-  const [refused] = engines.refused;
+  const refused = engines.refused.find((model) => model.kind === kind);
   return refused ? { kind: "refused", why: refused.why } : { kind: "none" };
 }
 
 // Looking again helps once a file is put in place or memory freed: never a processor that lacks the instructions, nor
 // a model set aside until the next update of the app.
-export function canRetry(status: SpeechStatus): boolean {
+export function canRetry(status: EngineStatus): boolean {
   if (status.kind === "refused") return status.why !== "unsupported" && status.why !== "crashed";
   return status.kind === "none";
 }

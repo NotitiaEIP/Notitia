@@ -76,7 +76,7 @@ export const fr = {
     writing: "Le compte rendu n’est pas encore écrit.",
     writingAfterTranscript: "Le compte rendu sera écrit une fois la réunion transcrite.",
     writingNoEngine:
-      "La transcription est faite sur cet ordinateur. Le résumé, les décisions et les actions arriveront avec une prochaine version.",
+      "La transcription est faite. Le compte rendu sera écrit dès qu’un modèle de rédaction sera prêt sur cet ordinateur.",
     writingEngine: "Le compte rendu s’écrit sur cet ordinateur.",
     // The device that recorded it, named while it is linked to this computer.
     heardElsewhere: (device?: string) =>
@@ -175,19 +175,31 @@ export const fr = {
     version: "Version",
   },
 
-  // What the settings say of the model of transcription, one text for each reason the core gives.
+  // What the settings say of the model that hears and of the one that writes, one text for each reason the core gives.
   model: {
-    missing:
-      "Le modèle de transcription n’est pas encore sur cet ordinateur. Les réunions s’enregistrent, et seront transcrites dès qu’il y sera.",
     place: (file: string, size: string) => `Placez le fichier ${file} (${size}) dans ce dossier, puis réessayez :`,
-    unreadable: "Le fichier du modèle est abîmé, ou ce n’est pas un modèle Whisper. Remplacez-le, puis réessayez.",
-    failed: "Le modèle n’a pas pu être chargé, sans doute faute de mémoire. Fermez des applications, puis réessayez.",
-    crashed:
-      "Ce modèle a fermé Notitia plusieurs fois : il est mis de côté jusqu’à la prochaine mise à jour de l’application. Les réunions s’enregistrent toujours.",
-    unsupported:
-      "Le processeur de cet ordinateur n’a pas les instructions dont la transcription a besoin. Les réunions s’enregistrent, mais elles ne seront pas transcrites ici.",
-    none: "Aucun moteur de transcription n’est prêt pour l’instant.",
-    noWriter: "Aucun moteur de rédaction n’est installé pour l’instant : le compte rendu sera écrit dès qu’il y en aura un.",
+    speech: {
+      missing:
+        "Le modèle de transcription n’est pas encore sur cet ordinateur. Les réunions s’enregistrent, et seront transcrites dès qu’il y sera.",
+      unreadable: "Le fichier du modèle est abîmé, ou ce n’est pas un modèle Whisper. Remplacez-le, puis réessayez.",
+      failed: "Le modèle n’a pas pu être chargé, sans doute faute de mémoire. Fermez des applications, puis réessayez.",
+      crashed:
+        "Ce modèle a fermé Notitia plusieurs fois : il est mis de côté jusqu’à la prochaine mise à jour de l’application. Les réunions s’enregistrent toujours.",
+      unsupported:
+        "Le processeur de cet ordinateur n’a pas les instructions dont la transcription a besoin. Les réunions s’enregistrent, mais elles ne seront pas transcrites ici.",
+      none: "Aucun moteur de transcription n’est prêt pour l’instant.",
+    },
+    text: {
+      missing:
+        "Le modèle de rédaction n’est plus sur cet ordinateur. Les réunions sont transcrites, et leurs comptes rendus seront écrits dès qu’il y sera.",
+      unreadable: "Le fichier du modèle est abîmé, ou ce n’est pas un modèle de rédaction. Remplacez-le, puis réessayez.",
+      failed: "Le modèle n’a pas pu être chargé, sans doute faute de mémoire. Fermez des applications, puis réessayez.",
+      crashed:
+        "Ce modèle a fermé Notitia plusieurs fois : il est mis de côté jusqu’à la prochaine mise à jour de l’application. Les réunions sont toujours transcrites.",
+      unsupported:
+        "Le processeur de cet ordinateur n’a pas les instructions dont la rédaction a besoin. Les comptes rendus ne seront pas écrits ici.",
+      none: "Aucun modèle de rédaction n’est installé pour l’instant : les comptes rendus seront écrits dès qu’il y en aura un.",
+    },
   },
 
   open: {

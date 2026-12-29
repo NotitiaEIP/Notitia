@@ -77,7 +77,7 @@ export const en: Strings = {
     writing: "The minutes are not written yet.",
     writingAfterTranscript: "The minutes will be written once the meeting is transcribed.",
     writingNoEngine:
-      "The transcript is made on this computer. The summary, the decisions and the actions will come with a later version.",
+      "The transcript is ready. The minutes will be written as soon as a writing model is ready on this computer.",
     writingEngine: "The minutes are being written on this computer.",
     heardElsewhere: (device?: string) =>
       `${device ?? "The device that recorded it"} is finishing the transcript. It will arrive at the next sync.`,
@@ -176,16 +176,26 @@ export const en: Strings = {
   },
 
   model: {
-    missing: "The transcription model is not on this computer yet. Meetings are recorded, and will be transcribed as soon as it is.",
     place: (file: string, size: string) => `Put the file ${file} (${size}) in this folder, then try again:`,
-    unreadable: "The model file is damaged, or it is not a Whisper model. Replace it, then try again.",
-    failed: "The model could not be loaded, most likely for lack of memory. Close some applications, then try again.",
-    crashed:
-      "This model closed Notitia several times: it is set aside until the next update of the app. Meetings are still recorded.",
-    unsupported:
-      "The processor of this computer lacks the instructions transcription needs. Meetings are recorded, but they will not be transcribed here.",
-    none: "No transcription engine is ready yet.",
-    noWriter: "No writing engine is installed yet: the minutes will be written as soon as there is one.",
+    speech: {
+      missing: "The transcription model is not on this computer yet. Meetings are recorded, and will be transcribed as soon as it is.",
+      unreadable: "The model file is damaged, or it is not a Whisper model. Replace it, then try again.",
+      failed: "The model could not be loaded, most likely for lack of memory. Close some applications, then try again.",
+      crashed:
+        "This model closed Notitia several times: it is set aside until the next update of the app. Meetings are still recorded.",
+      unsupported:
+        "The processor of this computer lacks the instructions transcription needs. Meetings are recorded, but they will not be transcribed here.",
+      none: "No transcription engine is ready yet.",
+    },
+    text: {
+      missing: "The writing model is no longer on this computer. Meetings are transcribed, and their minutes will be written as soon as it is.",
+      unreadable: "The model file is damaged, or it is not a writing model. Replace it, then try again.",
+      failed: "The model could not be loaded, most likely for lack of memory. Close some applications, then try again.",
+      crashed:
+        "This model closed Notitia several times: it is set aside until the next update of the app. Meetings are still transcribed.",
+      unsupported: "The processor of this computer lacks the instructions writing needs. The minutes will not be written here.",
+      none: "No writing model is installed yet: the minutes will be written as soon as there is one.",
+    },
   },
 
   open: {

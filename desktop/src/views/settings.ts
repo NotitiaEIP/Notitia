@@ -4,7 +4,7 @@ import { h, replace } from "../dom";
 import { size } from "../format";
 import { icon } from "../icons";
 import { type Accent, type Sort, type Theme, accentColors, accents, sorts, themes } from "../prefs";
-import { canRetry, speechStatus } from "../state";
+import { canRetry, engineStatus } from "../state";
 import { type Language, languageNames, languages, t } from "../strings";
 import type { EngineName } from "../wire";
 import { linkDevicePanel } from "./linkDevice";
@@ -98,16 +98,17 @@ function recording(app: App): HTMLElement {
   );
 }
 
-// The engine that hears, or why the core uses none and what the user can do about it: the reason is the core's, the
-// window only words it.
-function transcription(app: App): HTMLElement {
+// The engine that hears or the one that writes, or why the core uses none and what the user can do about it: the reason
+// is the core's, the window only words it.
+function engineBlock(app: App, kind: "speech" | "text"): HTMLElement {
   const { engines: known, info } = app.store.state;
-  const status = speechStatus(known);
-  const title = h("h3", {}, t.settingsView.enginesSpeech);
+  const status = engineStatus(known, kind);
+  const words = t.model[kind];
+  const title = h("h3", {}, kind === "speech" ? t.settingsView.enginesSpeech : t.settingsView.enginesText);
   if (status.kind === "ready") return h("div", { class: "engine-block" }, title, engineLine(status.engine));
   // A reason a newer core gives, which this window does not know yet, is worded as no engine at all.
-  const said = status.kind === "none" ? t.model.none : (t.model[status.why] ?? t.model.none);
-  const where = status.kind === "refused" && status.why === "missing" ? info?.model : undefined;
+  const said = status.kind === "none" ? words.none : (words[status.why] ?? words.none);
+  const where = kind === "speech" && status.kind === "refused" && status.why === "missing" ? info?.model : undefined;
   const retry = h("button", { class: "button", type: "button" }, t.retry);
   retry.addEventListener("click", () => {
     retry.disabled = true;
@@ -126,13 +127,7 @@ function transcription(app: App): HTMLElement {
 }
 
 function engines(app: App): HTMLElement {
-  const [writer] = app.store.state.engines.text;
-  return h(
-    "div",
-    { class: "panel" },
-    transcription(app),
-    h("div", { class: "engine-block" }, h("h3", {}, t.settingsView.enginesText), writer ? engineLine(writer) : h("p", { class: "muted" }, t.model.noWriter)),
-  );
+  return h("div", { class: "panel" }, engineBlock(app, "speech"), engineBlock(app, "text"));
 }
 
 function privacy(app: App, close: () => void): HTMLElement {

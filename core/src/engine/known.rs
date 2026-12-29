@@ -3,9 +3,11 @@ use std::path::Path;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-// The models the core knows by their bytes: every app offers them by these names, and a file is checked against them
-// before an app ships or offers it. Measured in docs/adr/0019-whisper.md, from huggingface.co/ggerganov/whisper.cpp.
-// Only their fingerprints enter the repo, never the files (AGENTS.md).
+use super::Kind;
+
+// The models of speech the core knows by their bytes: every app offers them by these names, and a file is checked
+// against them before an app ships or offers it. Measured in docs/adr/0019-whisper.md, from
+// huggingface.co/ggerganov/whisper.cpp. Only their fingerprints enter the repo, never the files (AGENTS.md).
 
 pub struct Known {
     pub name: &'static str,
@@ -44,23 +46,52 @@ pub const SPEECH: &[Known] = &[
 // One entry of an offer, read back by Offer::read (engine/lent.rs).
 #[derive(Serialize)]
 struct Entry<'a> {
-    kind: &'static str,
-    name: &'static str,
+    kind: Kind,
+    name: &'a str,
     runtime: &'static str,
     model: &'a str,
     build: &'a str,
+}
+
+impl Entry<'_> {
+    fn written(&self) -> Option<String> {
+        serde_json::to_string(self).ok()
+    }
 }
 
 impl Known {
     // The entry an app puts in its offer for this model, found at `model`. None for a path that is not text, which
     // no offer can carry.
     pub fn entry(&self, model: &Path, build: &str) -> Option<String> {
-        let entry = Entry { kind: "speech", name: self.name, runtime: self.runtime, model: model.to_str()?, build };
-        serde_json::to_string(&entry).ok()
+        Entry { kind: Kind::Speech, name: self.name, runtime: self.runtime, model: model.to_str()?, build }.written()
     }
 
     pub fn fingerprint(&self) -> Fingerprint<'_> {
         Fingerprint { expected: self, hasher: Sha256::new(), bytes: 0 }
+    }
+}
+
+// A module of the team's workshop (training/), which llama.cpp runs: known by the name of its file, which says when it
+// was trained, until one is chosen and its bytes are fixed here. docs/adr/0026-llama.md, point 11.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Module(String);
+
+impl Module {
+    // As CoreModels.android.kt: its name, without .gguf, is the engine's, 64 characters at most as an offer asks.
+    pub fn of(file: &str) -> Option<Self> {
+        let name = file.strip_suffix(".gguf")?;
+        let rest = name.strip_prefix("notitia-")?;
+        let plain = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-');
+        ((1..=56).contains(&rest.len()) && rest.bytes().all(plain)).then(|| Self(name.to_owned()))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+
+    pub fn entry(&self, model: &Path, build: &str) -> Option<String> {
+        Entry { kind: Kind::Text, name: &self.0, runtime: "llama", model: model.to_str()?, build }.written()
     }
 }
 
@@ -161,12 +192,56 @@ mod tests {
         assert_eq!(catalogue.speech().unwrap().about().name, known.name);
     }
 
+    #[test]
+    fn a_module_is_known_by_the_name_of_its_file_alone() {
+        let named = |file: &str| Module::of(file).map(|module| module.name().to_owned());
+        let longest = format!("notitia-{}", "a".repeat(56));
+        for name in ["notitia-proto-20261209-1830-q8_0", "notitia-v2_q8_0", "notitia-a", &longest] {
+            assert_eq!(named(&format!("{name}.gguf")).as_deref(), Some(name));
+        }
+        let strangers = [
+            "",
+            ".gguf",
+            "notitia-.gguf",
+            "notitia.gguf",
+            "notitia-proto",
+            "notitia-proto.bin",
+            "notitia-proto.gguf.part",
+            "notitia-Proto.gguf",
+            "notitia-é.gguf",
+            "notitia-proto 2.gguf",
+            "notitia-../proto.gguf",
+            "qwen-notitia-proto.gguf",
+            &format!("{longest}a.gguf"),
+        ];
+        for file in strangers {
+            assert_eq!(named(file), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn the_entry_of_a_module_is_read_back_as_a_model_of_text() {
+        let file = "notitia-proto-20261209-1830-q8_0.gguf";
+        let entry = Module::of(file).unwrap().entry(Path::new("/models").join(file).as_path(), "42").unwrap();
+        let written: serde_json::Value = serde_json::from_str(&entry).unwrap();
+        assert_eq!(written["runtime"], "llama");
+        let offer = Offer::read(&format!("[{entry}]")).unwrap();
+        let lender: Arc<dyn Lender> = App::answering(&[]);
+        // A core of no runtime tells it back, with its kind and its name.
+        let told = serde_json::to_value(offer.lend(&lender, &Arc::default())).unwrap();
+        let refused = serde_json::json!([
+            {"kind": "text", "name": "notitia-proto-20261209-1830-q8_0", "why": "unsupported"},
+        ]);
+        assert_eq!(told["refused"], refused);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_path_that_is_not_text_writes_no_entry() {
         use std::os::unix::ffi::OsStrExt;
         let path = Path::new(std::ffi::OsStr::from_bytes(b"/models/\xff.bin"));
         assert_eq!(SPEECH[0].entry(path, "42"), None);
+        assert_eq!(Module::of("notitia-proto.gguf").unwrap().entry(path, "42"), None);
     }
 
     // NOTITIA_MODELS=~/.cache/notitia-bench/models cargo test known -- --ignored: reads each file whole, ~1 GB.

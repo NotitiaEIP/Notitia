@@ -1,15 +1,17 @@
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use notitia::known::{Known, SPEECH};
+use notitia::known::{Known, Module, SPEECH};
 use notitia::{Lender, Offer, Session};
 use serde::Serialize;
 
-// The models the core runs on this computer: Whisper, brought by the installer beside the program, or put by hand
-// beside the meetings, in the folder of the app that no profile roams (product rules 1 and 3). The app downloads
-// nothing. docs/adr/0019-whisper.md, point 12.
+// The models the core runs on this computer, brought by the installer beside the program, or put by hand beside the
+// meetings, in the folder of the app that no profile roams (product rules 1 and 3): Whisper, which hears, and the
+// module of the team's workshop, which writes the minutes. The app downloads nothing. docs/adr/0019-whisper.md, point
+// 12, and docs/adr/0026-llama.md, point 11.
 pub struct Models {
     // The installer's, read-only. None, or without the file, in development (`tauri dev`).
     bundled: Option<PathBuf>,
@@ -18,7 +20,7 @@ pub struct Models {
     build: String,
 }
 
-// What the settings tell whoever puts the model in place by hand.
+// What the settings tell whoever puts the model that hears in place by hand.
 #[derive(Serialize)]
 pub struct Wanted {
     folder: String,
@@ -51,8 +53,9 @@ impl Models {
 
     // In place of what was offered before.
     pub fn offer(&self, session: &Session) {
-        let entries: Vec<String> =
-            self.offered().into_iter().filter_map(|(known, path)| known.entry(&path, &self.build)).collect();
+        let speech = self.speech().into_iter().filter_map(|(known, path)| known.entry(&path, &self.build));
+        let text = self.modules().into_iter().filter_map(|(module, path)| module.entry(&path, &self.build));
+        let entries: Vec<String> = speech.chain(text).collect();
         if let Some(offer) = Offer::read(&format!("[{}]", entries.join(","))) {
             session.offer(offer, Arc::new(NoEngine));
         }
@@ -61,7 +64,7 @@ impl Models {
     // Each model found, the preferred first, so that the core falls back on the next if it refuses one. None found,
     // the preferred all the same, where it would be put by hand: the core then tells it missing, or that this
     // processor cannot run it, and the settings say which.
-    fn offered(&self) -> Vec<(&'static Known, PathBuf)> {
+    fn speech(&self) -> Vec<(&'static Known, PathBuf)> {
         let found: Vec<_> = SPEECH.iter().filter_map(|known| Some((known, self.found(known)?))).collect();
         if found.is_empty() {
             SPEECH.iter().take(1).map(|known| (known, self.folder.join(known.file))).collect()
@@ -70,9 +73,29 @@ impl Models {
         }
     }
 
-    // The installer's first: the file it brought was checked against the core's fingerprint before it was packed.
+    // The latest first, as their names say when they were trained. One name is offered once: the core refuses whole an
+    // offer that names two engines alike, and the transcription would go with it.
+    fn modules(&self) -> Vec<(Module, PathBuf)> {
+        let mut found = BTreeMap::new();
+        for folder in self.folders() {
+            for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let Some(module) = file.file_name().to_str().and_then(Module::of) else { continue };
+                let path = file.path();
+                if path.is_file() {
+                    found.entry(module).or_insert(path);
+                }
+            }
+        }
+        found.into_iter().rev().collect()
+    }
+
     fn found(&self, known: &Known) -> Option<PathBuf> {
-        self.bundled.iter().chain([&self.folder]).map(|folder| folder.join(known.file)).find(|path| path.is_file())
+        self.folders().map(|folder| folder.join(known.file)).find(|path| path.is_file())
+    }
+
+    // The installer's first: the file it brought was checked against the core's fingerprint before it was packed.
+    fn folders(&self) -> impl Iterator<Item = &PathBuf> {
+        self.bundled.iter().chain([&self.folder])
     }
 
     pub fn wanted(&self) -> Option<Wanted> {
@@ -133,8 +156,12 @@ mod tests {
         }
     }
 
-    fn offered(models: &Models) -> Vec<(&'static str, PathBuf)> {
-        models.offered().into_iter().map(|(known, path)| (known.name, path)).collect()
+    fn speech(models: &Models) -> Vec<(&'static str, PathBuf)> {
+        models.speech().into_iter().map(|(known, path)| (known.name, path)).collect()
+    }
+
+    fn modules(models: &Models) -> Vec<(String, PathBuf)> {
+        models.modules().into_iter().map(|(module, path)| (module.name().to_owned(), path)).collect()
     }
 
     #[test]
@@ -144,7 +171,7 @@ mod tests {
         let models = Models::new(root.path(), Some(bundled.clone()));
         put(&bundled, &["ggml-small-q8_0.bin"]);
         put(&root.path().join("models"), &["ggml-small-q8_0.bin"]);
-        assert_eq!(offered(&models), [("whisper-small-q8_0", bundled.join("ggml-small-q8_0.bin"))]);
+        assert_eq!(speech(&models), [("whisper-small-q8_0", bundled.join("ggml-small-q8_0.bin"))]);
     }
 
     #[test]
@@ -159,7 +186,7 @@ mod tests {
             ("whisper-small-q5_1", bundled.join("ggml-small-q5_1.bin")),
             ("whisper-large-v3-turbo-q5_0", by_hand.join("ggml-large-v3-turbo-q5_0.bin")),
         ];
-        assert_eq!(offered(&models), expected);
+        assert_eq!(speech(&models), expected);
     }
 
     #[test]
@@ -169,7 +196,7 @@ mod tests {
         for bundled in [None, Some(root.path().join("program").join("models"))] {
             let models = Models::new(root.path(), bundled);
             put(&root.path().join("models"), &["ggml-small-q8_0.bin"]);
-            assert_eq!(offered(&models), [("whisper-small-q8_0", by_hand.clone())]);
+            assert_eq!(speech(&models), [("whisper-small-q8_0", by_hand.clone())]);
         }
     }
 
@@ -179,7 +206,23 @@ mod tests {
         let bundled = root.path().join("program").join("models");
         put(&bundled, &[]);
         let models = Models::new(root.path(), Some(bundled));
-        assert_eq!(offered(&models), [("whisper-small-q8_0", root.path().join("models").join("ggml-small-q8_0.bin"))]);
+        assert_eq!(speech(&models), [("whisper-small-q8_0", root.path().join("models").join("ggml-small-q8_0.bin"))]);
+    }
+
+    #[test]
+    fn each_module_is_offered_once_the_latest_first_and_the_installers_before_the_same_one_put_by_hand() {
+        let root = tempfile::tempdir().unwrap();
+        let (bundled, by_hand) = (root.path().join("program").join("models"), root.path().join("models"));
+        let models = Models::new(root.path(), Some(bundled.clone()));
+        assert_eq!(modules(&models), [], "neither folder holds one");
+        let [early, late] = ["notitia-proto-20261202-2028-q8_0", "notitia-proto-20261209-1830-q8_0"];
+        let file = |name: &str| format!("{name}.gguf");
+        put(&bundled, &[&file(early)]);
+        put(&by_hand, &[&file(early), &file(late), "qwen-1.5b.gguf", "ggml-small-q8_0.bin"]);
+        fs::create_dir(by_hand.join("notitia-proto-20261212-2300-q8_0.gguf")).unwrap();
+        let expected = [(late.to_owned(), by_hand.join(file(late))), (early.to_owned(), bundled.join(file(early)))];
+        assert_eq!(modules(&models), expected);
+        assert_eq!(speech(&models), [("whisper-small-q8_0", by_hand.join("ggml-small-q8_0.bin"))]);
     }
 
     #[cfg(unix)]

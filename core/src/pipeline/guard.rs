@@ -525,7 +525,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!panicking.load(Ordering::Acquire), "told of the refusal");
-        assert_eq!(session.refused(), json!([{"name": "model", "why": "crashed"}]));
+        assert_eq!(session.refused(), json!([{"kind": "speech", "name": "model", "why": "crashed"}]));
         assert_eq!(transcript(&library, &meeting)[0].text.as_deref(), Some("Par la gateway."));
     }
 
@@ -622,12 +622,12 @@ mod tests {
         session.offer(folder.path().join("none.bin").to_str().unwrap());
         assert_eq!(
             (session.chosen(), session.refused()),
-            (json!("gateway"), json!([{"name": "model", "why": "missing"}]))
+            (json!("gateway"), json!([{"kind": "speech", "name": "model", "why": "missing"}]))
         );
         let junk = folder.path().join("junk.bin");
         fs::write(&junk, b"junk").unwrap();
         session.offer(junk.to_str().unwrap());
-        assert_eq!(session.refused(), json!([{"name": "model", "why": "unreadable"}]));
+        assert_eq!(session.refused(), json!([{"kind": "speech", "name": "model", "why": "unreadable"}]));
 
         // Fine at a glance, refused once read whole: told, and never read again for this offer.
         fake.opening.lock().unwrap().push_back(Err(Load::Refused(Refusal::Unreadable)));
@@ -640,7 +640,7 @@ mod tests {
         pipeline.settled();
         assert_eq!(
             (session.chosen(), session.refused()),
-            (json!("gateway"), json!([{"name": "model", "why": "unreadable"}]))
+            (json!("gateway"), json!([{"kind": "speech", "name": "model", "why": "unreadable"}]))
         );
         assert_eq!(fake.loads.load(Ordering::SeqCst), 1);
         let lines: Vec<Option<String>> = transcript(&library, &meeting).into_iter().map(|line| line.text).collect();
@@ -735,14 +735,18 @@ mod tests {
         pipeline.settled();
         assert_eq!(
             (session.chosen(), session.refused()),
-            (json!("gateway"), json!([{"name": "model", "why": "crashed"}]))
+            (json!("gateway"), json!([{"kind": "speech", "name": "model", "why": "crashed"}]))
         );
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         assert_eq!(transcript(&library, &other)[0].text.as_deref(), Some("Par la gateway."));
         drop((pipeline, library));
         let fake = Fake::new();
         let (session, _pipeline, _library) = launch(&folder, &fake, &path);
-        assert_eq!(session.refused(), json!([{"name": "model", "why": "crashed"}]), "told with the next offer");
+        assert_eq!(
+            session.refused(),
+            json!([{"kind": "speech", "name": "model", "why": "crashed"}]),
+            "told with the next offer"
+        );
     }
 
     #[test]

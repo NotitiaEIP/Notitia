@@ -26,8 +26,8 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | **Réglages** à onglets : langue, apparence (système, clair, sombre), couleur d'accent, tri, micro, rappel RGPD, moteurs, confidentialité, effacement de toutes les données | Fait |
 | **Langue** français et anglais | Fait. Le français reste la langue par défaut : voir « La langue » |
 | **Relier un téléphone** par QR code, et « Mes appareils » avec l'heure de la dernière synchro et « Retirer » | Fait ([ADR 0020](../docs/adr/0020-lien-entre-appareils.md)) : l'appairage fait la première synchro, puis l'ordinateur reste joignable sur le Wi-Fi et s'y annonce (DNS-SD) tant qu'un appareil est relié. Le téléphone qui le retrouve et se synchronise seul vient avec T-154. Voir « Relier un téléphone » |
-| **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Le modèle de transcription »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
-| **Compte rendu** | **En attente d'un moteur de rédaction** (llama.cpp dans le cœur, T-105). L'interface le dit, elle ne l'invente pas |
+| **Transcription** | Fait, **dans le cœur, sur l'ordinateur** : Whisper (whisper.cpp, [ADR 0019](../docs/adr/0019-whisper.md)), hors réseau, pendant l'enregistrement puis jusqu'au bout de la réunion. L'installateur embarque le modèle ; en développement, il se pose à la main dans le dossier `models/` (voir « Les modèles »). Réglages › Moteurs dit s'il est prêt, et sinon pourquoi, avec la raison que donne le cœur |
+| **Compte rendu** | Fait, **dans le cœur, sur l'ordinateur** : le module de l'équipe, lu par llama.cpp ([ADR 0026](../docs/adr/0026-llama.md)), hors réseau, une fois l'enregistrement arrêté et la transcription finie. L'installateur n'embarque pas encore de module : il se pose à la main dans le dossier `models/` (voir « Les modèles »). Sans module, Réglages › Moteurs le dit |
 | Clé des réunions gardée par le système (Gestionnaire d'identifiants sous Windows, Secret Service sous Linux) | Fait. Sans elle, le cœur lit les réunions mais n'enregistre rien et ne garde aucune modification, et l'app le dit |
 | Capter le son de la visio (haut-parleurs + micro, deux pistes) | **Fait sous Linux** (US-73) : le micro sur une piste, ce que joue l'ordinateur sur l'autre, sans bot ni réglage, voir « Enregistrer une visio ». Sous Windows, pas encore (US-72) : le micro seul |
 | Suppression de l'audio au bout de 30 jours (règle 5) | Fait par le cœur ([ADR 0015](../docs/adr/0015-audio-30-jours.md)) : l'app lui demande `tidy` au lancement puis toutes les heures. Une réunion dont l'audio est parti le dit à la place du lecteur |
@@ -63,7 +63,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 | --- | --- |
 | Ouvrir le cœur, relayer ses événements, les demandes | `host/src/desktop.rs` |
 | Le lien avec un téléphone : la porte où l'ordinateur écoute, son port, la boucle d'une connexion | `host/src/link.rs` ; l'adresse et l'annonce DNS-SD dans `host/src/link/network.rs`. Seuls fichiers de l'app qui ouvrent un socket |
-| Le modèle de transcription offert au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
+| Les modèles offerts au cœur | `host/src/models.rs` (la liste des modèles et leur empreinte : `core/src/engine/known.rs`) |
 | La clé de l'app (trousseau Windows, Secret Service sous Linux) | `host/src/keystore.rs` |
 | Le micro, passé à 16 kHz mono pour le cœur | `host/src/mic.rs`, `host/src/resample.rs` |
 | Ce que joue l'ordinateur (la voix des autres dans une visio), lu sur le moniteur de la sortie | `host/src/computer.rs` ([ADR 0021](../docs/adr/0021-son-de-l-ordinateur.md)) |
@@ -84,7 +84,7 @@ Le choix de Tauri est expliqué dans [Windows et Linux](../docs/architecture/win
 
 | Commande | Fait |
 | --- | --- |
-| `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur le modèle de transcription. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
+| `core_open` | Ouvre les réunions, dans le dossier de données local, et offre au cœur les modèles qu'elle trouve. Répond avec le dossier, la version, l'état de la clé et le modèle à poser. Les événements arrivent ensuite |
 | `core_apply(request)` | Une modification : `edit` (titre, action faite, responsable, échéance), `delete`, `rewrite`, `forgetDevice` (retirer un appareil relié) ou `dismissConflicts` (les conflits d'une réunion lus). Les demandes de l'enregistreur sont **refusées** ici |
 | `core_meeting(id)` | Une réunion entière, avec ses lignes de transcription |
 | `org_apply(change)` | Une modification du classement, rendue au cœur (`organise`) : `pin`, `moveToFolder`, `tags`, `trash`, `restore`, `purge`, `createFolder`, `renameFolder`, `deleteFolder`. Un texte retapé passe par `core_apply` (`retypeSummary`, `retypeDecisions`, `retypeLine`). Les types sont dans `src/wire.ts` |
@@ -126,12 +126,12 @@ puis le type dans `src/wire.ts`. `core_apply` n'a pas à changer.
 | Rust | `rustup` : la version est fixée par `rust-toolchain.toml`, installée au premier `cargo` | `rustup`, avec les outils de build C++ de Visual Studio |
 | Node | 24 ou plus, avec npm | idem |
 | Bibliothèques | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev pkg-config build-essential cmake` | WebView2 (déjà dans Windows 10 et 11) |
-| whisper.cpp | Une fois, depuis la racine du dépôt : `bash core/ggml/fetch.sh` (`./notitia` le fait aussi). Il compile avec CMake et le compilateur C++ | Idem, depuis Git Bash. CMake vient avec les outils C++ de Visual Studio |
+| whisper.cpp et llama.cpp | Une fois, depuis la racine du dépôt : `bash core/ggml/fetch.sh` (`./notitia` le fait aussi). Ils compilent avec CMake et le compilateur C++ | Idem, depuis Git Bash. CMake vient avec les outils C++ de Visual Studio |
 | Pour garder la clé | Un service de secrets lancé et déverrouillé : GNOME Keyring, KWallet ou KeePassXC | Le Gestionnaire d'identifiants, déjà là |
 
 Sous Fedora : `webkit2gtk4.1-devel gtk3-devel alsa-lib-devel libxdo-devel libappindicator-gtk3-devel librsvg2-devel cmake gcc-c++`.
 
-Le premier build compile whisper.cpp, en C++ : quelques minutes, sur quatre tâches au plus pour ne pas remplir la mémoire.
+Le premier build compile whisper.cpp et llama.cpp, en C++ : quelques minutes, sur quatre tâches au plus pour ne pas remplir la mémoire.
 
 ### Les commandes
 
@@ -153,8 +153,8 @@ Le vrai enregistrement n'existe que dans la fenêtre Tauri.
 
 ### Fabriquer ce que l'on télécharge
 
-Les installateurs embarquent le modèle de transcription, vérifié avant d'être empaqueté (voir « Le modèle de
-transcription »). Depuis ce dossier :
+Les installateurs embarquent le modèle de transcription, vérifié avant d'être empaqueté (voir « Les modèles »).
+Depuis ce dossier :
 
 ```bash
 file=$(cargo run -q --release --manifest-path ../core/Cargo.toml --example known -- preferred)
@@ -210,8 +210,8 @@ Sous Linux, depuis ce dossier, avec un casque si possible :
 1. **Le son de l'ordinateur se lit, sans la fenêtre.** Lancer une vidéo ou de la musique, puis
    `cargo test -p notitia-desktop-host -- --ignored computer`. Le test lit 3 secondes de ce que joue l'ordinateur et
    vérifie que chaque lecture fait 40 ms au plus. S'il dit « nothing was heard », rien ne jouait.
-2. **Lancer l'app** : `npm run tauri dev`, avec le modèle de transcription en place pour avoir le texte (voir « Le
-   modèle de transcription »).
+2. **Lancer l'app** : `npm run tauri dev`, avec les modèles en place pour avoir le texte et le compte rendu
+   (voir « Les modèles »).
 3. **Démarrer l'enregistrement** (bouton « Enregistrer » ou `Ctrl+Maj+R`), puis rejoindre la visio. Pour un essai
    seul : une réunion Teams lancée depuis le navigateur (« Réunion maintenant »), rejointe aussi depuis le téléphone
    comme second participant ; ou, plus simple, une vidéo où quelqu'un parle.
@@ -227,38 +227,42 @@ Sous Linux, depuis ce dossier, avec un casque si possible :
 
 Ne colle ni l'audio ni le texte d'une vraie réunion dans une issue ou une PR : le dépôt est public.
 
-## Le modèle de transcription
+## Les modèles
 
-Le cœur fait tourner Whisper lui-même (feature `whisper`, ADR 0018 et 0019). L'app lui **offre** le modèle à chaque
-lancement (`host/src/models.rs`) :
+Le cœur fait tourner lui-même Whisper, qui transcrit, et le module de l'équipe, qui rédige le compte rendu (features
+`whisper` et `llama`, ADR 0018, 0019 et 0026). L'app les lui **offre** à chaque lancement (`host/src/models.rs`) :
 
-- elle cherche chaque modèle que le cœur connaît (`core/src/engine/known.rs`, le préféré d'abord), d'abord dans le
-  dossier `models/` de l'installateur, à côté du programme (`/usr/lib/Notitia/models` pour le paquet Debian), puis
-  dans le dossier `models/` à côté des réunions : `~/.local/share/com.notitia.desktop/models` sous Linux,
-  `%LOCALAPPDATA%\com.notitia.desktop\models` sous Windows. Ce dossier est local, hors de tout profil itinérant ;
-- si elle n'en trouve aucun, elle offre quand même le préféré : le cœur répond `missing`, ou `unsupported` sur un
-  processeur sans AVX2, et Réglages › Moteurs dit quoi faire ;
+- elle cherche chaque Whisper que le cœur connaît (`core/src/engine/known.rs`, le préféré d'abord) et chaque module
+  `notitia-*.gguf` (le plus récent d'abord, d'après son nom), d'abord dans le dossier `models/` de l'installateur, à
+  côté du programme (`/usr/lib/Notitia/models` pour le paquet Debian), puis dans le dossier `models/` à côté des
+  réunions : `~/.local/share/com.notitia.desktop/models` sous Linux, `%LOCALAPPDATA%\com.notitia.desktop\models` sous
+  Windows. Ce dossier est local, hors de tout profil itinérant ;
+- si elle ne trouve aucun Whisper, elle offre quand même le préféré : le cœur répond `missing`, ou `unsupported` sur un
+  processeur sans AVX2, et Réglages › Moteurs dit quoi faire. Sans module, il n'y a rien à offrir, et les comptes
+  rendus attendent ;
 - l'offre porte le build de l'app (sa version et la date de son exécutable) : un modèle mis de côté pour avoir fermé
   l'app plusieurs fois (`crashed`) est retenté après une mise à jour.
 
-**Installée**, l'app a déjà son modèle : la CI le prend dans la release `models-v1` de ce dépôt et refuse de
-l'empaqueter si sa taille ou son empreinte n'est pas celle de `known.rs`. Les avis MIT de whisper.cpp et des poids de
-Whisper l'accompagnent, dans le dossier `notices/` de l'app.
+**Installée**, l'app a déjà son Whisper : la CI le prend dans la release `models-v1` de ce dépôt et refuse de
+l'empaqueter si sa taille ou son empreinte n'est pas celle de `known.rs`. Les avis MIT de whisper.cpp, de llama.cpp et
+des poids de Whisper l'accompagnent, dans le dossier `notices/` de l'app. Aucun module n'est encore empaqueté
+(ADR 0026, « Ce qui reste ouvert »).
 
-**En développement**, poser le modèle à la main, puis « Réessayer » dans Réglages › Moteurs. L'app crée le dossier à
-son premier lancement, réservé à son propriétaire :
+**En développement**, poser les modèles à la main, puis « Réessayer » dans Réglages › Moteurs, ou relancer l'app. Elle
+crée le dossier à son premier lancement, réservé à son propriétaire. Le module vient de l'atelier
+(`run package --gguf`, dans `training/`) :
 
 ```bash
-cp ggml-small-q8_0.bin ~/.local/share/com.notitia.desktop/models/
+cp ggml-small-q8_0.bin notitia-proto-20261209-1830-q8_0.gguf ~/.local/share/com.notitia.desktop/models/
 ```
 
-Le fichier vient de `huggingface.co/ggerganov/whisper.cpp`. Sa taille et son empreinte sont dans `known.rs` et dans
+Whisper vient de `huggingface.co/ggerganov/whisper.cpp`. Sa taille et son empreinte sont dans `known.rs` et dans
 l'ADR 0019 ; un fichier qui n'est pas un modèle Whisper est refusé (`unreadable`), jamais chargé. **L'app ne télécharge
-rien** : le téléchargement y ferait entrer son premier code réseau. Fermer l'app pendant que Whisper transcrit arrête l'appel et ne
-compte aucune faute au modèle ; la fenêtre en cours est reprise au lancement suivant. Il en va de même quand le système
-la ferme : une déconnexion ou une extinction (`WM_ENDSESSION` sous Windows, `SIGTERM` ou `SIGHUP` sous Linux), ou
-`Ctrl+C` dans le terminal de `npm run tauri dev`. Seuls une coupure de courant ou un `kill -9` comptent comme un
-plantage.
+rien** : le téléchargement y ferait entrer son premier code réseau. Fermer l'app pendant que Whisper transcrit ou que le
+module rédige arrête l'appel et ne compte aucune faute au modèle ; la fenêtre ou le compte rendu en cours est repris au
+lancement suivant. Il en va de même quand le système la ferme : une déconnexion ou une extinction (`WM_ENDSESSION` sous
+Windows, `SIGTERM` ou `SIGHUP` sous Linux), ou `Ctrl+C` dans le terminal de `npm run tauri dev`. Seuls une coupure de
+courant ou un `kill -9` comptent comme un plantage.
 
 ## L'organisation : dossiers, tags, épingles, corbeille, retouches
 
@@ -423,7 +427,7 @@ fenêtre elle-même doit encore tourner sur de vraies machines avant de fermer T
 - **`Package webkit2gtk-4.1 was not found`** : il manque `libwebkit2gtk-4.1-dev` (et pas `-4.0`, que Tauri 2 n'utilise plus).
 - **Linux, « le trousseau ne répond pas »** : lancer un service de secrets (`gnome-keyring-daemon --start`, ou ouvrir KeePassXC avec l'intégration Secret Service).
 - **`alsa-sys` ne compile pas** : il manque `libasound2-dev` et `pkg-config`.
-- **`core/ggml/whisper.cpp is empty`** : le sous-module n'est pas récupéré. Lancer `bash core/ggml/fetch.sh` depuis la
+- **`core/ggml/whisper.cpp is empty`**, ou `llama.cpp` : le sous-module n'est pas récupéré. Lancer `bash core/ggml/fetch.sh` depuis la
   racine du dépôt (Git Bash sous Windows).
 - **`is cmake not installed?`** pendant la compilation de `notitia-ggml` : installer CMake (`sudo apt install cmake`).
 - **Le port 1420 est pris** : Vite est réglé en `strictPort`, car `tauri.conf.json` y pointe. Libérer le port.

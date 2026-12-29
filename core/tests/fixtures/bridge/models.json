@@ -10,6 +10,6 @@
     {"type":"exited","cause":"other"}
   ],
   "events": [
-    {"type":"engines","speech":[{"name":"gateway-transcribe","remote":true}],"text":[],"embedding":[],"refused":[{"name":"whisper-small-q5_1","why":"missing"},{"name":"qwen-1.5b","why":"unsupported"}]}
+    {"type":"engines","speech":[{"name":"gateway-transcribe","remote":true}],"text":[],"embedding":[],"refused":[{"kind":"speech","name":"whisper-small-q5_1","why":"missing"},{"kind":"text","name":"qwen-1.5b","why":"unsupported"}]}
   ]
 }

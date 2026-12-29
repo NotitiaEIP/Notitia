@@ -36,8 +36,8 @@ describe("the examples of the core", () => {
     expect(told && parseEvent(JSON.stringify(told))).toEqual(told);
     const state = told ? reduce(initial, told) : initial;
     expect(state.engines.refused).toEqual([
-      { name: "whisper-small-q5_1", why: "missing" },
-      { name: "qwen-1.5b", why: "unsupported" },
+      { kind: "speech", name: "whisper-small-q5_1", why: "missing" },
+      { kind: "text", name: "qwen-1.5b", why: "unsupported" },
     ]);
   });
 

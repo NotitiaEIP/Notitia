@@ -74,7 +74,11 @@ export interface EngineName {
 // Why the core does not use a model it was offered (core/src/engine/compiled.rs).
 export type Refusal = "unsupported" | "missing" | "unreadable" | "failed" | "crashed";
 
+// The work an engine does: what hears, what writes the minutes, what makes vectors.
+export type EngineKind = "speech" | "text" | "embedding";
+
 export interface Refused {
+  kind: EngineKind;
   name: string;
   why: Refusal;
 }

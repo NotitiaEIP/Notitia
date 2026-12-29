@@ -53,8 +53,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # whisper.cpp is compiled twice, for the tests and for the app, and again at each run: a fresh checkout dates its
-    # sources from now, so a cached build of it is never up to date.
+    # whisper.cpp and llama.cpp are compiled twice, for the tests and for the app, and again at each run: a fresh
+    # checkout dates their sources from now, so a cached build of them is never up to date.
     timeout-minutes: 60
     defaults:
       run:
@@ -214,8 +214,10 @@ jobs:
           for listing in "$(dpkg-deb -c target/release/bundle/deb/*.deb)" "$(rpm -qlvp target/release/bundle/rpm/*.rpm)"; do
             grep -E "[[:space:]]$bytes[[:space:]].*/models/$file\$" <<< "$listing"
             grep -E '/notices/whisper\.cpp\.txt$' <<< "$listing"
+            grep -E '/notices/llama\.cpp\.txt$' <<< "$listing"
             grep -E '/notices/openai-whisper\.txt$' <<< "$listing"
-            grep -E '/usr/share/mime/packages/notitia\.xml$' <<< "$listing"
+            # A deb lists its paths without the leading slash.
+            grep -E '[ /]usr/share/mime/packages/notitia\.xml$' <<< "$listing"
           done
           ls -l target/release/bundle/*/*
 
@@ -231,7 +233,7 @@ jobs:
           foreach ($root in "$env:RUNNER_TEMP\msi", "$env:RUNNER_TEMP\nsis") {
             $found = Get-ChildItem $root -Recurse -File -Filter $model.Name | Where-Object Length -eq $model.Length
             if (-not $found) { throw "no $($model.Name) of $($model.Length) bytes in $root" }
-            foreach ($notice in 'whisper.cpp.txt', 'openai-whisper.txt') {
+            foreach ($notice in 'whisper.cpp.txt', 'llama.cpp.txt', 'openai-whisper.txt') {
               if (-not (Get-ChildItem $root -Recurse -File -Filter $notice)) { throw "no $notice in $root" }
             }
             $found.FullName
