@@ -112,10 +112,21 @@ enum Asking {
     Stop,
 }
 
-// Whom an engine call is for: a delete stops the calls of its meetings, a question every call but the one it is.
+// Whom an engine call is for: a delete stops the calls of its meetings, a question every call but the one it is, and a
+// recording that begins the minutes a model of the core writes.
 enum Caller {
     Meeting(MeetingId),
+    Scribe(MeetingId),
     Question,
+}
+
+impl Caller {
+    fn meeting(&self) -> Option<&MeetingId> {
+        match self {
+            Caller::Meeting(meeting) | Caller::Scribe(meeting) => Some(meeting),
+            Caller::Question => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -152,13 +163,18 @@ impl Waker {
         let progress = state.progress();
         let held = progress.and_then(|progress| progress.meeting.as_ref());
         let seconds = progress.map_or(0, |progress| progress.recorded_ms / 1_000);
+        let mut begins = false;
         self.0.wake(|signal| {
+            begins = signal.held.is_none() && held.is_some();
             let changed = signal.held.as_ref() != held || signal.seconds != seconds;
             if changed {
                 (signal.held, signal.seconds) = (held.cloned(), seconds);
             }
             changed
         });
+        if begins && let Some((Caller::Scribe(_), stop)) = &*lock(&self.0.call) {
+            stop.stop();
+        }
     }
 }
 
@@ -234,8 +250,8 @@ impl Pipeline {
     // that refuses to delete an open file (Windows) can then delete it, and nothing heard of it is kept.
     pub fn forget(&self, meetings: &[MeetingId]) {
         lock(&self.shared.forgotten).extend(meetings.iter().cloned());
-        if let Some((Caller::Meeting(meeting), stop)) = &*lock(&self.shared.call)
-            && meetings.contains(meeting)
+        if let Some((caller, stop)) = &*lock(&self.shared.call)
+            && caller.meeting().is_some_and(|meeting| meetings.contains(meeting))
         {
             stop.stop();
         }
@@ -387,11 +403,16 @@ impl Worker {
             // A meeting written, deleted, or whose minutes failed, lets its draft go.
             self.drafts.retain(|meeting, _| owed.iter().any(|job| matches!(job, Job::Write(owed) if owed == meeting)));
             let catalogue = self.engines.current();
-            // The model in memory is a chosen engine's, or none: an offer that took it away gives its memory back. One
-            // that hears and one that writes both stay chosen, so a long draft does not read its model at each call.
-            let ear = catalogue.speech().and_then(|engine| engine.model()).and_then(Model::key);
+            // Minutes written by a model of the core wait for the recording to end: its gigabytes would take the memory
+            // and the cores the recorder needs, and push the model that hears out of memory at each window.
             let scribe = catalogue.text().and_then(|engine| engine.model());
-            let chosen: Vec<&Key> = ear.into_iter().chain(scribe.and_then(Model::key)).collect();
+            let writing_now = scribe.is_none() || held.is_none();
+            // The model in memory is one of a chosen engine that may work now, or none: an offer that took it away, or
+            // a recording, gives its memory back. One that hears and one that writes both stay chosen, so a long draft
+            // does not read its model at each call.
+            let ear = catalogue.speech().and_then(|engine| engine.model()).and_then(Model::key);
+            let scribe = scribe.filter(|_| writing_now).and_then(Model::key);
+            let chosen: Vec<&Key> = ear.into_iter().chain(scribe).collect();
             self.engines.compiled().resident.keep_only(&chosen);
             // Before every work on the meetings, the one being recorded included: the user waits for it.
             if let Some(asked) = self.question.as_ref().map(|asked| asked.question.clone()) {
@@ -402,9 +423,6 @@ impl Worker {
                 }
                 continue;
             }
-            // Minutes written by a model of the core wait for the recording to end: its gigabytes would take the memory
-            // and the cores the recorder needs, and push the model that hears out of memory at each window.
-            let writing_now = scribe.is_none() || held.is_none();
             let able = Able {
                 hear: catalogue.speech().is_some() && self.speech_resting != Some(offers),
                 write: catalogue.text().is_some() && self.text_resting != Some(offers) && writing_now,
@@ -470,7 +488,7 @@ impl Worker {
             }
             Job::Write(meeting) => {
                 if let Some(engine) = catalogue.text() {
-                    self.write(meeting, at.1, held.is_some(), engine);
+                    self.write(meeting, at.1, engine);
                 }
             }
             Job::Index(meeting, tag) => {
@@ -598,15 +616,12 @@ impl Worker {
 
     fn calling(&self, caller: Caller) -> Arc<Stop> {
         let stop = Arc::new(Stop::default());
-        let question = matches!(caller, Caller::Question);
-        let meeting = match &caller {
-            Caller::Meeting(id) => Some(id.clone()),
-            Caller::Question => None,
-        };
+        let (question, scribe) = (matches!(caller, Caller::Question), matches!(caller, Caller::Scribe(_)));
+        let meeting = caller.meeting().cloned();
         *lock(&self.shared.call) = Some((caller, stop.clone()));
-        // Read once the stop is known: a delete, a close or a question that came just before is not missed, even one
-        // asked after this turn read the signal. A question stops every call but its own, which only a newer question
-        // or a search stopped stops.
+        // Read once the stop is known: a delete, a close, a recording or a question that came just before is not
+        // missed, even one that came after this turn read the signal. A question stops every call but its own, which
+        // only a newer question or a search stopped stops.
         let forgotten = meeting.is_some_and(|id| lock(&self.shared.forgotten).contains(&id));
         let signal = lock(&self.shared.signal);
         let asked = match signal.asking {
@@ -614,7 +629,7 @@ impl Worker {
             Some(Asking::Stop) => question,
             None => false,
         };
-        if forgotten || signal.closing || asked {
+        if forgotten || signal.closing || asked || (scribe && signal.held.is_some()) {
             stop.stop();
         }
         stop
@@ -658,7 +673,7 @@ impl Worker {
             drop(loading);
             match loaded {
                 Ok(()) => {}
-                // A delete or a close: the file is not at fault, the next turn finds what to do.
+                // A delete, a close or a recording: the file is not at fault, the next turn finds what to do.
                 Err(Load::Stopped) => return Guarded::Instead(Instead::Wait),
                 Err(Load::Refused(why)) => {
                     model.refuse(why);

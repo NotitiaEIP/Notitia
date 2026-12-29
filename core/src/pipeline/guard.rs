@@ -266,6 +266,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -274,7 +275,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::tests::{begin, open, recorded, recording, sentences, settles, transcript};
-    use super::super::{Guarded, Pipeline, Shared, Worker};
+    use super::super::write::tests::owed;
+    use super::super::{Caller, Guarded, Pipeline, Shared, Worker};
     use super::testing::{died_during, file};
     use super::*;
     use crate::engine::compiled::testing::{Fake, FakeText, Heard, model_file};
@@ -836,12 +838,27 @@ mod tests {
         pipeline.settled();
     }
 
-    // The test binary run again, as the app: it ends with an abort in the middle of a window, twice. The third launch
-    // writes that window unheard and hears the rest.
-    #[test]
+    // Set for the test binary run again as the app, to the folder it opens.
+    const AS_THE_APP: &str = "NOTITIA_DIE_IN";
+
+    // One launch of the app, which plays `test` and dies in a call.
     #[expect(clippy::disallowed_types, reason = "the app that dies is another process")]
+    fn dies(test: &str, folder: &TempDir) {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("pipeline::guard::tests::{test}")])
+            .args(["--test-threads", "1", "--nocapture"])
+            .env(AS_THE_APP, folder.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "the app died");
+    }
+
+    // It ends with an abort in the middle of a window, twice. The third launch writes that window unheard and hears
+    // the rest.
+    #[test]
     fn an_app_that_dies_in_a_call_does_not_die_there_a_third_time() {
-        const AS_THE_APP: &str = "NOTITIA_DIE_IN";
         if let Some(folder) = std::env::var_os(AS_THE_APP) {
             let path = std::path::PathBuf::from(folder);
             let (_, library) = super::super::tests::open_at(&path);
@@ -859,15 +876,7 @@ mod tests {
         let path = model_file(folder.path(), "model.bin");
         drop(library);
         for _ in 0..2 {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "pipeline::guard::tests::an_app_that_dies_in_a_call_does_not_die_there_a_third_time"])
-                .args(["--test-threads", "1", "--nocapture"])
-                .env(AS_THE_APP, folder.path())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .unwrap();
-            assert!(!status.success(), "the app died");
+            dies("an_app_that_dies_in_a_call_does_not_die_there_a_third_time", &folder);
         }
         let fake = Fake::new();
         let (_, pipeline, library) = launch(&folder, &fake, &path);
@@ -879,13 +888,13 @@ mod tests {
 
     // A model of the core that hears and one that writes, offered as the phone offers them. Their files written once:
     // written again, they would be other models.
-    fn writing(folder: &TempDir) -> (Arc<Engines>, Arc<Fake>, Arc<FakeText>) {
+    fn writing(folder: &Path) -> (Arc<Engines>, Arc<Fake>, Arc<FakeText>) {
         let fake = Fake::new();
         let text = FakeText::beside(&fake);
         let engines = Arc::new(Engines::new(Runtimes::of(vec![fake.clone()]).writing(vec![text.clone()]), |_| {}));
         let model = |name: &str| {
-            let path = folder.path().join(name);
-            if path.exists() { path.to_str().unwrap().to_owned() } else { model_file(folder.path(), name) }
+            let path = folder.join(name);
+            if path.exists() { path.to_str().unwrap().to_owned() } else { model_file(folder, name) }
         };
         let (ear, scribe) = (model("ear.bin"), model("scribe.gguf"));
         let offer = json!([
@@ -909,7 +918,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
-        let (engines, fake, text) = writing(&folder);
+        let (engines, fake, text) = writing(folder.path());
         let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
         let waker = pipeline.waker();
         waker.recorded(&recording(&id("recorded-9"), 0));
@@ -931,7 +940,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (_, library) = open(&folder);
         let meeting = recorded(&library, "recorded-1", 0, &sentences(&[3_000]));
-        let (engines, _, _) = writing(&folder);
+        let (engines, _, _) = writing(folder.path());
         let scribe = engines.current().text().unwrap().model().unwrap().key().cloned().unwrap();
         for _ in 0..2 {
             died_during(&library, &Call::Write { model: scribe.clone(), meeting: meeting.clone() });
@@ -939,7 +948,7 @@ mod tests {
         }
         drop(library);
         let (_, library) = open(&folder);
-        let (engines, _, text) = writing(&folder);
+        let (engines, _, text) = writing(folder.path());
         let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
         settles(&pipeline);
         assert_eq!(library.meeting(&meeting).unwrap().minutes, MinutesState::Failed);
@@ -948,5 +957,80 @@ mod tests {
         pipeline.changed();
         settles(&pipeline);
         assert!(summary(&library, &meeting).is_some());
+    }
+
+    // Its first part is written at each launch, and says nothing of the second: the faults of the second still add up.
+    #[test]
+    fn an_app_that_dies_at_a_later_part_of_long_minutes_does_not_die_there_a_third_time() {
+        if let Some(folder) = std::env::var_os(AS_THE_APP) {
+            let path = std::path::PathBuf::from(folder);
+            let (engines, _, text) = writing(&path);
+            text.written.lock().unwrap().extend([Heard::Said, Heard::Abort]);
+            let (_, library) = super::super::tests::open_at(&path);
+            Pipeline::spawn(library, engines, |_| {}).unwrap().settled();
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let meeting = owed(&folder, "recorded-1", 30);
+        writing(folder.path());
+        for _ in 0..2 {
+            dies("an_app_that_dies_at_a_later_part_of_long_minutes_does_not_die_there_a_third_time", &folder);
+        }
+        let (_, library) = open(&folder);
+        let (engines, _, text) = writing(folder.path());
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
+        settles(&pipeline);
+        assert_eq!(library.meeting(&meeting).unwrap().minutes, MinutesState::Failed);
+        assert_eq!(text.calls.load(Ordering::SeqCst), 0, "not called a third time");
+        assert_eq!(file(&library).unwrap()["models"][0]["strikes"], json!(2), "one more and the model is refused");
+        assert!(library.change(Change::Rewrite { meeting: meeting.clone() }));
+        pipeline.changed();
+        settles(&pipeline);
+        assert!(summary(&library, &meeting).is_some());
+        assert_eq!(text.calls.load(Ordering::SeqCst), 3, "two parts, then their summaries");
+        assert_eq!(file(&library), None, "written to their end, they clear the faults");
+    }
+
+    #[test]
+    fn a_recording_that_begins_stops_the_minutes_a_model_of_the_core_writes_and_gets_its_memory() {
+        let folder = tempfile::tempdir().unwrap();
+        let meeting = owed(&folder, "recorded-1", 30);
+        let (_, library) = open(&folder);
+        let (engines, fake, text) = writing(folder.path());
+        let ((called, calling), (go, going)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        text.written.lock().unwrap().extend([Heard::Said, Heard::Hold { called, go: going }]);
+        let pipeline = Arc::new(Pipeline::spawn(library.clone(), engines, |_| {}).unwrap());
+        calling.recv().unwrap();
+        let waker = pipeline.waker();
+        waker.recorded(&recording(&id("recorded-9"), 0));
+        begin(&library, "recorded-9", 120);
+        go.send(()).unwrap();
+        settles(&pipeline);
+        assert_eq!(library.meeting(&meeting).unwrap().minutes, MinutesState::Writing);
+        assert_eq!(text.calls.load(Ordering::SeqCst), 2, "the second part was cut short, and no other begun");
+        assert_eq!(fake.alive.load(Ordering::SeqCst), 0, "its memory is the recorder's");
+        assert_eq!(file(&library), None, "no fault of the model");
+        waker.recorded(&State::Idle);
+        settles(&pipeline);
+        assert!(summary(&library, &meeting).is_some());
+        assert_eq!(
+            text.calls.load(Ordering::SeqCst),
+            4,
+            "the second part again, then the summaries: the first is kept"
+        );
+    }
+
+    // The turn read the signal before the recording began, and is about to call a model: the call stops itself.
+    #[test]
+    fn a_recording_that_begins_just_before_a_call_stops_only_the_minutes_of_a_model_of_the_core() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, library) = open(&folder);
+        let shared = Arc::new(Shared::default());
+        let worker = Worker::new(library, Engines::quiet(Catalogue::default()), shared.clone(), Box::new(|_| {}));
+        assert!(!worker.calling(Caller::Scribe(id("recorded-1"))).stopped());
+        lock(&shared.signal).held = Some(id("recorded-9"));
+        assert!(worker.calling(Caller::Scribe(id("recorded-1"))).stopped());
+        assert!(!worker.calling(Caller::Meeting(id("recorded-1"))).stopped(), "heard, or written by the app");
+        assert!(!worker.calling(Caller::Question).stopped());
     }
 }

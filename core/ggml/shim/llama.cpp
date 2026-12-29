@@ -63,6 +63,22 @@ bool tokenize(const llama_vocab *vocab, const char *text, std::vector<llama_toke
     return llama_tokenize(vocab, text, length, tokens.data(), needed, false, true) == needed;
 }
 
+// A token holds more than a word at times: asked again with the length it needs.
+bool append(const llama_vocab *vocab, llama_token token, std::string &reply) {
+    char piece[256];
+    int length = llama_token_to_piece(vocab, token, piece, sizeof piece, 0, false);
+    if (length >= 0) {
+        reply.append(piece, static_cast<size_t>(length));
+        return true;
+    }
+    std::string longer(static_cast<size_t>(-length), '\0');
+    if (llama_token_to_piece(vocab, token, longer.data(), -length, 0, false) != -length) {
+        return false;
+    }
+    reply += longer;
+    return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -139,8 +155,8 @@ int notitia_llama_write(notitia_llama *model, const char *prompt, int longest, f
         model->reply.clear();
         llama_context *context = model->context;
         llama_set_abort_callback(context, stopped, stop);
-        // Each call stands alone: nothing of the call before leans on this one.
-        llama_memory_clear(llama_get_memory(context), true);
+        // Each call stands alone: the tokens of the call before are forgotten, their 448 MB written over only as needed.
+        llama_memory_clear(llama_get_memory(context), false);
         std::vector<llama_token> tokens;
         if (!tokenize(model->vocab, prompt, tokens) || tokens.empty() || longest <= 0) {
             return NOTITIA_FAILED;
@@ -165,17 +181,14 @@ int notitia_llama_write(notitia_llama *model, const char *prompt, int longest, f
                 return stopped(stop) ? NOTITIA_STOPPED : NOTITIA_FAILED;
             }
         }
-        char piece[256];
         for (int written = 0; written < longest; written++) {
             llama_token next = llama_sampler_sample(chain.get(), context, -1);
             if (llama_vocab_is_eog(model->vocab, next)) {
                 break;
             }
-            int length = llama_token_to_piece(model->vocab, next, piece, sizeof piece, 0, false);
-            if (length < 0) {
+            if (!append(model->vocab, next, model->reply)) {
                 return NOTITIA_FAILED;
             }
-            model->reply.append(piece, static_cast<size_t>(length));
             if (llama_decode(context, llama_batch_get_one(&next, 1)) != 0) {
                 return stopped(stop) ? NOTITIA_STOPPED : NOTITIA_FAILED;
             }

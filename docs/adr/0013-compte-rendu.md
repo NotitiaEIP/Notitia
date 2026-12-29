@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Statut | Proposée le 25 novembre 2026, acceptée à la fusion de sa PR |
-| Modifiée | Le 25 novembre 2026 par T-59 (#190) : l'écran suit le cœur, et une réunion jamais entendue l'est avant d'être rédigée |
+| Modifiée | Le 25 novembre 2026 par T-59 (#190) : l'écran suit le cœur, et une réunion jamais entendue l'est avant d'être rédigée. Le 29 décembre 2026 par T-180 (#455) : une fusion illisible garde les parties |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur |
 | Tâche d'origine | T-95 (#262) |
@@ -35,7 +35,7 @@ Le compte rendu s'écrit dans le cœur. `core/src/minutes/` sait quoi demander �
    | La place d'une tranche | `(fenêtre − réponse) × 85 %`, moins la consigne et le plus long en-tête. Les 15 % couvrent l'estimation de 3 octets par jeton d'un moteur prêté |
    | Le découpage | Les lignes dans leur ordre, autant par tranche qu'il en tient. Une ligne plus longue qu'une tranche est coupée entre deux mots, et un mot trop long à l'intérieur : rien n'est perdu |
    | Une seule tranche | Un seul appel, avec la consigne de Kotlin |
-   | Plusieurs tranches | Un compte rendu par tranche, puis un appel qui fond les résumés. S'ils ne tiennent pas dans un appel, ils sont fondus par groupes jusqu'à un seul |
+   | Plusieurs tranches | Un compte rendu par tranche, puis un appel qui fond les résumés. S'ils ne tiennent pas dans un appel, ils sont fondus par groupes jusqu'à un seul. Une fusion illisible laisse les résumés bout à bout (T-180) : les parties sont déjà écrites |
    | L'assemblage | Les décisions et les actions bout à bout, chacune gardée une fois (même texte, à la casse, aux espaces et au point final près) |
 
 5. **Un compte rendu interrompu reprend où il était.**
@@ -55,7 +55,7 @@ Le compte rendu s'écrit dans le cœur. `core/src/minutes/` sait quoi demander �
    | --- | --- |
    | Le moteur de texte n'est pas disponible | Rien n'est marqué, le brouillon est gardé. Les comptes rendus attendent la prochaine offre, et la transcription continue |
    | Un appel échoue, ou dit `stopped` sans qu'on l'ait arrêté | `failed` |
-   | Une réponse illisible | `failed` |
+   | Une réponse illisible | `failed`, sauf à la fusion des résumés (point 4) |
    | Une panique | La réunion attend le prochain lancement |
    | Une suppression ou une fermeture pendant l'appel | L'appel est arrêté. Rien n'est écrit |
 
