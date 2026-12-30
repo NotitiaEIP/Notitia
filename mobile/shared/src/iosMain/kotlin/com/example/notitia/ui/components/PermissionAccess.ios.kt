@@ -61,7 +61,7 @@ private class IosNotificationAccess : PermissionAccess {
     }
 }
 
-// AVAudioSession asks for the microphone itself with US-12: until then iOS has no microphone to ask for.
+// IosMicrophone asks the user itself, the first time it listens: a refusal comes back as a recording that failed.
 @Composable
 actual fun rememberMicrophoneAccess(): PermissionAccess = IosMicrophoneAccess
 

@@ -28,12 +28,12 @@ Le cœur scelle l'audio de chaque réunion (ADR 0005), sous une clé tirée de l
 3. **Un fichier ne s'ouvre que sous son nom.** L'en-tête est scellé avec le JSON, et pour une réunion ou sa trace son identifiant aussi. Copié sous le nom d'une autre réunion, le fichier est refusé, y compris quand l'app lit ses lignes. Avant, seule la liste vérifiait l'identifiant lu.
 4. **Un fichier qui ne s'ouvre pas reste sur le disque, caché.** C'est le cas d'une autre clé, d'un sceau plus récent (`NTTMEET2`) ou d'octets changés. Une mise à jour, ou la clé retrouvée, le relira. Le cœur n'efface que ce que l'utilisateur supprime.
 5. **Les fichiers d'avant le sceau sont migrés au lancement.** Un fichier dont le premier octet visible est `{` est du JSON en clair : il est lu, puis rejoint les fichiers en retard (`behind`), et le chemin habituel le réécrit scellé juste après la liste. Un fichier en clair n'entre jamais dans l'index : un index scellé qui le croirait à jour ne le relirait plus, et il resterait en clair pour toujours. Un index en clair, écrit avant, ne fait pas foi : il est remplacé dès ce lancement, même par un index vide, car il garde titres et comptes rendus en clair.
-6. **Sans clé, rien n'est écrit qui contienne une réunion.** C'est le cas de l'iPhone tant qu'il n'a pas sa clé (US-81), et d'un Android dont le Keystore a un raté passager (ADR 0007, point 5).
+6. **Sans clé, rien n'est écrit qui contienne une réunion.** C'est le cas d'un téléphone dont le Keystore ou le Trousseau a un raté passager (ADR 0007, point 5).
    - Les fichiers en clair d'avant se lisent, et les fichiers scellés sont cachés.
    - Une modification reste en mémoire, et l'événement `unsaved` la signale. Une suppression, elle, se fait : elle n'écrit aucun mot, ni trace (ADR 0020, règle 14).
    - L'index n'est pas écrit.
 
-   Ce mode ne coûte rien à l'iPhone d'aujourd'hui : sans clé il n'enregistre rien (`failed(storage)`), et ses réunions d'exemple ne s'écrivent jamais.
+   Sans clé, un téléphone n'enregistre rien non plus (`failed(storage)`).
 7. **`device` et `settings` restent en clair** : le premier est un identifiant tiré au hasard, le second les choix de l'utilisateur (ADR 0016). Ni l'un ni l'autre ne dit rien d'une réunion. La trace d'une suppression, `<id>.deleted`, ne contient aucun mot non plus, mais elle est scellée : ses dates disent quand l'utilisateur a travaillé sur une réunion supprimée, et une trace posée par une autre app supprimerait la réunion sur chaque appareil relié.
 8. **Un témoin du sceau, version 1** (`core/tests/fixtures/meeting-sealed-v1.notitia`), a été scellé une seule fois par la clé de test `key(1)`. Il contient `meeting-v2.notitia`, et son empreinte est épinglée dans `core/src/testing.rs` (ADR 0009).
 
@@ -100,6 +100,6 @@ Les tests le prouvent aussi :
 
 **Ce qui reste ouvert.**
 - **Dire à l'écran que des réunions sont cachées**, sans clé ou avec une clé perdue : un événement qui compte les fichiers qu'on ne peut pas ouvrir. Ce sera une issue à part.
-- **La clé du Trousseau sur iPhone** (US-81) et la classe de protection des fichiers pendant un enregistrement écran verrouillé (US-84).
+- **La classe de protection des fichiers** pendant un enregistrement écran verrouillé (US-84).
 - **Comparer la durée scellée à celle de l'audio**, pour voir un audio raccourci.
 - **Refuser les fichiers en clair** une fois les téléphones de l'équipe migrés. Aucun utilisateur n'en aura jamais eu.

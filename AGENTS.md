@@ -48,7 +48,7 @@ interface Microphone {
     suspend fun listen(isPaused: () -> Boolean, onAudio: (ByteArray) -> Unit)
 }
 // androidMain : AndroidMicrophone (AudioRecord, coupé par un appel)
-// iosMain : IosMicrophone, à venir avec US-12 (AVAudioSession, mode audio en arrière-plan)
+// iosMain : IosMicrophone (AVAudioEngine, mode audio en arrière-plan, coupé par un appel)
 ```
 
 Préférer une interface injectée à `expect`/`actual` dès que l'implémentation garde un état.

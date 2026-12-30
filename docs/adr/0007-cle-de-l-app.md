@@ -4,6 +4,7 @@
 | --- | --- |
 | Statut | Proposée le 19 novembre 2026, acceptée à la fusion de sa PR. Point 6 remplacé en partie par l'[ADR 0014](0014-reunions-scellees.md) le 26 novembre 2026 : les réunions sont scellées depuis, et une clé perdue les rend illisibles avec les audios |
 | Complétée | Le 30 novembre 2026 par T-86 (#251) : la clé de l'ordinateur, sous Windows et Linux |
+| Complétée | Le 22 décembre 2026 par US-12 (#28) : la clé de l'iPhone, dans le Trousseau (point 8) |
 | Proposée par | Clément |
 | Relue par | Alexandre pour le cœur, Nathan pour Android |
 | Tâche d'origine | T-58 (#189), avec la moitié Android de US-81 (#37) |
@@ -23,7 +24,7 @@ Perdue, elle rend tous les audios illisibles pour toujours. Écrasée par erreur
 5. **Jamais écrasée.** Une enveloppe qui ne s'ouvre pas maintenant rend `null` : une panne passagère du Keystore, ou une version et une taille que seule une app plus récente saurait lire. L'app n'enregistre rien et réessaie au lancement suivant.
 6. **Sauf si elle ne s'ouvrira plus jamais** : le Keystore n'a plus l'alias, le déclare invalide pour toujours, ou refuse le sceau de l'enveloppe (elle est abîmée, ou scellée sous une autre clé). L'ancienne clé ne reviendra pas. L'enveloppe est mise de côté (`meetings.key.lost-<ms>`) et une nouvelle clé est tirée : les anciens audios restent illisibles, les nouveaux s'enregistrent, et les transcriptions restent.
 7. **La clé traverse le pont une seule fois, en octets, à `open`** (ADR 0004), puis l'app l'efface de sa mémoire. Le cœur la garde dans une mémoire effacée quand il la lâche (`secret.rs`).
-8. **Sur iPhone, le Trousseau gardera la clé elle-même** (US-81, Lucas), sans enveloppe. D'ici là, l'iPhone ouvre le cœur sans clé : `start` y rend `failed(storage)`.
+8. **Sur iPhone, le Trousseau garde la clé elle-même**, sans enveloppe (`MeetingsKey.ios.kt`), sous le service `notitia-meetings` et le compte `meetings-key`. Elle est lisible écran verrouillé dès que l'iPhone a été déverrouillé une fois depuis son démarrage, et elle ne quitte jamais l'appareil : ni iCloud, ni sauvegarde (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). Les règles sont celles de l'ordinateur, plus bas : relue avant de servir, jamais écrasée sur une panne, mise de côté si elle ne fait pas 32 octets (`KeptKey.kt`). Le Trousseau survit à une désinstallation : une app réinstallée retrouve sa clé.
 
 ## La forme du fichier, version 1
 
@@ -37,7 +38,7 @@ Un témoin de la version 1, scellé par une autre bibliothèque, est relu par `M
 
 ## Sur Windows et Linux
 
-L'ordinateur n'a pas de Keystore, mais chaque système a un coffre qui garde un secret pour un utilisateur : le Gestionnaire d'identifiants sous Windows, le Secret Service sous Linux (GNOME Keyring, KWallet, KeePassXC). L'app y range **la clé elle-même**, sans enveloppe, comme le fera l'iPhone (point 8). C'est `desktop/host/src/keystore.rs`.
+L'ordinateur n'a pas de Keystore, mais chaque système a un coffre qui garde un secret pour un utilisateur : le Gestionnaire d'identifiants sous Windows, le Secret Service sous Linux (GNOME Keyring, KWallet, KeePassXC). L'app y range **la clé elle-même**, sans enveloppe, comme l'iPhone (point 8). C'est `desktop/host/src/keystore.rs`.
 
 1. **Les 32 octets, sous le service `com.notitia.desktop` et le compte `meetings-key`.** Ils sont tirés par `getrandom`, la source du cœur.
 2. **Sous Windows, sur cette machine seulement.** L'identifiant est écrit avec la persistance `Local`. Celle que la bibliothèque choisit d'office, `Enterprise`, suit un profil itinérant sur tous les PC d'un domaine : la clé quitterait l'ordinateur (règle produit 3).
@@ -70,4 +71,4 @@ L'ordinateur n'a pas de Keystore, mais chaque système a un coffre qui garde un 
 
 **Ce qu'on paie.** Le premier écran attend le Keystore une fois, avant de lister les réunions : 12 à 17 ms à chaque lancement, mesurés le 20 novembre 2026 sur un Pixel 10, hors du fil principal. La première image ne l'attend pas et arrive en 0,7 s, en build de debug. Le tirage de la clé au premier lancement n'a pas été mesuré : il aurait fallu effacer une clé qui scelle de vrais audios. Le tampon qu'UniFFI alloue pour faire traverser la clé n'est pas effacé : il est hors de notre code.
 
-**Ce qui reste ouvert.** La clé de l'iPhone (US-81). Sur l'ordinateur, une clé mise de côté ne se voit pas encore à l'écran : les réunions qu'elle scellait sont seulement cachées (ADR 0014). Une clé perdue ne se voit que par l'échec de l'enregistrement : les réglages (T-44) pourront le dire.
+**Ce qui reste ouvert.** Sur l'ordinateur, une clé mise de côté ne se voit pas encore à l'écran : les réunions qu'elle scellait sont seulement cachées (ADR 0014). Une clé perdue ne se voit que par l'échec de l'enregistrement : les réglages (T-44) pourront le dire.
