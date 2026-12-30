@@ -218,7 +218,7 @@ function start() {
       set(it, "--in", leave === 1 ? 0 : enter);
       set(it, "--out", leave);
       if (enter > 0.5) shown = it;
-      const touch = enter > 0.5 && leave < 0.5 ? "" : "none";
+      const touch = enter > 0.5 && leave < 0.5 ? "auto" : "none";
       if (it.pin.style.pointerEvents !== touch) it.pin.style.pointerEvents = touch;
     }
     const tone = "dark" in shown.s.dataset && y < shown.end + vh - 40 ? "dark" : "light";

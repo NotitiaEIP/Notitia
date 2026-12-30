@@ -50,6 +50,8 @@ main { display: flex; flex-direction: column; }
    first leave early and those of the second come late, so they never cross. */
 .alive .scene { height: calc(100vh + 2 * var(--fade) + 2 * var(--still) + var(--run, 0vh)); margin-top: calc(-100vh - var(--fade) - var(--still)); scroll-margin-top: calc(-1 * var(--fade) - var(--still)); }
 .alive .pin { opacity: var(--in, 1); }
+/* A scene lies over the previous one well before it shows: until then, touches go through it. */
+.alive .scene { pointer-events: none; }
 .alive :is(#accueil h1, #accueil p, .words h2, .cap, #gestes ol, #zero h2, #pour h2, #pour ul) { opacity: calc(min(1, (var(--in, 1) - 0.4) * 1.8) - 2.4 * var(--out, 0)); }
 /* These fall on a full page of text: they wait for the night to cover it. */
 .alive :is(#beta h2, #beta p) { opacity: calc((var(--in, 1) - 0.8) * 5); }
@@ -199,7 +201,7 @@ footer .mark { margin-right: auto; color: #fff; padding: 0; }
   #visio .photo { left: auto; right: 0; translate: 0 -50%; transform-origin: 100% 50%; }
   #visio h2 { left: calc(100cqw - 100vw + var(--gut)); }
 }
-@media (min-aspect-ratio: 9/5) { #soir h2 { top: calc((100cqh - 100lvh) / 2 + 5svh); font-size: calc(6cqw); } }
+@media (min-aspect-ratio: 9/5) { #soir h2 { left: 25cqw; top: calc((100cqh - 100lvh) / 2 + 6svh); font-size: 5.4cqw; } }
 
 html:not(.alive) .zoom { top: 51%; scale: 0.86; }
 
