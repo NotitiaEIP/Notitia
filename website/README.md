@@ -73,6 +73,8 @@ Sept idées pour l'accueil, à montrer autour de soi avant d'en garder une : htt
 
 Elles sont provisoires et s'écartent de la charte par endroits. Une fois la définitive choisie, ce qu'elle apporte entre dans `DESIGN.md`, et le reste part : `src/pages/versions/`, `src/home-versions/`, le `<slot />` de `src/pages/index.astro`, `compared` dans `src/layouts/Base.astro` et les `dataset.fx` de `src/scripts/motion.js`.
 
+Une huitième idée se juge seule, sans la barre ni la liste : https://notitiaeip.github.io/Notitia/versions/pastille/. La pastille d'enregistrement, en 3D, y va de scène en scène au défilement. Elle a son propre dessin et sert ses propres polices, dans `src/home-versions/pastille/` : elle ne prend rien à `Base.astro` ni à `tokens.css`. Son logo est provisoire, et ses prix sont une proposition que l'équipe n'a pas validée. Le reste (images, licences des polices) est dans le même dossier, à supprimer d'un bloc si elle n'est pas gardée.
+
 ## Publier un téléchargement
 
 Le jour où une version sort, mets son lien dans `downloads`, dans `src/site.ts` : la carte de son système passe de « Bientôt » à un bouton « Télécharger ». Pour Android et iPhone, c'est le lien du test fermé du Play Store et celui de TestFlight ; pour Windows et Linux, celui de la release GitHub qui porte les installeurs.

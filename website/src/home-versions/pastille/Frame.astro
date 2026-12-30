@@ -1,0 +1,74 @@
+---
+// These pages have their own look, and share neither the header nor the styles of Base.
+import "./pastille.css";
+import Logo from "./Logo.astro";
+import icon from "./icon.svg?url";
+import displayFont from "./fonts/pastille.woff2?url";
+import { home } from "../../site";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const top = `${home}versions/pastille/`;
+---
+
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="robots" content="noindex" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" type="image/svg+xml" href={icon} />
+    <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <header>
+      <a class="mark" href={top}><Logo />Notitia</a>
+      <nav aria-label="Sections">
+        <a href={`${top}#gestes`}>Comment ça marche</a>
+        <a href={`${top}#tarifs`}>Tarifs</a>
+        <a href={`${top}#faq`}>Questions</a>
+      </nav>
+      <a class="join" href={`${home}beta/`}>Rejoindre la bêta</a>
+    </header>
+    <slot />
+    <footer>
+      <a class="mark" href={top}><Logo />Notitia</a>
+      <a href={`${top}#tarifs`}>Tarifs</a>
+      <a href={`${top}questions/`}>Questions</a>
+      <a href={`${home}confidentialite/`}>Confidentialité</a>
+      <a href={`${home}telecharger/`}>Télécharger</a>
+      <a href="https://github.com/NotitiaEIP/Notitia">Code public</a>
+    </footer>
+    <script>
+      const header = document.querySelector("header")!;
+      const dark = [...document.querySelectorAll("[data-dark]")];
+      let before = 0;
+      const follow = () => {
+        const y = scrollY;
+        if (Math.abs(y - before) > 6) {
+          header.classList.toggle("away", y > before && y > 80);
+          before = y;
+        }
+        header.classList.toggle("solid", y > 80);
+        // Where scenes dissolve into each other, pill.js knows which one shows.
+        if (document.documentElement.classList.contains("alive")) return;
+        const onDark = dark.some((section) => {
+          const box = section.getBoundingClientRect();
+          return box.top < 40 && box.bottom > 40;
+        });
+        document.documentElement.dataset.tone = onDark ? "dark" : "light";
+      };
+      addEventListener("scroll", follow, { passive: true });
+    </script>
+  </body>
+</html>
