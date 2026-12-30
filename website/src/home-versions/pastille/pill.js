@@ -27,7 +27,7 @@ function start() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene();
   const pmrem = new T.PMREMGenerator(renderer);
-  // The room it reflects: even walls, so its face stays calm and readable, and a long lamp above for the edges.
+  // The room it reflects: even walls, so its face stays calm and readable, and a long lamp above that draws a fine line on the metal.
   const room = new T.Scene();
   room.add(new T.Mesh(new T.SphereGeometry(20, 32, 16), new T.MeshBasicMaterial({ color: "#8f8a96", side: T.BackSide })));
   const lamp = (x, y, z, w, h, power) => {
@@ -45,16 +45,17 @@ function start() {
   scene.add(key);
   const camera = new T.PerspectiveCamera(LIFT, 1, 10, 9000);
 
-  // The body: a capsule 3.4 wide, 1 tall, with softly rounded edges.
-  const bevel = 0.13, depth = 0.17, r = 0.5 - bevel, half = RATIO / 2 - 0.5;
+  // The body: a flat capsule 3.4 wide, 1 tall, with a crisp metal rim. Rounder edges make it look like modelling clay.
+  const bevel = 0.028, depth = 0.13, r = 0.5 - bevel, half = RATIO / 2 - 0.5;
   const outline = new T.Shape();
   outline.absarc(half, 0, r, -Math.PI / 2, Math.PI / 2);
   outline.absarc(-half, 0, r, Math.PI / 2, Math.PI * 1.5);
-  const body = new T.ExtrudeGeometry(outline, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 14, curveSegments: 48 });
+  const body = new T.ExtrudeGeometry(outline, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 5, curveSegments: 72 });
   body.translate(0, 0, -depth / 2);
-  const skin = new T.MeshPhysicalMaterial({ color: "#8a22d6", roughness: 0.36, clearcoat: 0.7, clearcoatRoughness: 0.12, envMapIntensity: 1 });
+  const face = new T.MeshPhysicalMaterial({ color: "#8c30d8", roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.22 });
+  const rim = new T.MeshPhysicalMaterial({ color: "#9a5fd8", metalness: 1, roughness: 0.22 });
   const pill = new T.Group();
-  pill.add(new T.Mesh(body, skin));
+  pill.add(new T.Mesh(body, [face, rim]));
 
   // What is printed on it, on both sides.
   const side = () => {
@@ -240,7 +241,7 @@ function start() {
     tx += (mx - tx) * 0.08;
     ty += (my - ty) * 0.08;
     const x = mix(A.x, B.x, e), top = mix(A.y, B.y, e);
-    const w = mix(a.gone ? A.w * 0.2 : A.w, B.w, e) * (1 + 0.16 * fly);
+    const w = mix(a.gone ? A.w * 0.2 : A.w, B.w, e) * (1 + 0.08 * fly);
     const say = t < 0.5 ? a.say : b.say;
     const h = w / RATIO;
     const bob = a === b && a.el.dataset.bob ? Math.sin(now / 900) * 0.02 : 0;
